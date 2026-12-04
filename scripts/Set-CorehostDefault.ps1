@@ -8,16 +8,19 @@
 #
 # How it works:
 #   Install backs up the current DelegationConsole value, then sets it to the corehost
-#   CLSID and registers the COM server. DelegationTerminal is left untouched.
-#   With -Window, corehostw.exe is used instead, and the --window argument is appended
-#   in the COM registration.
+#   CLSID and registers the COM server. DelegationTerminal is left untouched, unless
+#   -Window is specified—in which case corehostw.exe is used and DelegationTerminal is
+#   also backed up and set to the corehost CLSID. With -Window, the --window argument
+#   is appended in the COM registration.
 #
-#   Uninstall restores DelegationConsole from the backup (or sets it to the WT
-#   stable version if there is no backup), and removes the corehost COM server
-#   registration.
+#   Uninstall restores DelegationConsole (and DelegationTerminal, if it was set by
+#   Install) from the backup, or removes the value if it did not exist before
+#   installation, and removes the corehost COM server registration.
 #
 # Notes:
 #   - No administrator privileges required (all operations are under HKCU only)
+#   - A value is only backed up if it currently exists and is not already corehost.
+#     Missing or already-corehost values are not backed up.
 
 param(
     [Parameter(Mandatory = $true, ParameterSetName = "Install")]
@@ -40,6 +43,59 @@ $ClsidLocalServer = "$ClsidRoot\LocalServer32"
 
 function Write-Step {
     Write-Host "[$((Get-Date).ToString('HH:mm:ss'))] $($args[0])" -ForegroundColor Cyan
+}
+
+# Back up a registry value only if it exists and is not already corehost.
+function Backup-RegValue {
+    param(
+        [string]$Path,
+        [string]$ValueName,
+        [string]$BackupName,
+        [string]$Clsid
+    )
+    $current = $null
+    try { $current = Get-ItemPropertyValue -Path $Path -Name $ValueName -ErrorAction Stop } catch {}
+    if ($current -and $current -ne $Clsid) {
+        Set-ItemProperty -Path $Path -Name $BackupName -Value $current
+        Write-Step "Backed up original $ValueName → $current"
+    } elseif (-not $current) {
+        Write-Step "$ValueName does not exist, skipping backup"
+    } else {
+        Write-Step "$ValueName is already corehost, skipping backup"
+    }
+}
+
+# Restore a registry value from its backup, or remove it if it did not exist
+# before installation (only when it is still pointing at corehost).
+function Restore-RegValue {
+    param(
+        [string]$Path,
+        [string]$ValueName,
+        [string]$BackupName,
+        [string]$Clsid
+    )
+    $backup = $null
+    $hasBackup = $false
+    try {
+        $backup = Get-ItemPropertyValue -Path $Path -Name $BackupName -ErrorAction Stop
+        $hasBackup = $true
+    } catch {}
+
+    if ($hasBackup -and $backup -ne "") {
+        Set-ItemProperty -Path $Path -Name $ValueName -Value $backup
+        Write-Step "$ValueName restored → $backup"
+    } else {
+        $current = $null
+        try { $current = Get-ItemPropertyValue -Path $Path -Name $ValueName -ErrorAction Stop } catch {}
+        if ($current -eq $Clsid) {
+            Remove-ItemProperty -Path $Path -Name $ValueName -ErrorAction SilentlyContinue
+            Write-Step "$ValueName removed (original value did not exist)"
+        } else {
+            Write-Step "$ValueName unchanged (no backup, not corehost)"
+        }
+    }
+
+    Remove-ItemProperty -Path $Path -Name $BackupName -ErrorAction SilentlyContinue
 }
 
 # ── Install ──────────────────────────────────────────────────
@@ -72,24 +128,19 @@ function Install {
         Write-Step "Created registry key: $RegPath"
     }
 
-    # Back up the current DelegationConsole (if it exists and is not corehost itself)
-    $current = $null
-    try { $current = Get-ItemPropertyValue -Path $RegPath -Name DelegationConsole -ErrorAction Stop } catch {}
-    if ($current -and $current -ne $CoreClsid) {
-        Set-ItemProperty -Path $RegPath -Name "DelegationConsoleBackup" -Value $current
-        Write-Step "Backed up original DelegationConsole → $current"
-    } elseif (-not $current) {
-        Set-ItemProperty -Path $RegPath -Name "DelegationConsoleBackup" -Value ""
-        Write-Step "Backed up original DelegationConsole → (none)"
-    } else {
-        Write-Step "DelegationConsole is already corehost, skipping backup"
-    }
-
-    # Set DelegationConsole = corehost CLSID
+    # DelegationConsole: back up (if needed) and set to corehost
+    Backup-RegValue -Path $RegPath -ValueName "DelegationConsole" -BackupName "DelegationConsoleBackup" -Clsid $CoreClsid
     Set-ItemProperty -Path $RegPath -Name "DelegationConsole" -Value $CoreClsid
     Write-Step "DelegationConsole → $CoreClsid (corehost)"
 
-    # Do not modify DelegationTerminal—preserve the user's existing terminal choice
+    # DelegationTerminal: only touched when -Window is used
+    if ($Window) {
+        Backup-RegValue -Path $RegPath -ValueName "DelegationTerminal" -BackupName "DelegationTerminalBackup" -Clsid $CoreClsid
+        Set-ItemProperty -Path $RegPath -Name "DelegationTerminal" -Value $CoreClsid
+        Write-Step "DelegationTerminal → $CoreClsid (corehost, -Window)"
+    } else {
+        Write-Step "DelegationTerminal left untouched (no -Window)"
+    }
 
     # Register the COM server (HKCU)
     if (-not (Test-Path $ClsidRoot)) {
@@ -118,27 +169,12 @@ function Install {
 # ── Uninstall ────────────────────────────────────────────────
 function Uninstall {
     if (Test-Path $RegPath) {
-        # Restore DelegationConsole from the backup
-        $backup = $null
-        try { $backup = Get-ItemPropertyValue -Path $RegPath -Name DelegationConsoleBackup -ErrorAction Stop } catch {}
-
-        if ($null -ne $backup -and $backup -ne "") {
-            # Restore the backed-up original value
-            Set-ItemProperty -Path $RegPath -Name "DelegationConsole" -Value $backup
-            Write-Step "DelegationConsole restored → $backup"
-        } elseif ($null -ne $backup -and $backup -eq "") {
-            # DelegationConsole did not exist before installation; remove the value
-            Remove-ItemProperty -Path $RegPath -Name DelegationConsole -ErrorAction SilentlyContinue
-            Write-Step "DelegationConsole removed (did not exist before installation)"
-        }
-
-        # Clean up the backup value
-        Remove-ItemProperty -Path $RegPath -Name DelegationConsoleBackup -ErrorAction SilentlyContinue
+        # Restore DelegationConsole and DelegationTerminal
+        Restore-RegValue -Path $RegPath -ValueName "DelegationConsole" -BackupName "DelegationConsoleBackup" -Clsid $CoreClsid
+        Restore-RegValue -Path $RegPath -ValueName "DelegationTerminal" -BackupName "DelegationTerminalBackup" -Clsid $CoreClsid
     } else {
         Write-Step "Registry key does not exist, skipping"
     }
-
-    # Do not remove DelegationTerminal, it was never modified by Install
 
     # Remove the corehost CLSID registration
     if (Test-Path $ClsidRoot) {
