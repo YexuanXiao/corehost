@@ -4,11 +4,13 @@
 #include "color_cell_atlas.hpp"
 #include "text_engine.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <flat_map>
 #include <flat_set>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace corehost::window
 {
@@ -31,6 +33,16 @@ class renderer_glyph_cache
         color_atlas_.begin_frame();
         drawn_images_.clear();
         visible_images_.clear();
+    }
+
+    void set_shared_capacity(std::size_t cells) noexcept
+    {
+        atlas_.set_shared_capacity(cells);
+    }
+
+    [[nodiscard]] bool needs_reset() const noexcept
+    {
+        return atlas_.needs_reset();
     }
 
     [[nodiscard]] std::uint32_t atlas_size() const noexcept
@@ -96,6 +108,16 @@ class renderer_glyph_cache
     [[nodiscard]] const uitext::atlas_region *find_transient(std::u16string_view text, bool bold)
     {
         return atlas_.find_or_add_transient(text, bold);
+    }
+
+    [[nodiscard]] bool find_transient_runs(std::u16string_view text, bool bold, std::vector<uitext::atlas_region> &out)
+    {
+        return atlas_.find_or_add_transient_runs(text, bold, out);
+    }
+
+    [[nodiscard]] bool find_row_runs(std::u16string_view text, bool bold, std::vector<uitext::atlas_region> &out)
+    {
+        return atlas_.find_or_add_row_runs(text, bold, out);
     }
 
     [[nodiscard]] const uitext::atlas_region *find_mask(std::uint32_t key, std::uint32_t width, std::uint32_t height,

@@ -563,6 +563,10 @@ class real_window_app
             push_vt_text(std::u16string_view{event.text.data(), event.text.size()});
             return false;
         case window_input_event::kind::resize:
+            if (event.width > 0 && event.height > 0)
+            {
+                set_client_size(static_cast<std::uint32_t>(event.width), static_cast<std::uint32_t>(event.height));
+            }
             renderer_.request_redraw();
             return false;
         case window_input_event::kind::timer:
@@ -1179,26 +1183,38 @@ class real_window_app
                 click_count_ = 0;
                 return;
             }
-            virtual_selection_ = {.active = true,
+            virtual_selection_ = {.active = false,
                                   .mode = corehost::console::selection_mode::text,
                                   .anchor_x = cell_x,
                                   .anchor_y = virtual_y,
                                   .caret_x = cell_x,
                                   .caret_y = virtual_y};
+            selection_anchor_pixel_x_ = event.mouse_x;
             selecting_ = true;
+            sync_selection_to_kernel();
         }
         if (!event.button_down)
         {
             selecting_ = false;
         }
-        if (selecting_)
+        if (selecting_ && event.moved)
         {
-            virtual_selection_ = {.active = true,
-                                  .mode = corehost::console::selection_mode::text,
-                                  .anchor_x = virtual_selection_.anchor_x,
-                                  .anchor_y = virtual_selection_.anchor_y,
-                                  .caret_x = cell_x,
-                                  .caret_y = virtual_y};
+            const auto layout = renderer_.presented_layout();
+            const auto cell_width = std::max(1, static_cast<int>(std::ceil(layout.cell_width())));
+            const auto threshold = (cell_width + 1) / 2;
+            const auto distance = std::abs(static_cast<int>(event.mouse_x) - selection_anchor_pixel_x_);
+            virtual_selection_.active = distance >= threshold;
+            virtual_selection_.mode = corehost::console::selection_mode::text;
+            if (distance < cell_width)
+            {
+                virtual_selection_.caret_x = virtual_selection_.anchor_x;
+                virtual_selection_.caret_y = virtual_selection_.anchor_y;
+            }
+            else
+            {
+                virtual_selection_.caret_x = cell_x;
+                virtual_selection_.caret_y = virtual_y;
+            }
             sync_selection_to_kernel();
         }
     }
@@ -1490,6 +1506,7 @@ class real_window_app
     int click_count_{};
     corehost::console::selection_range virtual_selection_{};
     bool selecting_{};
+    std::int16_t selection_anchor_pixel_x_{};
     bool focused_{true};
     bool alternate_active_{};
     bool scrollbar_hovered_{};

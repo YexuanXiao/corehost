@@ -223,10 +223,15 @@ class renderer_view_worker
             .text_blink_on = committed_.text_blink_on(),
             .metrics = frame_metrics_,
         };
-        const bool rebuild_all = force_full || row_quads_.size() != frame_rows_;
+        glyphs_.set_shared_capacity(frame_columns_ * frame_rows_);
+        const bool rebuild_all = force_full || row_quads_.size() != frame_rows_ || glyphs_.needs_reset();
         if (rebuild_all)
         {
             row_quads_.reset(frame_rows_);
+        }
+        else
+        {
+            row_cache_.mark_rows_dirty(transient_rows_);
         }
         grid_painter_.begin_frame(frame, rebuild_all);
         bool any_blinking = false;
@@ -249,6 +254,8 @@ class renderer_view_worker
             }
         }
         row_quads_.compose(content_quads_);
+        const auto current_transient_rows = grid_painter_.transient_rows();
+        transient_rows_.assign(current_transient_rows.begin(), current_transient_rows.end());
         LOG2("content quads full=%d rows=%zu rowquads=%zu dirty=%zu dirtyfull=%d changed=%d content=%zu view0=%04x",
              rebuild_all ? 1 : 0, frame_rows_, row_quads_.size(), row_cache_.dirty_rows().size(),
              row_cache_.dirty_full() ? 1 : 0, frame_changed_ ? 1 : 0, content_quads_.text_count(),
@@ -585,18 +592,22 @@ class renderer_view_worker
         }
         else
         {
+            glyphs_.set_shared_capacity(frame_columns_ * frame_rows_);
+            const bool glyph_reset = glyphs_.needs_reset();
+            const bool transient_refresh = !transient_rows_.empty();
             const bool base_changed = frame_resized_ || frame_scroll_changed_ || frame_dpi_changed_ ||
                                       frame_selection_changed_ || frame_focus_changed_ || frame_composition_changed_ ||
                                       frame_text_blink_changed_ || frame_redraw_requested_ || frame_changed_ ||
-                                      frame_scrollbar_visual_changed_;
+                                      frame_scrollbar_visual_changed_ || glyph_reset || transient_refresh;
             const bool full_content = frame_resized_ || frame_scroll_changed_ || frame_dpi_changed_ ||
                                       frame_selection_changed_ || frame_focus_changed_ || frame_composition_changed_ ||
-                                      frame_text_blink_changed_ || frame_redraw_requested_ || row_cache_.dirty_full();
+                                      frame_text_blink_changed_ || frame_redraw_requested_ || row_cache_.dirty_full() ||
+                                      glyph_reset;
             if (full_content)
             {
                 build_content_quads(true);
             }
-            else if (frame_changed_)
+            else if (frame_changed_ || transient_refresh)
             {
                 build_content_quads(false);
             }
@@ -766,6 +777,7 @@ class renderer_view_worker
     renderer_committed_frame committed_;
     renderer_scroll_state scroll_;
     renderer_row_cache row_cache_;
+    std::vector<std::size_t> transient_rows_;
     renderer_row_quad_cache row_quads_;
     renderer_quad_cache content_quads_;
     renderer_quad_cache cursor_quads_;

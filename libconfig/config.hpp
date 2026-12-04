@@ -232,7 +232,7 @@ struct window_behavior_config
     client_exit_policy exit_policy{default_exit_policy};
     bool shadow{true};
     bool always_on_top{};
-    bool inherit_working_directory{};
+    bool inherit_working_directory{true};
     bool allow_move_resize{true};
     std::uint8_t opacity{default_opacity};
 };

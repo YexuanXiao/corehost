@@ -14,9 +14,13 @@
 #include "utility/log.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <string>
+#include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace corehost::window
@@ -59,9 +63,25 @@ class renderer_grid_painter
     // Paints one row into a row-local quad cache and returns whether the row
     // contains blinking text.
     bool paint_row(renderer_quad_cache &target, std::size_t y);
+    [[nodiscard]] std::span<const std::size_t> transient_rows() const noexcept
+    {
+        return transient_rows_;
+    }
 
   private:
     void build_composition_cells();
+    void build_complex_runs(std::size_t y);
+    void mark_composition_columns(std::size_t y);
+    void paint_composition_run(std::size_t y);
+    void paint_complex_text(std::u16string_view text, std::size_t start, std::size_t y,
+                            config::console_color foreground, float alpha, bool bold);
+    void paint_complex_regions(std::span<const uitext::atlas_region> regions, std::size_t start, std::size_t y,
+                               config::console_color foreground, float alpha);
+    void paint_complex_runs(std::size_t y);
+    [[nodiscard]] static bool is_complex_cell(const screen::cell &value) noexcept;
+    [[nodiscard]] std::u16string cell_text(const screen::cell &value) const;
+    void append_cell_text(std::u16string &target, const screen::cell &value) const;
+    [[nodiscard]] std::u16string cluster_text(std::size_t y, std::size_t start, std::size_t &end) const;
     void paint_cell(std::size_t x, std::size_t y);
     void paint_background(std::size_t x, std::size_t y, config::console_color background, screen::cell_width width);
     void paint_selection(std::size_t x, std::size_t y, config::console_color foreground,
@@ -75,6 +95,10 @@ class renderer_grid_painter
                     float text_alpha, bool bold);
     bool paint_color_glyph(std::size_t x, std::size_t y, const screen::cell &value, config::console_color foreground,
                            float text_alpha);
+    bool paint_color_text(std::u16string_view text, std::size_t x, std::size_t y, config::console_color foreground,
+                          float alpha);
+    bool paint_color_regions(std::span<const uitext::color_atlas_region> regions, std::size_t x, std::size_t y,
+                             config::console_color foreground, float alpha);
     [[nodiscard]] bool is_composition_cell(std::size_t x, std::size_t y) const noexcept;
 
     const config::corehost_config &config_;
@@ -86,6 +110,29 @@ class renderer_grid_painter
     const renderer_scroll_state &scroll_;
     renderer_presenter &presenter_;
     std::vector<screen::cell> composition_cells_;
+    struct complex_run
+    {
+        std::size_t start{};
+        std::u16string text;
+        config::console_color foreground{};
+        float alpha{1.0f};
+        bool bold{};
+        bool blink_off{};
+        bool color{};
+        std::vector<uitext::color_atlas_region> color_regions;
+    };
+    std::vector<complex_run> complex_runs_;
+    std::vector<std::uint8_t> complex_columns_;
+    std::vector<uitext::atlas_region> complex_regions_;
+    struct row_shaped_run
+    {
+        std::u16string text;
+        bool bold{};
+        std::vector<uitext::atlas_region> regions;
+    };
+    std::vector<std::vector<row_shaped_run>> row_shaped_runs_;
+    std::vector<std::size_t> transient_rows_;
+    bool row_transient_{};
     const frame *frame_{};
     float cell_width_{};
     float cell_height_{};
@@ -132,13 +179,285 @@ inline void renderer_grid_painter::build_composition_cells()
     }
 }
 
+inline std::u16string renderer_grid_painter::cluster_text(std::size_t y, std::size_t start, std::size_t &end) const
+{
+    const auto &first = rows_.cell_at(start, y, frame_->columns);
+    if (!first.has_cluster())
+    {
+        end = start;
+        return {};
+    }
+
+    const auto style_index = first.style();
+    std::u16string text;
+    end = start;
+    while (end < frame_->columns)
+    {
+        const auto &value = rows_.cell_at(end, y, frame_->columns);
+        if (!value.has_cluster() || is_composition_cell(end, y) || value.style() != style_index)
+        {
+            break;
+        }
+        text.append(cell_text(value));
+        ++end;
+    }
+    return text;
+}
+
+inline void renderer_grid_painter::build_complex_runs(std::size_t y)
+{
+    const auto &palette = scheme_.palette;
+    for (std::size_t x = 0; x < frame_->columns;)
+    {
+        const auto &cell = rows_.cell_at(x, y, frame_->columns);
+        if (is_composition_cell(x, y) || cell.has_image() || uitext::box_drawing::contains(cell.primary()))
+        {
+            ++x;
+            continue;
+        }
+
+        const auto style_index = cell.style();
+        const auto &style = rows_.style_of(cell);
+        auto foreground = foreground_color(style, palette, config_.text.bold_is_bright);
+        auto alpha = 1.0f;
+        if (has_attribute(style, screen::text_style_attribute::faint))
+        {
+            if (palette.faint == config::faint_mode::alpha)
+            {
+                alpha = 0.5f;
+            }
+            else
+            {
+                foreground = blend_color(foreground, background_color(style, palette), 0.5f);
+            }
+        }
+
+        if (cell.has_cluster())
+        {
+            std::size_t end = x;
+            auto text = cluster_text(y, x, end);
+            const auto color_regions = glyphs_.find_color(text);
+            if (!color_regions.empty())
+            {
+                complex_run run;
+                run.start = x;
+                run.text = std::move(text);
+                run.foreground = foreground;
+                run.alpha = alpha;
+                run.bold = has_attribute(style, screen::text_style_attribute::bold);
+                run.blink_off = config_.text.blink_enable &&
+                                has_attribute(style, screen::text_style_attribute::blink) && !frame_->text_blink_on;
+                run.color = true;
+                run.color_regions.assign(color_regions.begin(), color_regions.end());
+                for (auto index = x; index < end; ++index)
+                {
+                    complex_columns_[index] = 1;
+                }
+                complex_runs_.push_back(std::move(run));
+                x = end;
+                continue;
+            }
+        }
+
+        const auto start = x;
+        bool needs_shaping = false;
+        while (x < frame_->columns)
+        {
+            const auto &value = rows_.cell_at(x, y, frame_->columns);
+            if (is_composition_cell(x, y) || value.has_image() || value.style() != style_index ||
+                uitext::box_drawing::contains(value.primary()))
+            {
+                break;
+            }
+            if (value.has_cluster() && !glyphs_.find_color(cell_text(value)).empty())
+            {
+                break;
+            }
+            if (!value.is_continuation())
+            {
+                needs_shaping = needs_shaping || is_complex_cell(value);
+            }
+            ++x;
+        }
+
+        if (!needs_shaping)
+        {
+            continue;
+        }
+
+        complex_run run;
+        run.start = start;
+        run.foreground = foreground;
+        run.alpha = alpha;
+        run.bold = has_attribute(style, screen::text_style_attribute::bold);
+        run.blink_off = config_.text.blink_enable && has_attribute(style, screen::text_style_attribute::blink) &&
+                        !frame_->text_blink_on;
+        run.text.reserve(x - start);
+        for (auto index = start; index < x; ++index)
+        {
+            const auto &value = rows_.cell_at(index, y, frame_->columns);
+            if (!value.is_continuation())
+            {
+                append_cell_text(run.text, value);
+            }
+        }
+        assert(!run.text.empty());
+        for (auto index = start; index < x; ++index)
+        {
+            complex_columns_[index] = 1;
+        }
+        complex_runs_.push_back(std::move(run));
+    }
+}
+
+inline void renderer_grid_painter::paint_complex_regions(std::span<const uitext::atlas_region> regions,
+                                                         std::size_t start, std::size_t y,
+                                                         config::console_color foreground, float alpha)
+{
+    const auto metrics = frame_->metrics;
+    for (const auto &region : regions)
+    {
+        d3d12ui::text_quad quad{
+            .x = static_cast<float>(start) * cell_width_ + static_cast<float>(region.left),
+            .y = static_cast<float>(y) * cell_height_ + metrics.ascent + static_cast<float>(region.top) + scroll_shift_,
+            .width = static_cast<float>(region.width),
+            .height = static_cast<float>(region.height),
+            .u0 = static_cast<float>(region.x) * atlas_scale_,
+            .v0 = static_cast<float>(region.y) * atlas_scale_,
+            .u1 = static_cast<float>(region.x + region.width) * atlas_scale_,
+            .v1 = static_cast<float>(region.y + region.height) * atlas_scale_,
+        };
+        set_tint(quad, foreground, alpha);
+        target_->append_text(quad);
+    }
+}
+
+inline void renderer_grid_painter::paint_complex_text(std::u16string_view text, std::size_t start, std::size_t y,
+                                                      config::console_color foreground, float alpha, bool bold)
+{
+    if (!glyphs_.find_transient_runs(text, bold, complex_regions_))
+    {
+        return;
+    }
+    row_transient_ = true;
+    paint_complex_regions(complex_regions_, start, y, foreground, alpha);
+}
+
+inline void renderer_grid_painter::paint_complex_runs(std::size_t y)
+{
+    for (const auto &run : complex_runs_)
+    {
+        if (run.blink_off)
+        {
+            continue;
+        }
+        if (run.color)
+        {
+            row_transient_ =
+                paint_color_regions(run.color_regions, run.start, y, run.foreground, run.alpha) || row_transient_;
+            continue;
+        }
+
+        auto &row = row_shaped_runs_[y];
+        const auto cached = std::find_if(row.begin(), row.end(), [&](const row_shaped_run &entry) {
+            return entry.bold == run.bold && entry.text == run.text;
+        });
+        if (cached != row.end())
+        {
+            paint_complex_regions(cached->regions, run.start, y, run.foreground, run.alpha);
+            continue;
+        }
+
+        row_shaped_run entry;
+        entry.text = run.text;
+        entry.bold = run.bold;
+        if (!glyphs_.find_row_runs(entry.text, entry.bold, entry.regions))
+        {
+            row_transient_ = true;
+            paint_complex_text(run.text, run.start, y, run.foreground, run.alpha, run.bold);
+            continue;
+        }
+        paint_complex_regions(entry.regions, run.start, y, run.foreground, run.alpha);
+        row.push_back(std::move(entry));
+    }
+}
+
+inline void renderer_grid_painter::mark_composition_columns(std::size_t y)
+{
+    if (y != frame_->composition_y || frame_->composition.empty() || composition_cells_.empty())
+    {
+        return;
+    }
+    for (std::size_t index = 0; index < composition_cells_.size(); ++index)
+    {
+        const auto x = frame_->composition_x + index;
+        if (x < complex_columns_.size())
+        {
+            complex_columns_[x] = 1;
+        }
+    }
+}
+
+inline void renderer_grid_painter::paint_composition_run(std::size_t y)
+{
+    if (y != frame_->composition_y || frame_->composition.empty() || composition_cells_.empty())
+    {
+        return;
+    }
+    const auto foreground =
+        foreground_color(rows_.style_of(composition_cells_.front()), scheme_.palette, config_.text.bold_is_bright);
+    paint_complex_text(frame_->composition, frame_->composition_x, y, foreground, 1.0f, false);
+}
+
+inline bool renderer_grid_painter::is_complex_cell(const screen::cell &value) noexcept
+{
+    return !value.is_blank() && !value.is_continuation() && !uitext::box_drawing::contains(value.primary()) &&
+           (value.has_cluster() || !uitext::is_safe_glyph_cache_key(value.primary()));
+}
+
+inline std::u16string renderer_grid_painter::cell_text(const screen::cell &value) const
+{
+    if (value.has_cluster())
+    {
+        const auto cluster = rows_.cluster_of(value);
+        return std::u16string{cluster.begin(), cluster.end()};
+    }
+    return std::u16string(1, value.primary());
+}
+
+inline void renderer_grid_painter::append_cell_text(std::u16string &target, const screen::cell &value) const
+{
+    if (value.has_cluster())
+    {
+        const auto cluster = rows_.cluster_of(value);
+        target.append(cluster.begin(), cluster.end());
+    }
+    else
+    {
+        target.push_back(value.primary());
+    }
+}
+
 inline void renderer_grid_painter::begin_frame(const frame &value, bool reset_glyph_frame)
 {
     frame_ = &value;
     reset_glyph_frame_ = reset_glyph_frame;
+    glyphs_.begin_frame();
+    transient_rows_.clear();
+    if (row_shaped_runs_.size() != value.rows)
+    {
+        row_shaped_runs_.clear();
+        row_shaped_runs_.resize(value.rows);
+    }
+    else if (reset_glyph_frame_)
+    {
+        for (auto &row : row_shaped_runs_)
+        {
+            row.clear();
+        }
+    }
     if (reset_glyph_frame_)
     {
-        glyphs_.begin_frame();
         has_blinking_text_ = false;
     }
 
@@ -157,9 +476,20 @@ inline bool renderer_grid_painter::paint_row(renderer_quad_cache &target, std::s
     target.begin_frame();
     target_ = &target;
     row_has_blinking_ = false;
+    row_transient_ = false;
+    complex_columns_.assign(frame_->columns, 0);
+    complex_runs_.clear();
+    build_complex_runs(y);
+    mark_composition_columns(y);
     for (std::size_t x = 0; x < frame_->columns; ++x)
     {
         paint_cell(x, y);
+    }
+    paint_complex_runs(y);
+    paint_composition_run(y);
+    if (row_transient_)
+    {
+        transient_rows_.push_back(y);
     }
     target_ = nullptr;
     has_blinking_text_ = has_blinking_text_ || row_has_blinking_;
@@ -324,15 +654,20 @@ inline void renderer_grid_painter::paint_image(std::size_t x, std::size_t y, con
     target_->append_image(d3d12ui::image_quad{image_id, quad});
 }
 
-inline bool renderer_grid_painter::paint_color_glyph(std::size_t x, std::size_t y, const screen::cell &value,
-                                                     config::console_color foreground, float alpha)
+inline bool renderer_grid_painter::paint_color_text(std::u16string_view text, std::size_t x, std::size_t y,
+                                                    config::console_color foreground, float alpha)
 {
-    if (!config_.font.color_emoji || !value.has_cluster())
+    if (!config_.font.color_emoji || text.empty())
     {
         return false;
     }
-    const auto cluster = rows_.cluster_of(value);
-    const auto regions = glyphs_.find_color(std::u16string_view{cluster.data(), cluster.size()});
+    return paint_color_regions(glyphs_.find_color(text), x, y, foreground, alpha);
+}
+
+inline bool renderer_grid_painter::paint_color_regions(std::span<const uitext::color_atlas_region> regions,
+                                                       std::size_t x, std::size_t y, config::console_color foreground,
+                                                       float alpha)
+{
     if (regions.empty())
     {
         return false;
@@ -352,12 +687,21 @@ inline bool renderer_grid_painter::paint_color_glyph(std::size_t x, std::size_t 
             .u1 = static_cast<float>(region.x + region.width) * scale,
             .v1 = static_cast<float>(region.y + region.height) * scale,
         };
-        set_tint(quad,
-                 region.kind == uitext::glyph_color_kind::color ? config::console_color{255, 255, 255} : foreground,
-                 alpha);
+        set_tint(quad, region.kind != 0 ? config::console_color{255, 255, 255} : foreground, alpha);
         target_->append_color(quad);
     }
     return true;
+}
+
+inline bool renderer_grid_painter::paint_color_glyph(std::size_t x, std::size_t y, const screen::cell &value,
+                                                     config::console_color foreground, float alpha)
+{
+    if (!value.has_cluster())
+    {
+        return false;
+    }
+    const auto cluster = rows_.cluster_of(value);
+    return paint_color_text(std::u16string_view{cluster.data(), cluster.size()}, x, y, foreground, alpha);
 }
 
 inline bool renderer_grid_painter::paint_text(std::size_t x, std::size_t y, const screen::cell &value,
@@ -382,14 +726,23 @@ inline bool renderer_grid_painter::paint_text(std::size_t x, std::size_t y, cons
 
     if (paint_color_glyph(x, y, value, foreground, alpha))
     {
+        row_transient_ = true;
         return true;
     }
 
     const auto *region =
         value.is_scalar() && !bold ? glyphs_.find_glyph(value.primary()) : glyphs_.find_transient(text, bold);
+    if (region == nullptr && value.is_scalar())
+    {
+        region = glyphs_.find_transient(text, bold);
+    }
     if (region == nullptr)
     {
         return true;
+    }
+    if (region->transient)
+    {
+        row_transient_ = true;
     }
     const auto metrics = frame_->metrics;
     const auto atlas_scale = atlas_scale_;
@@ -486,6 +839,11 @@ inline void renderer_grid_painter::paint_cell(std::size_t x, std::size_t y)
         {
             return;
         }
+    }
+
+    if (x < complex_columns_.size() && complex_columns_[x] != 0)
+    {
+        return;
     }
 
     (void)paint_text(x, y, cell, foreground, text_alpha_, bold);

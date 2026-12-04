@@ -207,6 +207,10 @@ Data mostly flows in two directions. Output from a console application arrives a
 4. Dynamic updating of the configuration
 5. Use XAML Islands to provide tabs and settings pages
 
+## Known issues
+
+- Emoji Keycap does not display correctly. An Emoji Keycap consists of 3 code points: U+0031, which is ASCII 1, U+FE0F Unicode Variation Selector-16, and U+20E3 Combining Enclosing Keycap. When Cascadia Mono is used as the first font, DWrite will use its glyph because Cascadia Mono already provides U+0031. Resolving this issue requires a full-width Emoji font.
+
 ## The Future of the Windows Console and corehost
 
 corehost currently has two issues:

@@ -1,5 +1,6 @@
 #include "cell_atlas.hpp"
 #include "color_cell_atlas.hpp"
+#include "safe_glyph_cache.hpp"
 #include "text_engine.hpp"
 
 #include <array>
@@ -20,6 +21,28 @@ int main()
             corehost::uitext::font_fallback_entry{u"Segoe UI Symbol"},
         };
         corehost::uitext::text_engine engine{families, 16.0f};
+        std::vector<corehost::uitext::glyph_bitmap> standard_glyphs;
+        engine.rasterize(u"A", standard_glyphs);
+        if (standard_glyphs.empty() || !standard_glyphs.front().standard_font)
+        {
+            std::fprintf(stderr, "standard font detection failed\n");
+            return EXIT_FAILURE;
+        }
+        if (!corehost::uitext::is_safe_glyph_cache_key(u'A') || !corehost::uitext::is_safe_glyph_cache_key(u'\u4E00') ||
+            !corehost::uitext::is_safe_glyph_cache_key(u'\u0500') ||
+            !corehost::uitext::is_safe_glyph_cache_key(u'\u0530') ||
+            !corehost::uitext::is_safe_glyph_cache_key(u'\u10A0') ||
+            !corehost::uitext::is_safe_glyph_cache_key(u'\u1200') ||
+            !corehost::uitext::is_safe_glyph_cache_key(u'\u1400') ||
+            !corehost::uitext::is_safe_glyph_cache_key(u'\u1F00') ||
+            !corehost::uitext::is_safe_glyph_cache_key(u'\u2800') ||
+            !corehost::uitext::is_safe_glyph_cache_key(u'\u3300') ||
+            corehost::uitext::is_safe_glyph_cache_key(u'\u0627') ||
+            corehost::uitext::is_safe_glyph_cache_key(u'\u0301'))
+        {
+            std::fprintf(stderr, "safe glyph cache ranges failed\n");
+            return EXIT_FAILURE;
+        }
         const auto metrics = engine.metrics();
         if (metrics.advance <= 0.0f || metrics.ascent <= 0.0f || metrics.descent < 0.0f)
         {
@@ -37,6 +60,38 @@ int main()
         }
 
         corehost::uitext::cell_atlas atlas{engine};
+        if (atlas.find_or_add(u'\u4E00') == nullptr || atlas.find_or_add(u'\u0627') != nullptr)
+        {
+            std::fprintf(stderr, "glyph cache safety policy failed\n");
+            return EXIT_FAILURE;
+        }
+        atlas.set_shared_capacity(1);
+        const auto *shared_first = atlas.find_or_add(u'\u00E9');
+        const auto *shared_second = atlas.find_or_add(u'\u00EA');
+        if (shared_first == nullptr || shared_second == nullptr || atlas.needs_reset())
+        {
+            std::fprintf(stderr, "shared generation rotation failed first=%p second=%p reset=%d\n",
+                         (void *)shared_first, (void *)shared_second, atlas.needs_reset());
+            return EXIT_FAILURE;
+        }
+        atlas.begin_frame();
+        corehost::uitext::cell_atlas small_atlas{engine, 32};
+        for (char16_t scalar = 0x21; scalar <= 0x7E; ++scalar)
+        {
+            (void)small_atlas.find_or_add(scalar);
+        }
+        if (!small_atlas.needs_reset())
+        {
+            std::fprintf(stderr, "atlas growth was not requested\n");
+            return EXIT_FAILURE;
+        }
+        small_atlas.begin_frame();
+        if (small_atlas.size() <= 32)
+        {
+            std::fprintf(stderr, "atlas did not grow\n");
+            return EXIT_FAILURE;
+        }
+
         std::vector<corehost::uitext::glyph_bitmap> italic_glyphs;
         engine.rasterize(u"i", italic_glyphs, false, true);
         if (italic_glyphs.empty() || italic_glyphs.front().width <= 0)
@@ -58,11 +113,23 @@ int main()
             std::fprintf(stderr, "cell atlas cache failed\n");
             return EXIT_FAILURE;
         }
+        const auto pixels = atlas.pixels();
+        const auto atlas_size = atlas.size();
+        const auto pixel_at = [&](std::uint32_t x, std::uint32_t y) {
+            return pixels[static_cast<std::size_t>(y) * atlas_size + x];
+        };
+        if (pixel_at(first->x - 1, first->y - 1) != 0 ||
+            pixel_at(first->x + first->width, first->y + first->height) != 0)
+        {
+            std::fprintf(stderr, "cell atlas padding was not cleared\n");
+            return EXIT_FAILURE;
+        }
         atlas.clear_dirty();
 
         std::vector<corehost::uitext::glyph_bitmap> glyphs;
         const auto *bold = atlas.find_or_add_transient(u"M", true);
-        if (bold == nullptr || bold->width == 0 || bold->height == 0)
+        const auto *bold_again = atlas.find_or_add_transient(u"M", true);
+        if (bold == nullptr || bold != bold_again || bold->width == 0 || bold->height == 0)
         {
             std::fprintf(stderr, "bold cell atlas failed\n");
             return EXIT_FAILURE;
@@ -73,6 +140,22 @@ int main()
         {
             std::fprintf(stderr, "non-BMP transient atlas failed\n");
             return EXIT_FAILURE;
+        }
+
+        std::vector<corehost::uitext::atlas_region> shaped_runs;
+        if (!atlas.find_or_add_transient_runs(u"\u0633\u0644\u0627\u0645", false, shaped_runs) || shaped_runs.empty())
+        {
+            std::fprintf(stderr, "shaped transient run failed\n");
+            return EXIT_FAILURE;
+        }
+        for (const auto &shaped : shaped_runs)
+        {
+            if (pixel_at(shaped.x - 1, shaped.y - 1) != 0 ||
+                pixel_at(shaped.x + shaped.width, shaped.y + shaped.height) != 0)
+            {
+                std::fprintf(stderr, "shaped atlas padding was not cleared\n");
+                return EXIT_FAILURE;
+            }
         }
 
         atlas.begin_frame();
@@ -123,6 +206,13 @@ int main()
         if (color_layers.empty())
         {
             std::fprintf(stderr, "color glyph atlas failed\n");
+            return EXIT_FAILURE;
+        }
+        const auto color_layer_count = color_layers.size();
+        const auto repeated_color_layers = color_atlas.find_or_add(u"\U0001F600");
+        if (repeated_color_layers.size() != color_layer_count)
+        {
+            std::fprintf(stderr, "color glyph atlas returned stale layers\n");
             return EXIT_FAILURE;
         }
 

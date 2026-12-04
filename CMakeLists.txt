@@ -104,6 +104,7 @@ add_subdirectory(libcoreui)
 add_subdirectory(libime)
 add_subdirectory(libcorewindow)
 add_subdirectory(libuitext)
+add_subdirectory(libuitext/tests)
 
 # ── libcorepty (new modular host assembly) ───────────
 add_subdirectory(libcorepty)

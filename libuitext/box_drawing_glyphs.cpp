@@ -5,6 +5,7 @@
 #include "box_drawing_glyphs.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -1117,10 +1118,10 @@ bool contains(char16_t scalar) noexcept
 
 bool rasterize(char16_t scalar, std::uint32_t width, std::uint32_t height, std::span<std::uint8_t> alpha) noexcept
 {
-    if (!contains(scalar) || width == 0 || height == 0 || alpha.size() != static_cast<std::size_t>(width) * height)
-    {
-        return false;
-    }
+    assert(contains(scalar));
+    assert(width != 0);
+    assert(height != 0);
+    assert(alpha.size() == static_cast<std::size_t>(width) * height);
 
     std::fill(alpha.begin(), alpha.end(), std::uint8_t{0});
 

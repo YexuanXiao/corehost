@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
+#include <limits>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -36,12 +37,15 @@ struct cell_metrics
 
 struct glyph_bitmap
 {
-    int width{};
-    int height{};
-    int left{};
-    int top{};
+    std::int16_t width{};
+    std::int16_t height{};
+    std::int16_t left{};
+    std::int16_t top{};
     std::span<const std::uint8_t> alpha;
+    bool standard_font{};
 };
+
+static_assert(sizeof(glyph_bitmap) == 32);
 
 enum class glyph_color_kind : std::uint8_t
 {
@@ -102,6 +106,7 @@ inline std::size_t fallback_count(const config::font_config &font) noexcept
     return std::clamp<std::size_t>(font.family_fallback_list.count, 1, config::max_font_fallbacks);
 }
 } // namespace detail
+
 class text_engine
 {
   public:
@@ -234,6 +239,7 @@ class text_engine
                 .left = region.left,
                 .top = region.top,
                 .alpha = std::span<const std::uint8_t>{alpha_storage_.data() + region.offset, region.size},
+                .standard_font = region.standard_font,
             });
         }
     }
@@ -320,7 +326,7 @@ class text_engine
                 }
                 else
                 {
-                    owner_.rasterize_run(*glyph_run);
+                    owner_.rasterize_run(*glyph_run, baseline_x);
                 }
             }
             return S_OK;
@@ -363,13 +369,16 @@ class text_engine
 
     struct glyph_region
     {
-        int width{};
-        int height{};
-        int left{};
-        int top{};
-        std::size_t offset{};
-        std::size_t size{};
+        std::int16_t width{};
+        std::int16_t height{};
+        std::int16_t left{};
+        std::int16_t top{};
+        std::uint32_t offset{};
+        std::uint32_t size{};
+        bool standard_font{};
     };
+
+    static_assert(sizeof(glyph_region) == 20);
 
     [[nodiscard]] winrt::com_ptr<IDWriteTextFormat3> make_format(const font_fallback_entry &family,
                                                                  const std::array<config::font_axis, 5> &axes,
@@ -430,6 +439,7 @@ class text_engine
                 DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, font.put()));
             winrt::com_ptr<IDWriteFontFace> base_face;
             winrt::check_hresult(font->CreateFontFace(base_face.put()));
+            base_face_ = base_face;
             return measure_face(base_face.get(), size_);
         }
 
@@ -572,18 +582,28 @@ class text_engine
 
         const auto width = static_cast<std::size_t>(bounds.right - bounds.left);
         const auto height = static_cast<std::size_t>(bounds.bottom - bounds.top);
+        assert(width <= static_cast<std::size_t>(std::numeric_limits<std::int16_t>::max()));
+        assert(height <= static_cast<std::size_t>(std::numeric_limits<std::int16_t>::max()));
+        assert(bounds.left >= std::numeric_limits<std::int16_t>::min() &&
+               bounds.left <= std::numeric_limits<std::int16_t>::max());
+        assert(bounds.top >= std::numeric_limits<std::int16_t>::min() &&
+               bounds.top <= std::numeric_limits<std::int16_t>::max());
+        assert(width * height <= std::numeric_limits<std::uint32_t>::max());
         const auto offset = alpha_storage_.size();
+        assert(offset <= std::numeric_limits<std::uint32_t>::max());
+        assert(offset + width * height <= std::numeric_limits<std::uint32_t>::max());
         alpha_storage_.resize(offset + width * height);
         winrt::check_hresult(analysis->CreateAlphaTexture(
             DWRITE_TEXTURE_ALIASED_1x1, &bounds, alpha_storage_.data() + offset, static_cast<UINT32>(width * height)));
 
         regions_.push_back(glyph_region{
-            .width = static_cast<int>(width),
-            .height = static_cast<int>(height),
-            .left = bounds.left,
-            .top = bounds.top,
-            .offset = offset,
-            .size = width * height,
+            .width = static_cast<std::int16_t>(width),
+            .height = static_cast<std::int16_t>(height),
+            .left = static_cast<std::int16_t>(bounds.left),
+            .top = static_cast<std::int16_t>(bounds.top),
+            .offset = static_cast<std::uint32_t>(offset),
+            .size = static_cast<std::uint32_t>(width * height),
+            .standard_font = run.fontFace == base_face_.get(),
         });
     }
 
@@ -594,6 +614,7 @@ class text_engine
     std::size_t family_count_{};
     winrt::com_ptr<IDWriteFontFallback> fallback_;
     winrt::com_ptr<IDWriteTypography> typography_;
+    winrt::com_ptr<IDWriteFontFace> base_face_;
     std::array<config::font_axis, 5> variation_{};
     std::array<config::font_axis, 5> variation_bold_{};
     std::array<config::font_axis, 5> variation_italic_{};

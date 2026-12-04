@@ -4,6 +4,7 @@
 #include "renderer_view.hpp"
 #include "screen_buffer.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <span>
 #include <vector>
@@ -105,6 +106,11 @@ class renderer_row_cache
     [[nodiscard]] std::span<const std::size_t> dirty_rows() const noexcept
     {
         return dirty_rows_;
+    }
+
+    void mark_rows_dirty(std::span<const std::size_t> rows)
+    {
+        dirty_rows_.insert(dirty_rows_.end(), rows.begin(), rows.end());
     }
 
     void clear_dirty_rows() noexcept
