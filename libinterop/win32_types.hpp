@@ -14,7 +14,7 @@ using word = std::uint16_t;
 using dword = std::uint32_t;
 using boolean = std::int32_t;
 
-struct alignas(2) coord final
+struct alignas(2) coord
 {
     std::int16_t x{};
     std::int16_t y{};
@@ -22,7 +22,7 @@ struct alignas(2) coord final
     friend constexpr bool operator==(const coord &, const coord &) noexcept = default;
 };
 
-struct alignas(2) small_rect final
+struct alignas(2) small_rect
 {
     std::int16_t left{};
     std::int16_t top{};
@@ -37,13 +37,13 @@ union char_union final {
     char ascii_char;
 };
 
-struct alignas(2) char_info final
+struct alignas(2) char_info
 {
     char_union char_data;
     word attributes{};
 };
 
-struct alignas(2) console_screen_buffer_info final
+struct alignas(2) console_screen_buffer_info
 {
     coord size{};
     coord cursor_position{};
@@ -52,26 +52,26 @@ struct alignas(2) console_screen_buffer_info final
     coord maximum_window_size{};
 };
 
-struct alignas(4) console_cursor_info final
+struct alignas(4) console_cursor_info
 {
     dword size{};
     boolean visible{};
 };
 
-struct alignas(4) console_selection_info final
+struct alignas(4) console_selection_info
 {
     dword flags{};
     coord selection_anchor{};
     coord selection{};
 };
 
-struct alignas(4) console_font_info final
+struct alignas(4) console_font_info
 {
     dword font_index{};
     coord font_size{};
 };
 
-struct alignas(4) console_font_infoex final
+struct alignas(4) console_font_infoex
 {
     dword cb_size{sizeof(console_font_infoex)};
     dword font_index{};

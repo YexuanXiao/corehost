@@ -171,11 +171,12 @@ void test_line_flags_and_images()
 
 void test_console_state()
 {
-    console_state state(20, 5);
-    state.set_cursor(3, 2);
-    check(state.cursor().x == 3 && state.cursor().y == 2, "console cursor");
-    state.move_cursor(100, -100);
-    check(state.cursor().x == 19 && state.cursor().y == 0, "console cursor clamp");
+    corehost::screen::screen_buffer state_buffer(20, 5);
+    corehost::console::console_state state(20, 5);
+    state_buffer.set_cursor_position(std::size_t{3}, std::size_t{2});
+    check(state_buffer.cursor_x() == 3 && state_buffer.cursor_y() == 2, "console cursor");
+    state_buffer.set_cursor_position(state_buffer.cursor_x() + 100, std::size_t{0});
+    check(state_buffer.cursor_x() == 19 && state_buffer.cursor_y() == 0, "console cursor clamp");
 
     check(state.tabs()[0], "tab 0");
     check(state.tabs()[8], "tab 8");
@@ -184,25 +185,21 @@ void test_console_state()
     state.tabs().set(4, true);
     check(state.previous_tab_stop(8) == 4, "custom tab");
 
-    state.set_scroll_region(1, 3);
+    state.set_scroll_region(1, 3, state_buffer.height());
     check(state.in_scroll_region(1) && state.in_scroll_region(3), "scroll region");
     check(!state.in_scroll_region(0), "outside scroll region");
-    state.reset_scroll_region();
+    state.reset_scroll_region(state_buffer.height());
     check(state.scroll_top() == 0 && state.scroll_bottom() == 4, "reset scroll region");
 
-    state.set_selection(2, 1, 5, 3);
+    state.set_selection(2, 1, 5, 3, state_buffer.width(), state_buffer.height());
     check(state.has_selection(), "selection active");
     check(state.is_selected(4, 2), "selection contains");
     check(!state.is_selected(1, 2), "selection excludes");
     state.clear_selection();
     check(!state.has_selection(), "selection cleared");
 
-    state.set_search_matches({rectangle{1, 1, 3, 1}, rectangle{8, 2, 2, 2}});
-    check(state.is_search_match(2, 1), "search match");
-    check(!state.is_search_match(4, 1), "search miss");
     state.resize(10, 4);
-    check(state.width() == 10 && state.height() == 4, "console resize");
-    check(state.search_matches().empty(), "resize clears search");
+    check(state_buffer.width() == 20 && state_buffer.height() == 5, "console resize");
     check(!state.has_selection(), "resize clears selection");
 }
 void test_screen_buffer()
@@ -237,9 +234,9 @@ void test_screen_buffer()
     check(red_foreground_style.foreground.kind == color_kind::indexed && red_foreground_style.foreground.value == 9 &&
               red_foreground_style.background.kind == color_kind::default_color,
           "legacy red foreground keeps default background");
-    check(screen.damage_begin(0) <= 0 && screen.damage_end(0) >= 1, "scalar damage");
+    check(screen.row_damaged(0), "scalar damage");
     screen.clear_damage();
-    check(screen.damage_begin(0) == screen.damage_end(0), "damage cleared");
+    check(!screen.row_damaged(0), "damage cleared");
 
     const std::vector<char16_t> cluster{0xD83D, 0xDE00};
     check(screen.write_cluster(1, 0, cluster, style1), "cluster write");
@@ -247,12 +244,17 @@ void test_screen_buffer()
     check(cluster_cell.has_cluster(), "cluster cell type");
     check(cluster_cell.primary() == u'\uFFFD', "cluster primary");
     check(cluster_cell.style() == style1, "cluster style");
-    const auto cluster_view = screen.cluster_of(cluster_cell);
+    const auto cluster_view = screen.cluster_of(0, cluster_cell);
     check(cluster_view.size() == 2, "cluster view size");
     check(cluster_view[0] == 0xD83D && cluster_view[1] == 0xDE00, "cluster data");
-    check(screen.rebuild_graphemes(), "grapheme rebuild");
-    const auto rebuilt_cluster = screen.cluster_of(screen.at(1, 0));
-    check(rebuilt_cluster.size() == 2 && rebuilt_cluster[0] == 0xD83D, "cluster survives rebuild");
+    screen.copy_rect(rectangle{1, 0, 1, 1}, rectangle{}, false, coord{1, 1});
+    const auto copied_cluster = screen.cluster_of(1, screen.at(1, 1));
+    check(copied_cluster.size() == 2 && copied_cluster[0] == 0xD83D, "cross-row cluster remap");
+
+    // 原地整理后已写入的 cluster 必须保持完整。
+    screen.compact_row_graphemes(0);
+    const auto compacted_cluster = screen.cluster_of(0, screen.at(1, 0));
+    check(compacted_cluster.size() == 2 && compacted_cluster[0] == 0xD83D, "cluster survives compaction");
 
     check(screen.write_scalar(2, 1, u'\u4E2D', style0, cell_width::wide), "wide write");
     check(screen.at(2, 1).is_wide(), "wide head");
@@ -295,10 +297,21 @@ void test_screen_buffer()
 
     screen.resize(6, 2);
     check(screen.width() == 6 && screen.height() == 2, "resize dimensions");
-    check(screen.at(0, 0).primary() == u'M', "resize preserves overlap");
+    check(screen.at(0, 0).primary() == u'Z', "resize keeps viewport bottom");
+    check(screen.at(0, 1).primary() == u'M', "resize keeps newest line");
     check(screen.at(5, 0).is_blank(), "resize new cells are blank");
-    check(screen.history_size() == 0, "resize clears history");
-    check(screen.damage_begin(0) == 0 && screen.damage_end(0) == 6, "resize marks damage");
+    check(screen.history_size() == 1, "resize retains history");
+    check(screen.row_damaged(0), "resize marks damage");
+
+    {
+        screen_buffer wrapped{4, 2};
+        coord cursor{0, 0};
+        (void)wrapped.write_grapheme_text_row(cursor, u"ABCDEF", {}, false, style0);
+        check(wrapped.has_flag(1, line_flag::wrapped), "writer marks wrapped row");
+        wrapped.resize(3, 2);
+        check(wrapped.at(0, 0).primary() == u'A' && wrapped.at(2, 0).primary() == u'C', "reflow first wrapped row");
+        check(wrapped.at(0, 1).primary() == u'D' && wrapped.at(2, 1).primary() == u'F', "reflow second wrapped row");
+    }
 
     {
         screen_buffer anchored{4, 4};
@@ -306,21 +319,16 @@ void test_screen_buffer()
         {
             (void)anchored.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style0);
         }
-        anchored.resize(4, 2, style0, true);
+        anchored.resize(4, 2, style0);
         check(anchored.at(0, 0).primary() == u'C' && anchored.at(0, 1).primary() == u'D',
               "resize shrink anchors bottom");
-        anchored.resize(4, 4, style0, true);
+        anchored.resize(4, 4, style0);
         check(anchored.at(0, 2).primary() == u'C' && anchored.at(0, 3).primary() == u'D', "resize grow anchors bottom");
     }
 
     screen.clear(style4);
     check(screen.at(0, 0).style() == style4, "clear style");
     check(screen.at(5, 1).style() == style4, "clear all cells");
-
-    check(corehost::screen::all_printable_ascii(u"ABC 123"), "printable ascii detection");
-    check(!corehost::screen::all_printable_ascii(u"AB\n"), "control detection");
-    check(!corehost::screen::all_printable_ascii(u"AB\x7F"), "del detection");
-    check(!corehost::screen::all_printable_ascii(u"AB\u4E2D"), "non-ascii detection");
 }
 
 int main()

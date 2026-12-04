@@ -16,7 +16,7 @@ namespace corehost::coreio
 // Reads the full variable-length input payload of an io_msg. ConDrv may place
 // payload bytes beyond the local io_msg body; those bytes are fetched with
 // IOCTL_READ_INPUT. Returned spans remain valid until the next read().
-class input_payload_reader final
+class input_payload_reader
 {
   public:
     explicit input_payload_reader(win32::handle_view server) noexcept : server_{server}

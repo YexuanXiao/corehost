@@ -10,6 +10,7 @@ target_link_libraries(libcorepty INTERFACE
     libvtstate
     libconsole
     libscreen
+    libconfig
     libpseudowindow
     libcoreio
     common

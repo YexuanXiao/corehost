@@ -19,10 +19,10 @@ inline constexpr std::string_view powershell_type_marker = "__COREHOST_BENCH_POW
 {
     write_powershell_type_input_file(std::filesystem::current_path() / powershell_type_input_file_name);
     const auto command =
-        L"powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "
-        L"\"$OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8; "
-        L"Get-Content -LiteralPath '.\\corehost-bench-realistic-type-vt.txt' -Encoding UTF8 -TotalCount 12000; "
-        L"Write-Output '__COREHOST_BENCH_POWERSHELL_TYPE_DONE__'\"";
+        u"powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "
+        u"\"$OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+        u"Get-Content -LiteralPath '.\\corehost-bench-realistic-type-vt.txt' -Encoding UTF8 -TotalCount 12000; "
+        u"Write-Output '__COREHOST_BENCH_POWERSHELL_TYPE_DONE__'\"";
 
     const auto begin = perf_counter();
     conpty_session session{command};

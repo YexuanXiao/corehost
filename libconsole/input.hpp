@@ -3,15 +3,24 @@
 #include "vt_parser.hpp"
 
 #include "deque.hpp"
+#include "utility/log.hpp"
+#include "win32/event.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <Windows.h>
 
+#include <cassert>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <utility>
+#include <variant>
+
+namespace win32
+{
+class event;
+}
 
 namespace corehost::consoleinput
 {
@@ -42,7 +51,7 @@ enum class virtual_key : std::uint16_t
     f12 = 0x7B,
 };
 
-struct mouse_event final
+struct mouse_event
 {
     std::int32_t x{};
     std::int32_t y{};
@@ -51,13 +60,19 @@ struct mouse_event final
     std::uint32_t event_flags{};
 };
 
-struct window_event final
+struct window_event
 {
     std::int16_t width{};
     std::int16_t height{};
 };
 
-struct key_event final
+// FOCUS_EVENT 的载荷只有一个方向位。
+struct focus_event
+{
+    bool focused{};
+};
+
+struct key_event
 {
     char16_t character{};
     virtual_key key{};
@@ -104,19 +119,147 @@ enum class input_event_type : std::uint8_t
     mouse,
     window,
     text,
+    focus,
 };
 
-struct input_event final
+struct input_event
 {
-    input_event_type type{input_event_type::key};
-    key_event key;
-    mouse_event mouse;
-    window_event window;
+    // 事件的"种类"只有一个来源：variant 的活跃分支。这里不另存 type 字段，
+    // 因为那会产生两份状态，一旦不同步就是 bug（例如改了 type 却没换 payload）。
+    //
+    // 读仍然写成 event.type、event.key()、event.text() ...；type() 由活跃分支
+    // 推导，与 payload 永远一致。
+    using input_payload = std::variant<key_event, mouse_event, window_event, utility::raw_u16string, focus_event>;
+
+    input_payload payload{std::in_place_index<0>, key_event{}};
     // A text event batches one parser text run. Consumers that need per-key
     // semantics expand it at their boundary; the raw reader consumes it as a
     // batch.
-    vtparser::raw_u16string text;
     std::size_t text_offset{};
+
+    input_event() = default;
+
+    explicit input_event(key_event value) noexcept : payload{std::in_place_index<0>, value}
+    {
+    }
+
+    explicit input_event(mouse_event value) noexcept : payload{std::in_place_index<1>, value}
+    {
+    }
+
+    explicit input_event(window_event value) noexcept : payload{std::in_place_index<2>, value}
+    {
+    }
+
+    explicit input_event(utility::raw_u16string value) noexcept : payload{std::in_place_index<3>, std::move(value)}
+    {
+    }
+
+    explicit input_event(focus_event value) noexcept : payload{std::in_place_index<4>, value}
+    {
+    }
+
+    // 种类只读：由活跃分支推导。
+    [[nodiscard]] input_event_type type() const noexcept
+    {
+        switch (payload.index())
+        {
+        case 0:
+            return input_event_type::key;
+        case 1:
+            return input_event_type::mouse;
+        case 2:
+            return input_event_type::window;
+        case 3:
+            return input_event_type::text;
+        default:
+            return input_event_type::focus;
+        }
+    }
+
+    // 切换种类：同时换掉分支，不存在"type 改了 payload 没改"的中间态。
+    void reset(input_event_type kind)
+    {
+        switch (kind)
+        {
+        case input_event_type::key:
+            payload.emplace<0>(key_event{});
+            break;
+        case input_event_type::mouse:
+            payload.emplace<1>(mouse_event{});
+            break;
+        case input_event_type::window:
+            payload.emplace<2>(window_event{});
+            break;
+        case input_event_type::text:
+            payload.emplace<3>(utility::raw_u16string{});
+            break;
+        case input_event_type::focus:
+            payload.emplace<4>(focus_event{});
+            break;
+        }
+    }
+
+    [[nodiscard]] bool is(input_event_type kind) const noexcept
+    {
+        return type() == kind;
+    }
+
+    // 访问器不抛异常：分支不符时断言失败（Debug 暴露调用方读错类型），
+    // Release 下仍返回该分支的存储，不产生 std::terminate。
+    template <std::size_t I>
+    [[nodiscard]] std::variant_alternative_t<I, input_payload> &at() noexcept
+    {
+        assert(payload.index() == I);
+        return *std::get_if<I>(&payload);
+    }
+    template <std::size_t I>
+    [[nodiscard]] const std::variant_alternative_t<I, input_payload> &at() const noexcept
+    {
+        assert(payload.index() == I);
+        return *std::get_if<I>(&payload);
+    }
+
+    [[nodiscard]] key_event &key() noexcept
+    {
+        return at<0>();
+    }
+    [[nodiscard]] const key_event &key() const noexcept
+    {
+        return at<0>();
+    }
+    [[nodiscard]] mouse_event &mouse() noexcept
+    {
+        return at<1>();
+    }
+    [[nodiscard]] const mouse_event &mouse() const noexcept
+    {
+        return at<1>();
+    }
+    [[nodiscard]] window_event &window() noexcept
+    {
+        return at<2>();
+    }
+    [[nodiscard]] const window_event &window() const noexcept
+    {
+        return at<2>();
+    }
+    [[nodiscard]] utility::raw_u16string &text() noexcept
+    {
+        return at<3>();
+    }
+    [[nodiscard]] const utility::raw_u16string &text() const noexcept
+    {
+        return at<3>();
+    }
+    [[nodiscard]] focus_event &focus() noexcept
+    {
+        return at<4>();
+    }
+    [[nodiscard]] const focus_event &focus() const noexcept
+    {
+        return at<4>();
+    }
 };
 
 // Converts parser keyboard messages to a portable key event. Non-keyboard
@@ -130,26 +273,65 @@ struct input_event final
 
 // Batch-oriented input queue. read() copies a whole span and pops from the
 // front; an intrusive deque avoids vector front-erase and keeps push_front O(1).
-class input_queue final
+class input_queue
 {
   public:
+    static constexpr std::size_t max_events = 4096;
+
+    // 唤醒事件由入口登记，队列只保存非拥有视图；生命周期必须覆盖本队列。
+    explicit input_queue(win32::handle_view ready_event) noexcept : ready_event_{ready_event}
+    {
+    }
+
+    // 可选背压：space_event 为空表示不需要（ConPTY / defterm 不等待队列空间）。
+    input_queue(win32::handle_view ready_event, win32::handle_view space_event) noexcept
+        : ready_event_{ready_event}, space_event_{space_event}
+    {
+    }
+
+    [[nodiscard]] bool full() const noexcept
+    {
+        return events_.size() >= max_events;
+    }
+
+    // 非拥有视图：事件对象由创建它的入口持有，生命周期必须覆盖本队列。
+    void signal_ready() noexcept
+    {
+        if (ready_event_.valid())
+        {
+            ::SetEvent(ready_event_.get());
+        }
+    }
+
+    // ready 事件表达"队列非空"这个电平：队列变空时必须复位。
+    // ReinitializeInputBuffer 里也复位（:336 / :285）。
+    void reset_ready() noexcept
+    {
+        if (ready_event_.valid())
+        {
+            ::ResetEvent(ready_event_.get());
+        }
+    }
+
     void push(input_event &&event)
     {
         account(event);
         events_.push_back(std::move(event));
+        signal_ready();
     }
 
     void push_front(input_event &&event)
     {
         account(event);
         events_.push_front(std::move(event));
+        signal_ready();
     }
 
     [[nodiscard]] std::size_t record_count() const noexcept
     {
         std::size_t count = text_up_pending_ ? 1 : 0;
         for (const auto &event : events_)
-            count += event.type == input_event_type::text ? text_record_count(event) : 1;
+            count += event.type() == input_event_type::text ? text_record_count(event) : 1;
         return count;
     }
 
@@ -177,7 +359,7 @@ class input_queue final
         {
             if (count == destination_size)
                 break;
-            if (event.type != input_event_type::text)
+            if (event.type() != input_event_type::text)
             {
                 destination[count++] = event;
                 continue;
@@ -205,6 +387,15 @@ class input_queue final
             destination[i] = std::move(front);
             events_.pop_front();
         }
+        // 队列被读空时复位 ready。
+        // 队列被读空时复位 ready。
+        {
+            reset_ready();
+        }
+        if (space_event_.valid())
+        {
+            ::SetEvent(space_event_.get());
+        }
         return count;
     }
 
@@ -222,16 +413,16 @@ class input_queue final
         while (count < destination_size && !events_.empty())
         {
             auto &front = events_.front();
-            if (front.type != input_event_type::text)
+            if (front.type() != input_event_type::text)
             {
-                const bool key_down = front.type == input_event_type::key && front.key.key_down;
+                const bool key_down = front.type() == input_event_type::key && front.key().key_down;
                 destination[count++] = std::move(front);
                 if (key_down)
                     --key_count_;
                 events_.pop_front();
                 continue;
             }
-            if (front.text_offset >= front.text.size())
+            if (front.text_offset >= front.text().size())
             {
                 events_.pop_front();
                 continue;
@@ -242,8 +433,17 @@ class input_queue final
             key_count_ -= front.text_offset - offset_before;
             if (count == count_before)
                 break;
-            if (front.text_offset >= front.text.size())
+            if (front.text_offset >= front.text().size())
                 events_.pop_front();
+        }
+        // 队列被读空时复位 ready。
+        // 队列被读空时复位 ready。
+        {
+            reset_ready();
+        }
+        if (space_event_.valid())
+        {
+            ::SetEvent(space_event_.get());
         }
         return count;
     }
@@ -253,12 +453,14 @@ class input_queue final
         events_.clear();
         key_count_ = 0;
         text_up_pending_ = false;
+        // 清空队列同样复位 ready。
+        // 清空队列同样复位 ready。
     }
 
   private:
     [[nodiscard]] static std::size_t text_record_count(const input_event &event) noexcept
     {
-        return (event.text.size() - event.text_offset) * 2;
+        return (event.text().size() - event.text_offset) * 2;
     }
 
     [[nodiscard]] static bool complete_text_fits(const input_event &event, std::size_t used,
@@ -270,8 +472,8 @@ class input_queue final
     [[nodiscard]] static input_event make_text_key(char16_t character, bool key_down) noexcept
     {
         input_event event{};
-        event.type = input_event_type::key;
-        event.key = key_from_text_character(character, key_down);
+        event.reset(input_event_type::key);
+        event.key() = key_from_text_character(character, key_down);
         return event;
     }
 
@@ -283,9 +485,9 @@ class input_queue final
     {
         if (!complete_text_fits(event, count, destination.size()))
             return count;
-        while (offset < event.text.size() && count < destination.size())
+        while (offset < event.text().size() && count < destination.size())
         {
-            const auto character = event.text[offset++];
+            const auto character = event.text()[offset++];
             destination[count++] = make_text_key(character, true);
             if (count < destination.size())
             {
@@ -302,21 +504,23 @@ class input_queue final
 
     void account(const input_event &event) noexcept
     {
-        if (event.type == input_event_type::key && event.key.key_down)
+        if (event.type() == input_event_type::key && event.key().key_down)
             ++key_count_;
-        else if (event.type == input_event_type::text)
-            key_count_ += event.text.size();
+        else if (event.type() == input_event_type::text)
+            key_count_ += event.text().size();
     }
 
     void unaccount(const input_event &event) noexcept
     {
-        if (event.type == input_event_type::key && event.key.key_down)
+        if (event.type() == input_event_type::key && event.key().key_down)
             --key_count_;
-        else if (event.type == input_event_type::text)
-            key_count_ -= event.text.size() - event.text_offset;
+        else if (event.type() == input_event_type::text)
+            key_count_ -= event.text().size() - event.text_offset;
     }
 
     bizwen::deque<input_event> events_;
+    win32::handle_view space_event_{};
+    win32::handle_view ready_event_{};
     std::size_t key_count_{};
     bool text_up_pending_{};
     char16_t text_up_char_{};

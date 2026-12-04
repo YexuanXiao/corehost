@@ -1,6 +1,7 @@
 #pragma once
 
 #include "win32/command_line.hpp"
+#include "win32/string.hpp"
 #include "console_state.hpp"
 
 #include <cstdint>
@@ -28,33 +29,34 @@ enum class parse_error : int
     missing_text_measurement_value,
 };
 
-inline constexpr win32::wcstring_view vt_mode_arg = L"--vtmode";
-inline constexpr win32::wcstring_view headless_arg = L"--headless";
-inline constexpr win32::wcstring_view server_handle_arg = L"--server";
-inline constexpr win32::wcstring_view signal_handle_arg = L"--signal";
-inline constexpr win32::wcstring_view handle_prefix = L"0x";
-inline constexpr win32::wcstring_view client_commandline_arg = L"--";
-inline constexpr win32::wcstring_view force_v1_arg = L"-ForceV1";
-inline constexpr win32::wcstring_view force_no_handoff_arg = L"-ForceNoHandoff";
-inline constexpr win32::wcstring_view filepath_leader_prefix = L"\\??\\";
-inline constexpr win32::wcstring_view width_arg = L"--width";
-inline constexpr win32::wcstring_view height_arg = L"--height";
-inline constexpr win32::wcstring_view inherit_cursor_arg = L"--inheritcursor";
-inline constexpr win32::wcstring_view feature_arg = L"--feature";
-inline constexpr win32::wcstring_view feature_pty_arg = L"pty";
-inline constexpr win32::wcstring_view com_server_arg = L"-Embedding";
-inline constexpr win32::wcstring_view ambiguous_is_wide_arg = L"--ambiguousIsWide";
-inline constexpr win32::wcstring_view text_measurement_arg = L"--textMeasurement";
-inline constexpr win32::wcstring_view text_graphemes = L"graphemes";
-inline constexpr win32::wcstring_view text_wcswidth = L"wcswidth";
-inline constexpr win32::wcstring_view text_console = L"console";
+inline constexpr std::u16string_view vt_mode_arg = u"--vtmode";
+inline constexpr std::u16string_view headless_arg = u"--headless";
+inline constexpr std::u16string_view server_handle_arg = u"--server";
+inline constexpr std::u16string_view signal_handle_arg = u"--signal";
+inline constexpr std::u16string_view handle_prefix = u"0x";
+inline constexpr std::u16string_view client_commandline_arg = u"--";
+inline constexpr std::u16string_view force_v1_arg = u"-ForceV1";
+inline constexpr std::u16string_view force_no_handoff_arg = u"-ForceNoHandoff";
+inline constexpr std::u16string_view filepath_leader_prefix = u"\\??\\";
+inline constexpr std::u16string_view width_arg = u"--width";
+inline constexpr std::u16string_view height_arg = u"--height";
+inline constexpr std::u16string_view inherit_cursor_arg = u"--inheritcursor";
+inline constexpr std::u16string_view feature_arg = u"--feature";
+inline constexpr std::u16string_view feature_pty_arg = u"pty";
+inline constexpr std::u16string_view com_server_arg = u"-Embedding";
+inline constexpr std::u16string_view window_arg = u"--window";
+inline constexpr std::u16string_view ambiguous_is_wide_arg = u"--ambiguousIsWide";
+inline constexpr std::u16string_view text_measurement_arg = u"--textMeasurement";
+inline constexpr std::u16string_view text_graphemes = u"graphemes";
+inline constexpr std::u16string_view text_wcswidth = u"wcswidth";
+inline constexpr std::u16string_view text_console = u"console";
 
 class console_arguments
 {
   public:
     console_arguments() noexcept = default;
 
-    explicit console_arguments(win32::wcstring_view command_line) : _original_command_line(command_line)
+    explicit console_arguments(win32::u16cstring_view command_line) : _original_command_line(command_line)
     {
         win32::command_line_view parser(command_line);
 
@@ -64,8 +66,8 @@ class console_arguments
         while (!parser.done())
         {
             // 保存当前剩余原始命令行，用于客户命令
-            const win32::wcstring_view remaining = parser.remain();
-            const std::wstring_view token = parser.next(); // 解析当前 token
+            const std::u16string_view remaining = parser.remain();
+            const std::u16string_view token = parser.next(); // 解析当前 token
 
             // 传统句柄值，该值由ConDrv设置
             if (token.starts_with(handle_prefix))
@@ -82,7 +84,7 @@ class console_arguments
                 if (_server_handle != 0)
                     throw parse_error::duplicate_server_handle;
 
-                std::wstring_view value;
+                std::u16string_view value;
                 if (parser.done())
                     throw parse_error::missing_server_value;
                 value = parser.next();
@@ -118,6 +120,11 @@ class console_arguments
             if (token == com_server_arg)
             {
                 _run_as_com_server = true;
+                continue;
+            }
+            if (token == window_arg)
+            {
+                _window = true;
                 continue;
             }
             if (token.starts_with(filepath_leader_prefix))
@@ -176,7 +183,7 @@ class console_arguments
             //   "console" 传统 conhost 规则测量宽度
             if (token == text_measurement_arg)
             {
-                using enum corehost::screen::text_measurement;
+                using enum corehost::config::text_measurement;
                 if (parser.done())
                     throw parse_error::missing_text_measurement_value;
                 const auto value = parser.next();
@@ -222,19 +229,23 @@ class console_arguments
     {
         return _run_as_com_server;
     }
+    [[nodiscard]] bool window() const noexcept
+    {
+        return _window;
+    }
     [[nodiscard]] std::uintptr_t signal_handle() const noexcept
     {
         return _signal_handle;
     }
-    [[nodiscard]] const win32::wcstring_view client_command_line() const noexcept
+    [[nodiscard]] const std::u16string_view client_command_line() const noexcept
     {
         return _client_command_line;
     }
-    [[nodiscard]] const win32::wcstring_view original_command_line() const noexcept
+    [[nodiscard]] const std::u16string_view original_command_line() const noexcept
     {
         return _original_command_line;
     }
-    [[nodiscard]] corehost::screen::text_measurement text_measurement() const noexcept
+    [[nodiscard]] corehost::config::text_measurement text_measurement() const noexcept
     {
         return _text_measurement;
     }
@@ -268,14 +279,14 @@ class console_arguments
     }
 
   private:
-    uintptr_t parse_handle_value(std::wstring_view text)
+    uintptr_t parse_handle_value(std::u16string_view text)
     {
         if (text.size() > 16)
             throw parse_error::invalid_handle_value;
         char buffer[16]{};
         std::ranges::copy(std::views::transform(text,
                                                 [](wchar_t ch) {
-                                                    if (ch > L'\x007F')
+                                                    if (ch > u'\x007F')
                                                         throw parse_error::invalid_handle_value;
                                                     return static_cast<char>(ch);
                                                 }),
@@ -288,14 +299,14 @@ class console_arguments
         return value;
     }
 
-    short parse_size_value(std::wstring_view text)
+    short parse_size_value(std::u16string_view text)
     {
         if (text.size() > 5)
             throw parse_error::invalid_size_value;
         char buffer[5]{};
         std::ranges::copy(std::views::transform(text,
                                                 [](wchar_t ch) {
-                                                    if (ch > L'\x007F')
+                                                    if (ch > u'\x007F')
                                                         throw parse_error::invalid_size_value;
                                                     return static_cast<char>(ch);
                                                 }),
@@ -308,10 +319,10 @@ class console_arguments
         return value;
     }
 
-    win32::wcstring_view _client_command_line;
-    win32::wcstring_view _original_command_line;
+    std::u16string_view _client_command_line;
+    std::u16string_view _original_command_line;
 
-    corehost::screen::text_measurement _text_measurement{};
+    corehost::config::text_measurement _text_measurement{};
 
     bool _force_no_handoff = false;
     bool _force_v1 = false;
@@ -320,6 +331,7 @@ class console_arguments
     bool _inherit_cursor = false;
     bool _ambiguous_is_wide = false;
     bool _run_as_com_server = false;
+    bool _window = false;
     short _width = 0;
     short _height = 0;
 

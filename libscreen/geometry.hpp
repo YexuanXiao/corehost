@@ -8,7 +8,7 @@
 namespace corehost::screen
 {
 
-struct coord final
+struct coord
 {
     std::int32_t x{};
     std::int32_t y{};
@@ -17,7 +17,7 @@ struct coord final
 };
 
 // Inclusive buffer coordinates, matching Win32 SMALL_RECT semantics.
-struct rect final
+struct rect
 {
     std::int32_t left{};
     std::int32_t top{};
@@ -52,7 +52,7 @@ struct rect final
     };
 }
 
-class viewport final
+class viewport
 {
   public:
     viewport() noexcept
@@ -94,12 +94,6 @@ class viewport final
     [[nodiscard]] coord absolute(coord relative_position) const noexcept
     {
         return coord{bounds_.left + relative_position.x, bounds_.top + relative_position.y};
-    }
-
-    [[nodiscard]] rect relative_rect(rect buffer_rect) const noexcept
-    {
-        return rect{buffer_rect.left - bounds_.left, buffer_rect.top - bounds_.top, buffer_rect.right - bounds_.left,
-                    buffer_rect.bottom - bounds_.top};
     }
 
     [[nodiscard]] bool set_rect(rect requested, coord buffer_size) noexcept

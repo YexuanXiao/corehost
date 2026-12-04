@@ -1,6 +1,7 @@
 #pragma once
 
 #include "condrv_io.hpp"
+#include "console_server_msg.hpp"
 #include "process_registry.hpp"
 
 #include "ntapi/condrv.hpp"
@@ -16,7 +17,23 @@ namespace corehost::coreio
 // \Input/\Output handles, later CONNECTs join the same console, and
 // CREATE/CLOSE_OBJECT maintain the client-visible object ids used by Console
 // API dispatch.
-class io_state final
+//
+// The connection source is a policy: server_connection asks ConDrv to accept
+// the client's handles, while fixed_connection is for an already accepted pair.
+struct server_connection
+{
+    win32::handle_view server;
+};
+
+struct fixed_connection
+{
+    win32::handle_view server;
+    win32::handle_view input;
+    win32::handle_view output;
+};
+
+template <typename Connection>
+class io_state
 {
   public:
     enum class object_kind
@@ -27,20 +44,40 @@ class io_state final
         alternate_output,
     };
 
-    io_state(win32::handle_view server, win32::handle_view fixed_input, win32::handle_view fixed_output,
-             process_registry &processes) noexcept
-        : server_{server}, fixed_input_{fixed_input}, fixed_output_{fixed_output}, processes_{processes}
+    io_state(Connection connection, process_registry &processes) noexcept
+        : connection_{connection}, processes_{processes}
     {
+        if constexpr (requires { connection_.input; })
+        {
+            // A COM handoff already completed CONNECT in inbox conhost.
+            input_id_ = reinterpret_cast<ULONG_PTR>(connection_.input.get());
+            output_id_ = reinterpret_cast<ULONG_PTR>(connection_.output.get());
+            accepted_ = true;
+        }
     }
 
     [[nodiscard]] win32::handle_view input() const noexcept
     {
-        return input_.valid() ? input_.view() : fixed_input_;
+        if constexpr (requires { connection_.input; })
+        {
+            return connection_.input;
+        }
+        else
+        {
+            return input_.view();
+        }
     }
 
     [[nodiscard]] win32::handle_view output() const noexcept
     {
-        return output_.valid() ? output_.view() : fixed_output_;
+        if constexpr (requires { connection_.output; })
+        {
+            return connection_.output;
+        }
+        else
+        {
+            return output_.view();
+        }
     }
 
     [[nodiscard]] ULONG_PTR input_id() const noexcept
@@ -67,9 +104,8 @@ class io_state final
     {
         const auto pid = static_cast<DWORD>(message.descriptor.Process);
         DWORD group = pid;
-        if (message.descriptor.InputSize >= sizeof(CONSOLE_SERVER_MSG))
+        if (const auto *info = server_info(message))
         {
-            const auto *info = reinterpret_cast<const CONSOLE_SERVER_MSG *>(message.body);
             if (info->ProcessGroupId != 0)
             {
                 group = info->ProcessGroupId;
@@ -77,22 +113,25 @@ class io_state final
         }
         processes_.add(pid, group);
 
-        if (!connected() && fixed_input_.valid() && fixed_output_.valid())
-        {
-            input_id_ = reinterpret_cast<ULONG_PTR>(fixed_input_.get());
-            output_id_ = reinterpret_cast<ULONG_PTR>(fixed_output_.get());
-            accepted_ = true;
-            prepare_connection_completion(message, fixed_input_, fixed_output_, static_cast<ULONG_PTR>(pid));
-            return;
-        }
-
         if (!connected())
         {
-            accept_connection(server_, message, input_, output_);
-            input_id_ = reinterpret_cast<ULONG_PTR>(input_.get());
-            output_id_ = reinterpret_cast<ULONG_PTR>(output_.get());
-            accepted_ = true;
-            return;
+            if constexpr (requires { connection_.input; })
+            {
+                input_id_ = reinterpret_cast<ULONG_PTR>(connection_.input.get());
+                output_id_ = reinterpret_cast<ULONG_PTR>(connection_.output.get());
+                accepted_ = true;
+                prepare_connection_completion(message, connection_.input, connection_.output,
+                                              static_cast<ULONG_PTR>(pid));
+                return;
+            }
+            else
+            {
+                accept_connection(connection_.server, message, input_, output_);
+                input_id_ = reinterpret_cast<ULONG_PTR>(input_.get());
+                output_id_ = reinterpret_cast<ULONG_PTR>(output_.get());
+                accepted_ = true;
+                return;
+            }
         }
 
         prepare_connection_completion(message, input(), output(), static_cast<ULONG_PTR>(pid));
@@ -131,15 +170,15 @@ class io_state final
         switch (type)
         {
         case CD_IO_OBJECT_TYPE_CURRENT_INPUT:
-            created = condrv::create_client_handle(server_, L"\\Input");
+            created = condrv::create_client_handle(connection_.server, u"\\Input");
             input_id_ = reinterpret_cast<ULONG_PTR>(created.get());
             break;
         case CD_IO_OBJECT_TYPE_CURRENT_OUTPUT:
-            created = condrv::create_client_handle(server_, L"\\Output");
+            created = condrv::create_client_handle(connection_.server, u"\\Output");
             output_id_ = reinterpret_cast<ULONG_PTR>(created.get());
             break;
         case CD_IO_OBJECT_TYPE_NEW_OUTPUT:
-            created = condrv::create_client_handle(server_, L"\\Output");
+            created = condrv::create_client_handle(connection_.server, u"\\Output");
             alternate_output_id_ = reinterpret_cast<ULONG_PTR>(created.get());
             break;
         default:
@@ -169,40 +208,8 @@ class io_state final
         prepare_completion(message);
     }
 
-    [[nodiscard]] object_kind kind_from_object(ULONG_PTR id) const noexcept
-    {
-        if (id != 0 && id == input_id_)
-        {
-            return object_kind::input;
-        }
-        if (id != 0 && id == output_id_)
-        {
-            return object_kind::output;
-        }
-        if (id != 0 && id == alternate_output_id_)
-        {
-            return object_kind::alternate_output;
-        }
-        if (id != 0 && id == reinterpret_cast<ULONG_PTR>(input().get()))
-        {
-            return object_kind::input;
-        }
-        if (id != 0 && id == reinterpret_cast<ULONG_PTR>(output().get()))
-        {
-            return object_kind::output;
-        }
-        return object_kind::unknown;
-    }
-
-    void handle_raw_flush(io_msg &message) noexcept
-    {
-        prepare_completion(message);
-    }
-
   private:
-    win32::handle_view server_;
-    win32::handle_view fixed_input_;
-    win32::handle_view fixed_output_;
+    Connection connection_;
     win32::handle input_;
     win32::handle output_;
     process_registry &processes_;

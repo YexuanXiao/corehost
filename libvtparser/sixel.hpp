@@ -7,7 +7,7 @@
 namespace corehost::vtparser
 {
 
-struct sixel_graphics final
+struct sixel_graphics
 {
     std::u16string_view parameters;
     std::u16string_view data;

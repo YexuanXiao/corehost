@@ -26,65 +26,13 @@
 
 #endif
 
-namespace console
-{
-
-class proc_thread_attribute_list
-{
-  public:
-    proc_thread_attribute_list() noexcept = default;
-    ~proc_thread_attribute_list() noexcept
-    {
-        reset();
-    }
-    proc_thread_attribute_list(const proc_thread_attribute_list &) = delete;
-    proc_thread_attribute_list &operator=(const proc_thread_attribute_list &) = delete;
-
-    HRESULT initialize(DWORD count) noexcept
-    {
-        reset();
-
-        SIZE_T size = 0;
-        ::InitializeProcThreadAttributeList(nullptr, count, 0, &size);
-        if (size == 0)
-            return HRESULT_FROM_WIN32(::GetLastError());
-
-        _list = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(::HeapAlloc(::GetProcessHeap(), HEAP_ZERO_MEMORY, size));
-        if (!_list)
-            return E_OUTOFMEMORY;
-
-        if (!::InitializeProcThreadAttributeList(_list, count, 0, &size))
-        {
-            const HRESULT hr = HRESULT_FROM_WIN32(::GetLastError());
-            reset();
-            return hr;
-        }
-
-        return S_OK;
-    }
-
-    void reset() noexcept
-    {
-        if (_list)
-        {
-            ::DeleteProcThreadAttributeList(_list);
-            ::HeapFree(::GetProcessHeap(), 0, _list);
-            _list = nullptr;
-        }
-    }
-
-    LPPROC_THREAD_ATTRIBUTE_LIST &get() noexcept
-    {
-        return _list;
-    }
-
-  private:
-    LPPROC_THREAD_ATTRIBUTE_LIST _list = nullptr;
-};
-
-} // namespace console
+#include "win32/process_information.hpp"
 
 #ifdef LIBCONPTY_IMPLEMENTATION
+
+// EnsureDriverLoaded 直接调用 NtSetSystemInformation。ntdll.lib 导出了它，
+// 而 winternl.h 不声明，因此声明由本文件给出、导入由链接器静态解析。
+#pragma comment(lib, "ntdll.lib")
 
 #ifdef CONPTY_NO_CPP_STDLIB
 
@@ -107,48 +55,39 @@ extern std::_Prhand std::_Raise_handler = nullptr;
 namespace console
 {
 
-inline HRESULT hresult_from_nt(LONG st) noexcept
+// 实现函数统一返回 Win32 错误码（ERROR_SUCCESS 表示成功），只有 extern "C"
+// 导出函数负责把 Win32 错误码转换成 HRESULT。
+inline DWORD NtStatusToWin32(LONG status) noexcept
 {
-    return static_cast<HRESULT>(st) | FACILITY_NT_BIT;
-}
-inline HRESULT hresult_from_last_error() noexcept
-{
-    return HRESULT_FROM_WIN32(::GetLastError());
-}
-inline HRESULT hresult_from_bool(BOOL ok) noexcept
-{
-    return ok ? S_OK : hresult_from_last_error();
-}
-inline bool nt_success(LONG s) noexcept
-{
-    return s >= 0;
+    if (status >= 0)
+        return ERROR_SUCCESS;
+    return static_cast<DWORD>(::RtlNtStatusToDosError(static_cast<NTSTATUS>(status)));
 }
 
-constexpr DWORD kSystemConsoleInformation = 132;
 constexpr win32::wcstring_view kConDrvServer = {L"\\Device\\ConDrv\\Server"};
 constexpr win32::wcstring_view kConDrvReference = {L"\\Reference"};
 constexpr size_t kInheritedHandlesCount = 4; // server + stdin + stdout + signal
 
-void EnsureDriverLoaded() noexcept
+struct SYSTEM_CONSOLE_INFORMATION
 {
-    HMODULE ntdll = nullptr;
-    if (!::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, L"ntdll.dll", &ntdll) || !ntdll)
-        return;
-    auto NtSetSystemInformation =
-        reinterpret_cast<LONG(NTAPI *)(DWORD, PVOID, ULONG)>(::GetProcAddress(ntdll, "NtSetSystemInformation"));
-    if (!NtSetSystemInformation)
-        return;
-    struct
-    {
-        ULONG DriverLoaded : 1;
-        ULONG Spare : 31;
-    } info{};
-    info.DriverLoaded = TRUE;
-    NtSetSystemInformation(kSystemConsoleInformation, &info, sizeof(info));
+    ULONG DriverLoaded : 1;
+    ULONG Spare : 31;
+};
+
+constexpr DWORD SystemConsoleInformation = 132;
+
+extern "C" NTSTATUS NTAPI NtSetSystemInformation(IN ULONG SystemInformationClass,
+                                                 IN OUT PVOID SystemInformation OPTIONAL,
+                                                 IN ULONG SystemInformationLength);
+
+DWORD EnsureDriverLoaded() noexcept
+{
+    SYSTEM_CONSOLE_INFORMATION info{.DriverLoaded = TRUE};
+    return NtStatusToWin32(NtSetSystemInformation(SystemConsoleInformation, &info, sizeof(info)));
 }
 
-LONG OpenConDrvHandle(win32::handle &h, win32::wcstring_view name, win32::handle_view rootDir,
-                      bool inheritable) noexcept
+DWORD OpenConDrvHandle(win32::handle &h, win32::wcstring_view name, win32::handle_view rootDir,
+                       bool inheritable) noexcept
 {
     UNICODE_STRING uname{.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t)),
                          .MaximumLength = static_cast<USHORT>(name.size() * sizeof(wchar_t)),
@@ -156,48 +95,48 @@ LONG OpenConDrvHandle(win32::handle &h, win32::wcstring_view name, win32::handle
     OBJECT_ATTRIBUTES oa{};
     InitializeObjectAttributes(&oa, &uname, inheritable ? OBJ_INHERIT : 0ul, rootDir.get(), nullptr);
     IO_STATUS_BLOCK iosb{};
-    return ::NtCreateFile(h.put(), GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, nullptr,
-                          FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, 0ul,
-                          nullptr, 0ul);
+    return NtStatusToWin32(::NtCreateFile(h.put(), GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, nullptr,
+                                          FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          FILE_OPEN, 0ul, nullptr, 0ul));
 }
 
-std::wstring FindSystemConhostPath([[maybe_unused]] bool native) noexcept
+std::u16string FindSystemConhostPath([[maybe_unused]] bool native) noexcept
 {
-    constexpr win32::wcstring_view prefix = L"\\\\?\\";
-    constexpr win32::wcstring_view conhost_suffix = L"\\conhost.exe";
-    constexpr win32::wcstring_view system32 = L"\\System32";
+    constexpr std::u16string_view prefix = u"\\\\?\\";
+    constexpr std::u16string_view conhost_suffix = u"\\conhost.exe";
+    constexpr std::u16string_view system32 = u"\\System32";
 #if (_M_X64 || _M_ARM64)
-    win32::wcstring_view system = system32;
+    std::u16string_view system = system32;
 #else
-    constexpr win32::wcstring_view sysnative = L"\\SysNative";
-    win32::wcstring_view system = native ? sysnative : system32;
+    constexpr std::u16string_view sysnative = u"\\SysNative";
+    std::u16string_view system = native ? sysnative : system32;
 #endif
-    std::wstring conhost_path;
+    std::u16string conhost_path;
     auto max_size = prefix.size() + conhost_suffix.size() + system.size() + MAX_PATH;
     conhost_path.reserve(max_size);
-    conhost_path.assign(prefix.data(), prefix.size());
+    conhost_path.assign(prefix);
     conhost_path.resize(max_size);
-    auto length = ::GetWindowsDirectoryW(conhost_path.data() + prefix.size(), MAX_PATH);
+    auto length = ::GetWindowsDirectoryW(reinterpret_cast<wchar_t *>(conhost_path.data() + prefix.size()), MAX_PATH);
     if (length == 0)
         return {};
     conhost_path.resize(prefix.size() + static_cast<std::size_t>(length));
-    conhost_path.append(system.data(), system.size());
-    conhost_path.append(conhost_suffix.data(), conhost_suffix.size());
+    conhost_path.append(system);
+    conhost_path.append(conhost_suffix);
     return conhost_path;
 }
 
-std::wstring FindConsoleHostPath()
+std::u16string FindConsoleHostPath()
 {
 #ifndef USE_INBOX_CONHOST
-    auto modulePath = shell::get_module_dir_path();
-    auto modulePathSize = modulePath.size();
-    modulePath.append(L"corehost.exe");
-    if (shell::file_exists(modulePath.c_str()))
-        return modulePath;
-    modulePath.resize(modulePathSize);
-    modulePath.append(L"OpenConsole.exe");
-    if (shell::file_exists(modulePath.c_str()))
-        return modulePath;
+    const auto module_dir = shell::get_module_dir_path();
+    auto module_path = module_dir;
+    module_path.append(u"corehost.exe");
+    if (shell::file_exists(module_path))
+        return module_path;
+    module_path.resize(module_dir.size());
+    module_path.append(u"OpenConsole.exe");
+    if (shell::file_exists(module_path))
+        return module_path;
 #endif
 #if (_M_X64 || _M_ARM64)
     return FindSystemConhostPath(false);
@@ -210,23 +149,23 @@ std::wstring FindConsoleHostPath()
 #endif
 }
 
-std::wstring BuildConhostCommandLine(win32::wcstring_view conhostPath, COORD size,
-                                     win32::handle_view signalPipeConhostSide, win32::handle_view serverHandle,
-                                     DWORD dwFlags) noexcept
+std::u16string BuildConhostCommandLine(std::u16string_view conhostPath, COORD size,
+                                       win32::handle_view signalPipeConhostSide, win32::handle_view serverHandle,
+                                       DWORD dwFlags) noexcept
 {
-    const wchar_t *inheritCursor = (dwFlags & PSEUDOCONSOLE_INHERIT_CURSOR) ? L"--inheritcursor " : L"";
-    const wchar_t *ambiguousWide = (dwFlags & PSEUDOCONSOLE_AMBIGUOUS_IS_WIDE) ? L"--ambiguousIsWide " : L"";
-    const wchar_t *textMeasurement = L"";
+    const char16_t *inheritCursor = (dwFlags & PSEUDOCONSOLE_INHERIT_CURSOR) ? u"--inheritcursor " : u"";
+    const char16_t *ambiguousWide = (dwFlags & PSEUDOCONSOLE_AMBIGUOUS_IS_WIDE) ? u"--ambiguousIsWide " : u"";
+    const char16_t *textMeasurement = u"";
     switch (dwFlags & PSEUDOCONSOLE_GLYPH_WIDTH__MASK)
     {
     case 0x08:
-        textMeasurement = L"--textMeasurement graphemes ";
+        textMeasurement = u"--textMeasurement graphemes ";
         break;
     case 0x10:
-        textMeasurement = L"--textMeasurement wcswidth ";
+        textMeasurement = u"--textMeasurement wcswidth ";
         break;
     case 0x18:
-        textMeasurement = L"--textMeasurement console ";
+        textMeasurement = u"--textMeasurement console ";
         break;
     }
 
@@ -243,20 +182,21 @@ std::wstring BuildConhostCommandLine(win32::wcstring_view conhostPath, COORD siz
     //                                ──────
     //                                 161, up to 168
     constexpr size_t kFixedOverhead = 168;
-    std::wstring cmd;
+    std::u16string cmd;
     cmd.reserve(conhostPath.size() + kFixedOverhead);
     cmd.resize(conhostPath.size() + kFixedOverhead);
-    int n = std::swprintf(cmd.data(), cmd.size(),
-                          L"\"%s\" --headless %s%s%s--width %hd --height %hd --signal 0x%Ix --server 0x%Ix",
-                          conhostPath.data(), inheritCursor, ambiguousWide, textMeasurement, size.X, size.Y,
-                          reinterpret_cast<std::uintptr_t>(signalPipeConhostSide.get()),
-                          reinterpret_cast<std::uintptr_t>(serverHandle.get()));
+    int n = std::swprintf(
+        reinterpret_cast<wchar_t *>(cmd.data()), cmd.size(),
+        L"\"%s\" --headless %s%s%s--width %hd --height %hd --signal 0x%Ix --server 0x%Ix",
+        reinterpret_cast<const wchar_t *>(conhostPath.data()), reinterpret_cast<const wchar_t *>(inheritCursor),
+        reinterpret_cast<const wchar_t *>(ambiguousWide), reinterpret_cast<const wchar_t *>(textMeasurement), size.X,
+        size.Y, reinterpret_cast<std::uintptr_t>(signalPipeConhostSide.get()),
+        reinterpret_cast<std::uintptr_t>(serverHandle.get()));
     if (n <= 0)
         return {};
     cmd.resize(static_cast<size_t>(n));
     return cmd;
 }
-
 struct pseudo_console
 {
     win32::handle hSignal;
@@ -265,42 +205,41 @@ struct pseudo_console
 };
 static_assert(sizeof(::PseudoConsole) == sizeof(pseudo_console));
 
-HRESULT OpenConDrvHandles(win32::handle &serverHandle, win32::handle &referenceHandle) noexcept
+DWORD OpenConDrvHandles(win32::handle &serverHandle, win32::handle &referenceHandle) noexcept
 {
-    LONG st = OpenConDrvHandle(serverHandle, kConDrvServer, nullptr, TRUE);
-    if (!nt_success(st))
+    auto error = OpenConDrvHandle(serverHandle, kConDrvServer, nullptr, TRUE);
+    if (error != ERROR_SUCCESS)
     {
-        EnsureDriverLoaded();
-        st = OpenConDrvHandle(serverHandle, kConDrvServer, nullptr, TRUE);
+        error = EnsureDriverLoaded();
     }
-    if (!nt_success(st))
-        return hresult_from_nt(st);
+    if (error != ERROR_SUCCESS)
+        return error;
+    error = OpenConDrvHandle(serverHandle, kConDrvServer, nullptr, TRUE);
+    if (error != ERROR_SUCCESS)
+        return error;
 
-    st = OpenConDrvHandle(referenceHandle, kConDrvReference, serverHandle, FALSE);
-    if (!nt_success(st))
-        return hresult_from_nt(st);
-    return S_OK;
+    error = OpenConDrvHandle(referenceHandle, kConDrvReference, serverHandle, FALSE);
+    if (error != ERROR_SUCCESS)
+        return error;
+    return ERROR_SUCCESS;
 }
 
-HRESULT CreateSignalPipe(win32::handle &readPipe, win32::handle &writePipe) noexcept
+DWORD CreateSignalPipe(win32::handle &readPipe, win32::handle &writePipe) noexcept
 {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     if (!::CreatePipe(readPipe.put(), writePipe.put(), &sa, 0))
-        return hresult_from_last_error();
+        return ::GetLastError();
     if (!::SetHandleInformation(writePipe.get(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT))
-        return hresult_from_last_error();
-    return S_OK;
+        return ::GetLastError();
+    return ERROR_SUCCESS;
 }
 
-HRESULT BuildStartupInfoEx(HANDLE (&inherited)[kInheritedHandlesCount], proc_thread_attribute_list &attrList,
-                           STARTUPINFOEXW &siEx) noexcept
+DWORD BuildStartupInfoEx(HANDLE (&inherited)[kInheritedHandlesCount], win32::proc_thread_attribute_list<1> &attributes,
+                         STARTUPINFOEXW &siEx) noexcept
 {
-    if (HRESULT hr = attrList.initialize(1); FAILED(hr))
-        return hr;
-
-    if (!::UpdateProcThreadAttribute(attrList.get(), 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
+    if (!::UpdateProcThreadAttribute(attributes.get(), 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
                                      kInheritedHandlesCount * sizeof(HANDLE), nullptr, nullptr))
-        return hresult_from_last_error();
+        return ::GetLastError();
 
     siEx = {};
     siEx.StartupInfo.cb = sizeof(STARTUPINFOEXW);
@@ -308,52 +247,151 @@ HRESULT BuildStartupInfoEx(HANDLE (&inherited)[kInheritedHandlesCount], proc_thr
     siEx.StartupInfo.hStdOutput = inherited[2];
     siEx.StartupInfo.hStdError = inherited[2];
     siEx.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
-    siEx.lpAttributeList = attrList.get();
-    return S_OK;
+    siEx.lpAttributeList = attributes.get();
+    return ERROR_SUCCESS;
 }
 
-HRESULT CreatePseudoConsoleImpl(HANDLE hToken, COORD size, HANDLE hInput, HANDLE hOutput, DWORD dwFlags,
-                                HPCON *phPC) noexcept
+DWORD CreatePseudoConsoleImpl(HANDLE hToken, COORD size, HANDLE hInput, HANDLE hOutput, DWORD dwFlags,
+                              HPCON *phPC) noexcept
 {
     if (!phPC || size.X == 0 || size.Y == 0)
-        return E_INVALIDARG;
+        return ERROR_INVALID_PARAMETER;
     *phPC = nullptr;
     if (hToken == INVALID_HANDLE_VALUE)
         hToken = nullptr;
 
     win32::handle serverHandle;
     win32::handle referenceHandle;
-    if (HRESULT hr = OpenConDrvHandles(serverHandle, referenceHandle); FAILED(hr))
-        return hr;
+    if (const auto error = OpenConDrvHandles(serverHandle, referenceHandle); error != ERROR_SUCCESS)
+        return error;
 
     win32::handle signalPipeRead, signalPipeWrite;
-    if (HRESULT hr = CreateSignalPipe(signalPipeRead, signalPipeWrite); FAILED(hr))
-        return hr;
+    if (const auto error = CreateSignalPipe(signalPipeRead, signalPipeWrite); error != ERROR_SUCCESS)
+        return error;
 
     auto conhostPath = FindConsoleHostPath();
     auto cmd = BuildConhostCommandLine(conhostPath, size, signalPipeRead, serverHandle, dwFlags);
 
     if (cmd.empty())
-        return E_FAIL;
+        return ERROR_BUFFER_OVERFLOW;
 
-    proc_thread_attribute_list attrList;
+    win32::proc_thread_attribute_list<1> attributes;
     STARTUPINFOEXW siEx;
     HANDLE inherited[kInheritedHandlesCount] = {serverHandle.get(), hInput, hOutput, signalPipeRead.get()};
-    if (HRESULT hr = BuildStartupInfoEx(inherited, attrList, siEx); FAILED(hr))
-        return hr;
+    if (const auto error = BuildStartupInfoEx(inherited, attributes, siEx); error != ERROR_SUCCESS)
+        return error;
 
     win32::process_information pi;
-    if (!::CreateProcessAsUserW(hToken, conhostPath.c_str(), cmd.data(), nullptr, nullptr, TRUE,
+    if (!::CreateProcessAsUserW(hToken, reinterpret_cast<LPCWSTR>(conhostPath.c_str()),
+                                reinterpret_cast<LPWSTR>(cmd.data()), nullptr, nullptr, TRUE,
                                 EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &siEx.StartupInfo,
                                 reinterpret_cast<::PPROCESS_INFORMATION>(&pi)))
-        return hresult_from_last_error();
+        return ::GetLastError();
 
     auto pPty = std::make_unique<pseudo_console>();
     pPty->hSignal = std::move(signalPipeWrite);
     pPty->hPtyReference = std::move(referenceHandle);
     pPty->hConPtyProcess = std::move(pi.h_process);
     *phPC = reinterpret_cast<HPCON>(pPty.release());
-    return S_OK;
+    return ERROR_SUCCESS;
+}
+
+DWORD CreatePseudoConsoleAsUserImpl(HANDLE hToken, COORD size, HANDLE hInput, HANDLE hOutput, DWORD dwFlags,
+                                    HPCON *phPC) noexcept
+{
+    if (!phPC)
+        return ERROR_INVALID_PARAMETER;
+    *phPC = nullptr;
+    if (!win32::handle_view(hInput).valid() && !win32::handle_view(hOutput).valid())
+        return ERROR_INVALID_PARAMETER;
+
+    win32::handle duplicatedInput;
+    win32::handle duplicatedOutput;
+    if (!::DuplicateHandle(::GetCurrentProcess(), hInput, ::GetCurrentProcess(), duplicatedInput.put(), 0, TRUE,
+                           DUPLICATE_SAME_ACCESS))
+        return ::GetLastError();
+    if (!::DuplicateHandle(::GetCurrentProcess(), hOutput, ::GetCurrentProcess(), duplicatedOutput.put(), 0, TRUE,
+                           DUPLICATE_SAME_ACCESS))
+        return ::GetLastError();
+
+    return CreatePseudoConsoleImpl(hToken, size, duplicatedInput.get(), duplicatedOutput.get(), dwFlags, phPC);
+}
+
+DWORD ResizePseudoConsoleImpl(HPCON hPC, COORD size) noexcept
+{
+    if (!hPC || size.X < 0 || size.Y < 0)
+        return ERROR_INVALID_PARAMETER;
+    auto *p = reinterpret_cast<pseudo_console *>(hPC);
+    unsigned short pkt[3] = {PTY_SIGNAL_RESIZE_WINDOW, static_cast<unsigned short>(size.X),
+                             static_cast<unsigned short>(size.Y)};
+    return ::WriteFile(p->hSignal.get(), pkt, sizeof(pkt), nullptr, nullptr) ? ERROR_SUCCESS : ::GetLastError();
+}
+
+DWORD ClearPseudoConsoleImpl(HPCON hPC, BOOL keepCursorRow) noexcept
+{
+    if (!hPC)
+        return ERROR_INVALID_PARAMETER;
+    auto *p = reinterpret_cast<pseudo_console *>(hPC);
+    unsigned short pkt[2] = {PTY_SIGNAL_CLEAR_WINDOW, static_cast<unsigned short>(keepCursorRow ? 1 : 0)};
+    return ::WriteFile(p->hSignal.get(), pkt, sizeof(pkt), nullptr, nullptr) ? ERROR_SUCCESS : ::GetLastError();
+}
+
+DWORD ShowHidePseudoConsoleImpl(HPCON hPC, BOOL show) noexcept
+{
+    if (!hPC)
+        return ERROR_INVALID_PARAMETER;
+    auto *p = reinterpret_cast<pseudo_console *>(hPC);
+    unsigned short pkt[2] = {PTY_SIGNAL_SHOWHIDE_WINDOW, static_cast<unsigned short>(show ? 1 : 0)};
+    return ::WriteFile(p->hSignal.get(), pkt, sizeof(pkt), nullptr, nullptr) ? ERROR_SUCCESS : ::GetLastError();
+}
+
+DWORD ReparentPseudoConsoleImpl(HPCON hPC, HWND newParent) noexcept
+{
+    if (!hPC)
+        return ERROR_INVALID_PARAMETER;
+    auto *p = reinterpret_cast<pseudo_console *>(hPC);
+#pragma pack(push, 1)
+    struct
+    {
+        const unsigned short id;
+        const std::uint64_t hwnd;
+    } data{PTY_SIGNAL_REPARENT_WINDOW, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(newParent))};
+#pragma pack(pop)
+    return ::WriteFile(p->hSignal.get(), &data, sizeof(data), nullptr, nullptr) ? ERROR_SUCCESS : ::GetLastError();
+}
+
+void ClosePseudoConsoleImpl(HPCON hPC) noexcept
+{
+    if (!hPC)
+        return;
+    std::unique_ptr<pseudo_console> p(reinterpret_cast<pseudo_console *>(hPC));
+}
+
+DWORD ReleasePseudoConsoleImpl(HPCON hPC) noexcept
+{
+    if (!hPC)
+        return ERROR_INVALID_PARAMETER;
+    reinterpret_cast<pseudo_console *>(hPC)->hPtyReference.clear();
+    return ERROR_SUCCESS;
+}
+
+DWORD PackPseudoConsoleImpl(HANDLE hProcess, HANDLE hRef, HANDLE hSignal, HPCON *phPC) noexcept
+{
+    if (!phPC)
+        return ERROR_INVALID_PARAMETER;
+    *phPC = nullptr;
+    win32::handle processHandle{hProcess};
+    win32::handle refHandle{hRef};
+    win32::handle signalHandle{hSignal};
+    if (!processHandle.valid() || !refHandle.valid() || !signalHandle.valid())
+        return ERROR_INVALID_PARAMETER;
+
+    auto pPty = std::make_unique<pseudo_console>();
+    pPty->hConPtyProcess = std::move(processHandle);
+    pPty->hPtyReference = std::move(refHandle);
+    pPty->hSignal = std::move(signalHandle);
+    *phPC = reinterpret_cast<HPCON>(pPty.release());
+    return ERROR_SUCCESS;
 }
 
 } // namespace console
@@ -363,112 +401,49 @@ extern "C"
 
     HRESULT WINAPI ConptyCreatePseudoConsole(COORD size, HANDLE hInput, HANDLE hOutput, DWORD dwFlags, HPCON *phPC)
     {
-        return ConptyCreatePseudoConsoleAsUser(nullptr, size, hInput, hOutput, dwFlags, phPC);
+        return HRESULT_FROM_WIN32(
+            console::CreatePseudoConsoleAsUserImpl(nullptr, size, hInput, hOutput, dwFlags, phPC));
     }
 
     HRESULT WINAPI ConptyCreatePseudoConsoleAsUser(HANDLE hToken, COORD size, HANDLE hInput, HANDLE hOutput,
                                                    DWORD dwFlags, HPCON *phPC)
     {
-        if (!phPC)
-            return E_INVALIDARG;
-        *phPC = nullptr;
-        if (!win32::handle_view(hInput).valid() && !win32::handle_view(hOutput).valid())
-            return E_INVALIDARG;
-
-        win32::handle duplicatedInput;
-        win32::handle duplicatedOutput;
-        if (!::DuplicateHandle(::GetCurrentProcess(), hInput, ::GetCurrentProcess(), duplicatedInput.put(), 0, TRUE,
-                               DUPLICATE_SAME_ACCESS))
-            return console::hresult_from_last_error();
-        if (!::DuplicateHandle(::GetCurrentProcess(), hOutput, ::GetCurrentProcess(), duplicatedOutput.put(), 0, TRUE,
-                               DUPLICATE_SAME_ACCESS))
-            return console::hresult_from_last_error();
-
-        return console::CreatePseudoConsoleImpl(hToken, size, duplicatedInput.get(), duplicatedOutput.get(), dwFlags,
-                                                phPC);
+        return HRESULT_FROM_WIN32(console::CreatePseudoConsoleAsUserImpl(hToken, size, hInput, hOutput, dwFlags, phPC));
     }
 
     HRESULT WINAPI ConptyResizePseudoConsole(HPCON hPC, COORD size)
     {
-        if (!hPC || size.X < 0 || size.Y < 0)
-            return E_INVALIDARG;
-        auto *p = reinterpret_cast<console::pseudo_console *>(hPC);
-        unsigned short pkt[3] = {PTY_SIGNAL_RESIZE_WINDOW, static_cast<unsigned short>(size.X),
-                                 static_cast<unsigned short>(size.Y)};
-        return ::WriteFile(p->hSignal.get(), pkt, sizeof(pkt), nullptr, nullptr) ? S_OK
-                                                                                 : console::hresult_from_last_error();
+        return HRESULT_FROM_WIN32(console::ResizePseudoConsoleImpl(hPC, size));
     }
 
     HRESULT WINAPI ConptyClearPseudoConsole(HPCON hPC, BOOL keepCursorRow)
     {
-        if (!hPC)
-            return E_INVALIDARG;
-        auto *p = reinterpret_cast<console::pseudo_console *>(hPC);
-        unsigned short pkt[2] = {PTY_SIGNAL_CLEAR_WINDOW, static_cast<unsigned short>(keepCursorRow ? 1 : 0)};
-        return ::WriteFile(p->hSignal.get(), pkt, sizeof(pkt), nullptr, nullptr) ? S_OK
-                                                                                 : console::hresult_from_last_error();
+        return HRESULT_FROM_WIN32(console::ClearPseudoConsoleImpl(hPC, keepCursorRow));
     }
 
     HRESULT WINAPI ConptyShowHidePseudoConsole(HPCON hPC, BOOL show)
     {
-        if (!hPC)
-            return E_INVALIDARG;
-        auto *p = reinterpret_cast<console::pseudo_console *>(hPC);
-        unsigned short pkt[2] = {PTY_SIGNAL_SHOWHIDE_WINDOW, static_cast<unsigned short>(show ? 1 : 0)};
-        return ::WriteFile(p->hSignal.get(), pkt, sizeof(pkt), nullptr, nullptr) ? S_OK
-                                                                                 : console::hresult_from_last_error();
+        return HRESULT_FROM_WIN32(console::ShowHidePseudoConsoleImpl(hPC, show));
     }
 
     HRESULT WINAPI ConptyReparentPseudoConsole(HPCON hPC, HWND newParent)
     {
-        if (!hPC)
-            return E_INVALIDARG;
-        auto *p = reinterpret_cast<console::pseudo_console *>(hPC);
-#pragma pack(push, 1)
-        struct
-        {
-            const unsigned short id;
-            const std::uint64_t hwnd;
-        } data{PTY_SIGNAL_REPARENT_WINDOW, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(newParent))};
-#pragma pack(pop)
-        return ::WriteFile(p->hSignal.get(), &data, sizeof(data), nullptr, nullptr)
-                   ? S_OK
-                   : console::hresult_from_last_error();
+        return HRESULT_FROM_WIN32(console::ReparentPseudoConsoleImpl(hPC, newParent));
     }
 
     VOID WINAPI ConptyClosePseudoConsole(HPCON hPC)
     {
-        if (!hPC)
-            return;
-        std::unique_ptr<console::pseudo_console> p(reinterpret_cast<console::pseudo_console *>(hPC));
+        console::ClosePseudoConsoleImpl(hPC);
     }
 
     HRESULT WINAPI ConptyReleasePseudoConsole(HPCON hPC)
     {
-        if (!hPC)
-            return E_INVALIDARG;
-        auto *p = reinterpret_cast<console::pseudo_console *>(hPC);
-        p->hPtyReference.clear();
-        return S_OK;
+        return HRESULT_FROM_WIN32(console::ReleasePseudoConsoleImpl(hPC));
     }
 
     HRESULT WINAPI ConptyPackPseudoConsole(HANDLE hProcess, HANDLE hRef, HANDLE hSignal, HPCON *phPC)
     {
-        if (!phPC)
-            return E_INVALIDARG;
-        *phPC = nullptr;
-        win32::handle processHandle{hProcess};
-        win32::handle refHandle{hRef};
-        win32::handle signalHandle{hSignal};
-        if (!processHandle.valid() || !refHandle.valid() || !signalHandle.valid())
-            return E_INVALIDARG;
-
-        auto pPty = std::make_unique<console::pseudo_console>();
-        pPty->hConPtyProcess = std::move(processHandle);
-        pPty->hPtyReference = std::move(refHandle);
-        pPty->hSignal = std::move(signalHandle);
-        *phPC = reinterpret_cast<HPCON>(pPty.release());
-        return S_OK;
+        return HRESULT_FROM_WIN32(console::PackPseudoConsoleImpl(hProcess, hRef, hSignal, phPC));
     }
 }
 #endif // LIBCONPTY_IMPLEMENTATION

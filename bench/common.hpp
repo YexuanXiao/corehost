@@ -4,12 +4,14 @@
 // This header intentionally contains only small value types and thin Win32
 // wrappers so higher-level headers can describe their own control flow.
 
+#include "utility/abi_string.hpp"
 #include "win32/handle.hpp"
 #include "win32/event.hpp"
 
 #include <windows.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -21,6 +23,24 @@
 
 namespace bench
 {
+
+using corehost::utility::as_u16;
+using corehost::utility::as_win32;
+using corehost::utility::as_win32_c_str;
+
+// Format one integer as ASCII UTF-16 without materializing a wide-character
+// string first.
+template <typename integer>
+[[nodiscard]] inline std::u16string to_u16_string(integer value)
+{
+    char digits[32];
+    const auto converted = std::to_chars(digits, digits + sizeof(digits), value);
+    std::u16string text;
+    text.reserve(static_cast<size_t>(converted.ptr - digits));
+    for (const char *digit = digits; digit != converted.ptr; ++digit)
+        text.push_back(static_cast<char16_t>(*digit));
+    return text;
+}
 
 struct scenario_result
 {
@@ -47,10 +67,13 @@ struct host_result
     return value.QuadPart;
 }
 
-[[nodiscard]] inline std::wstring unique_event_name()
+[[nodiscard]] inline std::u16string unique_event_name()
 {
-    return L"Local\\corehost-conpty-bench-" + std::to_wstring(::GetCurrentProcessId()) + L"-" +
-           std::to_wstring(perf_counter());
+    std::u16string name = u"Local\\corehost-conpty-bench-";
+    name.append(to_u16_string(::GetCurrentProcessId()));
+    name.push_back(u'-');
+    name.append(to_u16_string(perf_counter()));
+    return name;
 }
 
 [[nodiscard]] inline int64_t perf_frequency()
@@ -75,20 +98,21 @@ struct host_result
 }
 
 // UTF-16 command-line/path text to UTF-8 result labels and worker markers.
-[[nodiscard]] inline std::string narrow(std::wstring_view value)
+[[nodiscard]] inline std::string narrow(std::u16string_view value)
 {
     if (value.empty())
         return {};
 
+    const auto wide = as_win32(value);
     const int required =
-        ::WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+        ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
     if (required <= 0)
     {
         print_and_abort("WideCharToMultiByte(size) failed: %lu\n", ::GetLastError());
     }
 
     std::string result(static_cast<size_t>(required), '\0');
-    const int written = ::WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), result.data(),
+    const int written = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), result.data(),
                                               required, nullptr, nullptr);
     if (written != required)
     {
@@ -97,8 +121,15 @@ struct host_result
     return result;
 }
 
+// Command-line arguments arrive as wchar_t from the ABI; reinterpret them at the
+// call boundary instead of owning a wide string.
+[[nodiscard]] inline std::string narrow(const wchar_t *value)
+{
+    return narrow(as_u16(value));
+}
+
 // UTF-8 labels/markers to UTF-16 command-line arguments.
-[[nodiscard]] inline std::wstring widen(std::string_view value)
+[[nodiscard]] inline std::u16string widen(std::string_view value)
 {
     if (value.empty())
         return {};
@@ -109,9 +140,9 @@ struct host_result
         print_and_abort("MultiByteToWideChar(size) failed: %lu\n", ::GetLastError());
     }
 
-    std::wstring result(static_cast<size_t>(required), L'\0');
-    const int written =
-        ::MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), result.data(), required);
+    std::u16string result(static_cast<size_t>(required), u'\0');
+    const int written = ::MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+                                              reinterpret_cast<wchar_t *>(result.data()), required);
     if (written != required)
     {
         print_and_abort("MultiByteToWideChar(data) failed: %lu\n", ::GetLastError());
@@ -141,31 +172,37 @@ inline void write_all(HANDLE pipe, std::string_view bytes)
 
 // Quote one CreateProcess command-line argument. Callers build complete command
 // lines from already separated executable/argument strings.
-[[nodiscard]] inline std::wstring quote(std::wstring_view value)
+[[nodiscard]] inline std::u16string quote(std::u16string_view value)
 {
-    std::wstring result;
+    std::u16string result;
     result.reserve(value.size() + 2);
-    result.push_back(L'"');
+    result.push_back(u'"');
     result.append(value);
-    result.push_back(L'"');
+    result.push_back(u'"');
     return result;
 }
 
 // Path to the currently running conpty_bench executable. Worker scenarios use
 // this to start the same binary in helper modes.
-[[nodiscard]] inline std::wstring current_exe_path()
+[[nodiscard]] inline std::u16string current_exe_path()
 {
-    std::wstring path;
-    path.resize_and_overwrite(32768, [](wchar_t *buffer, size_t capacity) noexcept {
-        return static_cast<size_t>(::GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(capacity)));
+    std::u16string path;
+    path.resize_and_overwrite(32768, [](char16_t *buffer, size_t capacity) noexcept {
+        return static_cast<size_t>(
+            ::GetModuleFileNameW(nullptr, reinterpret_cast<wchar_t *>(buffer), static_cast<DWORD>(capacity)));
     });
     return path;
 }
 
 // Human-readable host label used in RESULT rows.
-[[nodiscard]] inline std::string label_from_path(std::wstring_view path)
+[[nodiscard]] inline std::string label_from_path(std::u16string_view path)
 {
-    return narrow(std::filesystem::path{path}.filename().wstring());
+    return narrow(std::filesystem::path{path}.filename().u16string());
+}
+
+[[nodiscard]] inline std::string label_from_path(const wchar_t *path)
+{
+    return label_from_path(as_u16(path));
 }
 
 // Validate user-provided host paths before creating worker directories.

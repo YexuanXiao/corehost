@@ -1,6 +1,6 @@
 #pragma once
 
-#include "raw_buffer.hpp"
+#include "utility/raw_buffer.hpp"
 
 #include <algorithm>
 #include <compare>
@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace corehost::screen
@@ -24,7 +25,14 @@ enum class image_layer : std::uint8_t
 
 // A cell-sized fragment of an image. Actual pixel storage/decoding belongs to
 // the renderer; the screen buffer only needs stable placement metadata.
-struct image_fragment final
+struct image_pixels
+{
+    std::uint32_t width{};
+    std::uint32_t height{};
+    utility::raw_byte_vector<std::uint8_t> rgba;
+};
+
+struct image_fragment
 {
     std::uint32_t image_id{};
     std::uint32_t placement_id{};
@@ -38,7 +46,7 @@ struct image_fragment final
     friend constexpr auto operator<=>(const image_fragment &, const image_fragment &) noexcept = default;
 };
 
-class image_table final
+class image_table
 {
   public:
     [[nodiscard]] std::uint32_t intern(const image_fragment &fragment)
@@ -68,9 +76,29 @@ class image_table final
         return fragments_.size();
     }
 
+    void set_pixels(std::uint32_t image_id, image_pixels pixels)
+    {
+        bitmaps_.insert_or_assign(image_id, std::move(pixels));
+        ++generations_[image_id];
+    }
+
+    [[nodiscard]] std::uint64_t generation(std::uint32_t image_id) const noexcept
+    {
+        const auto found = generations_.find(image_id);
+        return found == generations_.end() ? 0 : found->second;
+    }
+
+    [[nodiscard]] const image_pixels *pixels(std::uint32_t image_id) const noexcept
+    {
+        const auto found = bitmaps_.find(image_id);
+        return found == bitmaps_.end() ? nullptr : &found->second;
+    }
+
   private:
-    std::vector<image_fragment> fragments_{{}};
+    utility::raw_byte_vector<image_fragment> fragments_{{}};
     std::flat_map<image_fragment, std::uint32_t> ids_;
+    std::flat_map<std::uint32_t, image_pixels> bitmaps_;
+    std::flat_map<std::uint32_t, std::uint64_t> generations_;
 };
 
 } // namespace corehost::screen

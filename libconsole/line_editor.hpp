@@ -1,6 +1,7 @@
 #pragma once
 
-#include "raw_buffer.hpp"
+#include "utility/raw_buffer.hpp"
+#include "text_writer.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -11,7 +12,7 @@ namespace corehost::consoleinput
 {
 
 // Incremental UTF-16 line state shared by the raw and cooked input paths.
-class line_editor final
+class line_editor
 {
   public:
     enum class change
@@ -65,17 +66,15 @@ class line_editor final
             return at_end ? change::append : change::redraw;
         }
 
-        const auto value_size = value.size();
-        for (std::size_t i = 0; i < value_size;)
+        auto offset = std::size_t{0};
+        while (offset < value.size())
         {
-            std::size_t length = 1;
-            if (is_high(value[i]) && i + 1 < value_size && is_low(value[i + 1]))
-                length = 2;
+            const auto decoded = screen::next_codepoint(value, offset);
             if (cursor_ < text_.size())
                 erase_next();
-            text_.insert(cursor_, value.substr(i, length));
-            cursor_ += length;
-            i += length;
+            text_.append(value.data() + offset, decoded.units);
+            cursor_ += decoded.units;
+            offset += decoded.units;
         }
         return change::redraw;
     }
@@ -99,7 +98,7 @@ class line_editor final
     {
         if (cursor_ == 0)
             return change::none;
-        const auto begin = previous(cursor_);
+        auto begin = previous(cursor_);
         text_.erase(begin, cursor_ - begin);
         cursor_ = begin;
         return change::redraw;
@@ -159,34 +158,27 @@ class line_editor final
     }
 
   private:
-    [[nodiscard]] static bool is_high(char16_t value) noexcept
-    {
-        return value >= 0xD800 && value <= 0xDBFF;
-    }
-
-    [[nodiscard]] static bool is_low(char16_t value) noexcept
-    {
-        return value >= 0xDC00 && value <= 0xDFFF;
-    }
-
     [[nodiscard]] std::size_t previous(std::size_t at) const noexcept
     {
         if (at == 0)
             return 0;
-        --at;
-        if (at != 0 && is_low(text_[at]) && is_high(text_[at - 1]))
-            --at;
-        return at;
+        auto offset = std::size_t{0};
+        auto last = std::size_t{0};
+        while (offset < at)
+        {
+            last = offset;
+            const auto decoded = screen::next_codepoint(text_, offset);
+            offset += decoded.units;
+        }
+        return last;
     }
 
     [[nodiscard]] std::size_t next(std::size_t at) const noexcept
     {
         if (at >= text_.size())
             return text_.size();
-        ++at;
-        if (at < text_.size() && is_low(text_[at]) && is_high(text_[at - 1]))
-            ++at;
-        return at;
+        const auto decoded = screen::next_codepoint(text_, at);
+        return at + decoded.units;
     }
 
     void erase_next() noexcept
@@ -196,7 +188,7 @@ class line_editor final
             text_.erase(cursor_, end - cursor_);
     }
 
-    vtparser::raw_u16string text_;
+    utility::raw_u16string text_;
     std::size_t cursor_{};
     bool insert_{};
 };

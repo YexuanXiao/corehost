@@ -28,18 +28,64 @@ inline std::size_t decode_ascii_scalar(const char8_t *input, std::size_t size, c
     return count;
 }
 
+namespace detail
+{
+// True when `unit` belongs to the same block kind as the block already being
+// scanned, so the scalar tail scan may extend it. A unit of the other kind (or
+// a control character) ends the block where it starts.
+[[nodiscard]] inline bool same_block_kind(char16_t unit, bool ascii_block) noexcept
+{
+    if (ascii_block)
+    {
+        return unit >= 0x20 && unit < 0x80 && unit != 0x7F;
+    }
+    return unit >= 0x80;
+}
+} // namespace detail
+
 inline std::size_t ground_text_scalar(const char16_t *text, std::size_t size, bool &ascii) noexcept
 {
+    // Returns exactly one block of a single kind:
+    //   - a control character or DEL (>= 0x20 fails) -> length 0, ascii = false;
+    //     the caller handles it as a control character,
+    //   - a run of non-ASCII units (>= 0x80)         -> length, ascii = false,
+    //   - a run of printable ASCII (>= 0x20, < 0x7F) -> length, ascii = true.
+    // A block therefore ends where the kind changes, which is what makes
+    // "AAA你好" and "中文abc" each produce two messages.
+    if (size == 0)
+    {
+        ascii = false;
+        return 0;
+    }
+
+    const auto first = text[0];
+    if ((first < 0x20) || (first == 0x7F))
+    {
+        ascii = false;
+        return 0;
+    }
+
     std::size_t count = 0;
+    if (first >= 0x80)
+    {
+        while (count < size && text[count] >= 0x80)
+        {
+            ++count;
+        }
+        ascii = false;
+        return count;
+    }
+
     while (count < size)
     {
         const auto ch = text[count];
-        if (ch >= 0x80)
-            ascii = false;
-        if ((ch < 0x20) || (ch == 0x7F))
+        if ((ch < 0x20) || (ch >= 0x80) || (ch == 0x7F))
+        {
             break;
+        }
         ++count;
     }
+    ascii = true;
     return count;
 }
 
@@ -68,6 +114,25 @@ inline COREHOST_SIMD_NOINLINE std::size_t decode_ascii_sse42(const char8_t *inpu
 inline COREHOST_SIMD_NOINLINE std::size_t ground_text_sse42(const char16_t *text, std::size_t size,
                                                             bool &ascii) noexcept
 {
+    if (size == 0)
+    {
+        ascii = false;
+        return 0;
+    }
+
+    const auto first = text[0];
+    if ((first < 0x20) || (first == 0x7F))
+    {
+        // A control character ends the text; the caller handles it as control.
+        ascii = false;
+        return 0;
+    }
+
+    // One block of a single kind: printable ASCII when the first unit is ASCII,
+    // otherwise a run of non-ASCII units. The scan ends where the kind changes.
+    const auto ascii_block = first < 0x80;
+    ascii = ascii_block;
+
     const auto control_limit = _mm_set1_epi16(0x1F);
     const auto ascii_limit = _mm_set1_epi16(0x7F);
     const auto del = _mm_set1_epi16(0x7F);
@@ -77,24 +142,29 @@ inline COREHOST_SIMD_NOINLINE std::size_t ground_text_sse42(const char16_t *text
     {
         const auto units = _mm_loadu_si128(reinterpret_cast<const __m128i *>(text + count));
         const auto ascii_units = _mm_cmpeq_epi16(_mm_min_epu16(units, ascii_limit), units);
-        const auto non_ascii_mask = (~static_cast<unsigned>(_mm_movemask_epi8(ascii_units))) & 0xAAAAu;
+        const auto ascii_mask = static_cast<unsigned>(_mm_movemask_epi8(ascii_units)) & 0xAAAAu;
         const auto control = _mm_cmpeq_epi16(_mm_min_epu16(units, control_limit), units);
         const auto is_del = _mm_cmpeq_epi16(units, del);
-        const auto mask = static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(control, is_del)));
-        if (mask != 0)
+        const auto control_mask = static_cast<unsigned>(_mm_movemask_epi8(_mm_or_si128(control, is_del))) & 0xAAAAu;
+
+        // An ASCII block stops at a non-ASCII or control unit; a non-ASCII block
+        // stops at the first unit that is ASCII (< 0x80), control included.
+        const auto stop_mask = ascii_block ? ((~ascii_mask & 0xAAAAu) | control_mask) : ascii_mask;
+        if (stop_mask != 0)
         {
-            const auto index = std::countr_zero(mask) >> 1;
-            if ((non_ascii_mask & ((1u << (index * 2 + 1)) - 1u)) != 0)
-                ascii = false;
-            return count + index;
+            return count + (std::countr_zero(stop_mask) >> 1);
         }
 
-        if (non_ascii_mask != 0)
-            ascii = false;
         count += 8;
     }
 
-    return count + ground_text_scalar(text + count, size - count, ascii);
+    // The remaining units are fewer than one vector. Only the same kind may
+    // extend this block; anything else ends it here.
+    if (count != size && detail::same_block_kind(text[count], ascii_block))
+    {
+        return count + ground_text_scalar(text + count, size - count, ascii);
+    }
+    return count;
 }
 
 inline COREHOST_SIMD_NOINLINE std::size_t decode_ascii_avx2(const char8_t *input, std::size_t size,
@@ -121,6 +191,25 @@ inline COREHOST_SIMD_NOINLINE std::size_t decode_ascii_avx2(const char8_t *input
 
 inline COREHOST_SIMD_NOINLINE std::size_t ground_text_avx2(const char16_t *text, std::size_t size, bool &ascii) noexcept
 {
+    if (size == 0)
+    {
+        ascii = false;
+        return 0;
+    }
+
+    const auto first = text[0];
+    if ((first < 0x20) || (first == 0x7F))
+    {
+        // A control character ends the text; the caller handles it as control.
+        ascii = false;
+        return 0;
+    }
+
+    // One block of a single kind: printable ASCII when the first unit is ASCII,
+    // otherwise a run of non-ASCII units. The scan ends where the kind changes.
+    const auto ascii_block = first < 0x80;
+    ascii = ascii_block;
+
     const auto control_limit = _mm256_set1_epi16(0x1F);
     const auto ascii_limit = _mm256_set1_epi16(0x7F);
     const auto del = _mm256_set1_epi16(0x7F);
@@ -130,24 +219,30 @@ inline COREHOST_SIMD_NOINLINE std::size_t ground_text_avx2(const char16_t *text,
     {
         const auto units = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(text + count));
         const auto ascii_units = _mm256_cmpeq_epi16(_mm256_min_epu16(units, ascii_limit), units);
-        const auto non_ascii_mask = (~static_cast<unsigned>(_mm256_movemask_epi8(ascii_units))) & 0xAAAAAAAAu;
+        const auto ascii_mask = static_cast<unsigned>(_mm256_movemask_epi8(ascii_units)) & 0xAAAAAAAAu;
         const auto control = _mm256_cmpeq_epi16(_mm256_min_epu16(units, control_limit), units);
         const auto is_del = _mm256_cmpeq_epi16(units, del);
-        const auto mask = static_cast<unsigned>(_mm256_movemask_epi8(_mm256_or_si256(control, is_del)));
-        if (mask != 0)
+        const auto control_mask =
+            static_cast<unsigned>(_mm256_movemask_epi8(_mm256_or_si256(control, is_del))) & 0xAAAAAAAAu;
+
+        // An ASCII block stops at a non-ASCII or control unit; a non-ASCII block
+        // stops at the first unit that is ASCII (< 0x80), control included.
+        const auto stop_mask = ascii_block ? ((~ascii_mask & 0xAAAAAAAAu) | control_mask) : ascii_mask;
+        if (stop_mask != 0)
         {
-            const auto index = std::countr_zero(mask) >> 1;
-            if ((non_ascii_mask & ((1u << (index * 2 + 1)) - 1u)) != 0)
-                ascii = false;
-            return count + index;
+            return count + (std::countr_zero(stop_mask) >> 1);
         }
 
-        if (non_ascii_mask != 0)
-            ascii = false;
         count += 16;
     }
 
-    return count + ground_text_scalar(text + count, size - count, ascii);
+    // The remaining units are fewer than one vector. Only the same kind may
+    // extend this block; anything else ends it here.
+    if (count != size && detail::same_block_kind(text[count], ascii_block))
+    {
+        return count + ground_text_scalar(text + count, size - count, ascii);
+    }
+    return count;
 }
 
 inline COREHOST_SIMD_NOINLINE std::size_t decode_ascii_avx10(const char8_t *input, std::size_t size,
@@ -175,31 +270,58 @@ inline COREHOST_SIMD_NOINLINE std::size_t decode_ascii_avx10(const char8_t *inpu
 inline COREHOST_SIMD_NOINLINE std::size_t ground_text_avx10(const char16_t *text, std::size_t size,
                                                             bool &ascii) noexcept
 {
+    if (size == 0)
+    {
+        ascii = false;
+        return 0;
+    }
+
+    const auto first = text[0];
+    if ((first < 0x20) || (first == 0x7F))
+    {
+        // A control character ends the text; the caller handles it as control.
+        ascii = false;
+        return 0;
+    }
+
+    // One block of a single kind: printable ASCII when the first unit is ASCII,
+    // otherwise a run of non-ASCII units. The scan ends where the kind changes.
+    const auto ascii_block = first < 0x80;
+    ascii = ascii_block;
+
     const auto control_limit = _mm512_set1_epi16(0x1F);
+    const auto ascii_limit = _mm512_set1_epi16(0x7F);
+    const auto non_ascii_limit = _mm512_set1_epi16(0x80);
     const auto del = _mm512_set1_epi16(0x7F);
     std::size_t count = 0;
 
     while (count + 32 <= size)
     {
         const auto units = _mm512_loadu_si512(reinterpret_cast<const void *>(text + count));
-        const auto control = _mm512_cmpeq_epi16_mask(_mm512_min_epu16(units, control_limit), units);
+        const auto ascii_mask = static_cast<unsigned>(_mm512_cmple_epu16_mask(units, ascii_limit));
+        const auto non_ascii_mask = static_cast<unsigned>(_mm512_cmpge_epu16_mask(units, non_ascii_limit));
+        const auto control = _mm512_cmple_epu16_mask(units, control_limit);
         const auto is_del = _mm512_cmpeq_epi16_mask(units, del);
-        const auto high_mask = static_cast<unsigned>(_mm512_movepi16_mask(units));
-        const auto mask = static_cast<unsigned>(control | is_del);
-        if (mask != 0)
+        const auto control_mask = static_cast<unsigned>(control | is_del);
+
+        // An ASCII block stops at a non-ASCII or control unit; a non-ASCII block
+        // stops at the first unit that is ASCII (< 0x80), control included.
+        const auto stop_mask = ascii_block ? (non_ascii_mask | control_mask) : ascii_mask;
+        if (stop_mask != 0)
         {
-            const auto index = std::countr_zero(mask);
-            if ((high_mask & ((1u << index) - 1u)) != 0)
-                ascii = false;
-            return count + index;
+            return count + std::countr_zero(stop_mask);
         }
 
-        if (high_mask != 0)
-            ascii = false;
         count += 32;
     }
 
-    return count + ground_text_scalar(text + count, size - count, ascii);
+    // The remaining units are fewer than one vector. Only the same kind may
+    // extend this block; anything else ends it here.
+    if (count != size && detail::same_block_kind(text[count], ascii_block))
+    {
+        return count + ground_text_scalar(text + count, size - count, ascii);
+    }
+    return count;
 }
 
 #endif // COREHOST_X64_SIMD

@@ -42,8 +42,8 @@ enum class io_status
 
 struct io_result
 {
-    io_status status{};
     size_t bytes{};
+    io_status status{};
     win32::error error{};
 
     [[nodiscard]] bool success() const noexcept
@@ -67,6 +67,8 @@ struct io_result
     }
 };
 
+static_assert(sizeof(io_result) == 16);
+
 template <typename T>
 concept byte_like = sizeof(T) == 1 && std::is_trivially_copyable_v<T>;
 
@@ -78,20 +80,20 @@ concept byte_like = sizeof(T) == 1 && std::is_trivially_copyable_v<T>;
 [[nodiscard]] inline io_result failed_io_result(win32::error err) noexcept
 {
     if (is_pipe_closed_error(err))
-        return {io_status::closed, 0, err};
-    return {io_status::failed, 0, err};
+        return {0, io_status::closed, err};
+    return {0, io_status::failed, err};
 }
 
 [[nodiscard]] inline io_result successful_io_result(size_t bytes) noexcept
 {
-    return {bytes == 0 ? io_status::empty : io_status::success, bytes, win32::error::success};
+    return {bytes, bytes == 0 ? io_status::empty : io_status::success, win32::error::success};
 }
 
 template <byte_like T>
 [[nodiscard]] io_result read_some(win32::handle_view handle, std::span<T> buffer) noexcept
 {
     if (buffer.empty())
-        return {io_status::empty, 0, win32::error::success};
+        return {0, io_status::empty, win32::error::success};
 
     const auto bytes_to_read = std::min<size_t>(buffer.size(), static_cast<size_t>(MAXDWORD));
     DWORD bytes_read = 0;
@@ -105,7 +107,7 @@ template <byte_like T>
 [[nodiscard]] io_result write_some(win32::handle_view handle, std::span<const T> buffer) noexcept
 {
     if (buffer.empty())
-        return {io_status::empty, 0, win32::error::success};
+        return {0, io_status::empty, win32::error::success};
 
     const auto bytes_to_write = std::min<size_t>(buffer.size(), static_cast<size_t>(MAXDWORD));
     DWORD bytes_written = 0;
@@ -159,7 +161,7 @@ template <byte_like T>
     {
         const auto result = write_some(handle, buffer);
         if (!result.success())
-            return {result.status, total_written, result.error};
+            return {total_written, result.status, result.error};
 
         total_written += result.bytes;
         buffer = buffer.subspan(result.bytes);

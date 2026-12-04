@@ -22,7 +22,7 @@ namespace corehost::conptyio
 
 // vt_out sink. The serializer buffer is retained across flushes, and bytes are
 // written to the terminal pipe in batches rather than per VT sequence.
-class terminal_writer final
+class terminal_writer
 {
   public:
     static constexpr std::size_t initial_capacity = 64 * 1024;
@@ -30,7 +30,8 @@ class terminal_writer final
     explicit terminal_writer(win32::handle_view output)
         : output_{output}, close_requested_{win32::create_tag, /*manual_reset=*/true, /*initial=*/false}
 #ifdef COREHOST_ENABLE_LEGACY_SGR_NORMALIZE
-          , find_legacy_sgr_{simd::select_legacy_sgr_backend()}
+          ,
+          find_legacy_sgr_{simd::select_legacy_sgr_backend()}
 #endif
     {
         buffer_.reserve(initial_capacity);
@@ -41,6 +42,11 @@ class terminal_writer final
     [[nodiscard]] win32::handle_view close_requested() const noexcept
     {
         return close_requested_.view();
+    }
+
+    [[nodiscard]] win32::handle_view output() const noexcept
+    {
+        return output_;
     }
 
     [[nodiscard]] vtserializer::byte_buffer &buffer() noexcept
@@ -70,7 +76,7 @@ class terminal_writer final
         const auto result = win32::write_all(output_, buffer_.bytes());
         if (result.closed())
         {
-            // The terminal disappeared while output was pending. Match conhost:
+            // The terminal disappeared while output was pending.
             // report the broken output pipe to the session loop so it can send
             // CTRL_CLOSE_EVENT and tear the session down cleanly.
             output_ = {};

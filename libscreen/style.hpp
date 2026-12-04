@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cell.hpp"
-#include "raw_buffer.hpp"
+#include "utility/raw_buffer.hpp"
 
 #include <cassert>
 #include <compare>
@@ -22,7 +22,7 @@ enum class color_kind : std::uint8_t
     rgb = 2,
 };
 
-struct color final
+struct color
 {
     color_kind kind{color_kind::default_color};
     std::uint32_t value{};
@@ -49,7 +49,7 @@ enum class text_style_attribute : std::uint16_t
 
 // Full style is stored once in a screen-wide table. A cell only carries the
 // 32-bit style ID; legacy Console API attributes are projected on demand.
-struct text_style final
+struct text_style
 {
     color foreground{};
     color background{};
@@ -60,7 +60,7 @@ struct text_style final
     friend constexpr auto operator<=>(const text_style &, const text_style &) noexcept = default;
 };
 
-class style_table final
+class style_table
 {
   public:
     [[nodiscard]] cell_style intern(const text_style &style)
@@ -93,7 +93,7 @@ class style_table final
     }
 
   private:
-    std::vector<text_style> styles_{text_style{}};
+    utility::raw_byte_vector<text_style> styles_{text_style{}};
     std::flat_map<text_style, cell_style> ids_;
 };
 

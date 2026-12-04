@@ -46,7 +46,7 @@ class basic_thread
     struct options
     {
         // Debugger/ETW-visible name. Must be null-terminated; required.
-        win32::wcstring_view name{};
+        win32::u16cstring_view name{};
         DWORD creation_flags = 0;
         DWORD stack_size = 0;
         LPSECURITY_ATTRIBUTES attributes = nullptr;
@@ -72,7 +72,7 @@ class basic_thread
         // Naming is part of the creation contract. The thread is still
         // suspended, so a failure can be cleaned up without running any
         // user code.
-        if (::SetThreadDescription(_handle.get(), opts.name.data()) == FALSE)
+        if (::SetThreadDescription(_handle.get(), reinterpret_cast<const wchar_t *>(opts.name.c_str())) == FALSE)
         {
             const auto err = ::GetLastError();
             ::TerminateThread(_handle.get(), 1);

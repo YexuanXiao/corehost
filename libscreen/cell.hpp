@@ -392,6 +392,11 @@ struct cell
         return cell_type_ops::is_complex(type_);
     }
 
+    [[nodiscard]] constexpr bool is_scalar() const noexcept
+    {
+        return cell_type_ops::is_scalar(type_);
+    }
+
     [[nodiscard]] constexpr bool has_image() const noexcept
     {
         return cell_type_ops::is_image(type_);
@@ -426,22 +431,6 @@ struct cell
     {
         auto result = *this;
         result.style_ = value;
-        return result;
-    }
-
-    [[nodiscard]] constexpr cell with_hyperlink(cell_hyperlink value) const noexcept
-    {
-        auto result = *this;
-        result.hyperlink_ = value;
-        return result;
-    }
-
-    [[nodiscard]] constexpr cell with_flag(cell_flags value, bool enabled = true) const noexcept
-    {
-        auto result = *this;
-        const auto bit = cell_flags_ops::raw(value);
-        const auto old = cell_flags_ops::flags_of(flags_);
-        result.flags_ = static_cast<cell_flags>(enabled ? (old | bit) : (old & ~bit));
         return result;
     }
 

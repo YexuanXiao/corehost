@@ -34,13 +34,13 @@ inline void read(win32::handle_view file, std::span<T> buffer)
 {
     return error == win32::error::file_not_found || error == win32::error::path_not_found;
 }
-[[nodiscard]] inline std::wstring concat_path(std::wstring base, const std::wstring_view component) noexcept
+[[nodiscard]] inline std::u16string concat_path(std::u16string base, const std::u16string_view component) noexcept
 {
     if (!base.empty())
     {
-        const wchar_t tail = base.back();
-        if (tail != L'\\' && tail != L'/')
-            base.push_back(L'\\');
+        const char16_t tail = base.back();
+        if (tail != u'\\' && tail != u'/')
+            base.push_back(u'\\');
     }
     base.append(component);
     return base;

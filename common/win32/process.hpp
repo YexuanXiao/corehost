@@ -12,26 +12,26 @@
 namespace win32
 {
 
-[[nodiscard]] inline std::wstring query_full_process_image_name(win32::handle_view process)
+[[nodiscard]] inline std::u16string query_full_process_image_name(win32::handle_view process)
 {
-    std::wstring path;
-    path.resize_and_overwrite(32768, [&](wchar_t *buffer, size_t capacity) {
+    std::u16string path;
+    path.resize_and_overwrite(32768, [&](char16_t *buffer, size_t capacity) {
         auto length = static_cast<DWORD>(capacity);
-        if (!::QueryFullProcessImageNameW(process.get(), 0, buffer, &length))
+        if (!::QueryFullProcessImageNameW(process.get(), 0, reinterpret_cast<wchar_t *>(buffer), &length))
             return 0uz;
         return static_cast<size_t>(length);
     });
     return path;
 }
 
-[[nodiscard]] inline std::wstring query_process_command_line(win32::handle_view process) noexcept
+[[nodiscard]] inline std::u16string query_process_command_line(win32::handle_view process) noexcept
 {
     constexpr ULONG ProcessCommandLineInformation = 60;
     constexpr auto max_command_line_bytes = static_cast<std::size_t>(USHRT_MAX - (USHRT_MAX % sizeof(wchar_t)));
     constexpr auto output_buffer_chars = (sizeof(UNICODE_STRING) + max_command_line_bytes) / sizeof(wchar_t);
 
-    std::wstring command_line;
-    command_line.resize_and_overwrite(output_buffer_chars, [&](wchar_t *buffer, size_t capacity) noexcept {
+    std::u16string command_line;
+    command_line.resize_and_overwrite(output_buffer_chars, [&](char16_t *buffer, size_t capacity) noexcept {
         const auto status =
             ::NtQueryInformationProcess(process.get(), static_cast<PROCESSINFOCLASS>(ProcessCommandLineInformation),
                                         buffer, static_cast<ULONG>(capacity * sizeof(wchar_t)), nullptr);

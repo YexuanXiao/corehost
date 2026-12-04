@@ -23,4 +23,14 @@ struct create_tag_t
 };
 inline constexpr create_tag_t create_tag{};
 
+struct create_allow_exist_tag_t
+{
+};
+inline constexpr create_allow_exist_tag_t create_allow_exist{};
+
+struct open_noexcept_tag_t
+{
+};
+inline constexpr open_noexcept_tag_t open_noexcept{};
+
 } // namespace win32

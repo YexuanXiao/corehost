@@ -9,20 +9,34 @@ int main()
     namespace vtparser = corehost::vtparser;
     namespace screen = corehost::screen;
 
-    vtparser::raw_u16buffer raw;
+    corehost::utility::raw_u16buffer raw;
     vtparser::vt_parser parser{raw};
-    auto result = parser.parse(u"AB\u4E2D");
-    if (result.id != vtparser::vt_message_id::continue_text)
+    screen::screen_buffer buffer{10, 5};
+    corehost::console::console_state state{10, 5};
+    corehost::vtstate::state_applier applier;
+
+    // The parser returns the ASCII part and the non-ASCII part separately, so
+    // feed every message of the run before checking the cells it produced.
+    const std::u16string_view text = u"AB\u4E2D";
+    std::size_t offset = 0;
+    bool saw_text = false;
+    while (offset < text.size())
+    {
+        const auto result = parser.parse(text.substr(offset));
+        offset += result.consumed;
+        if (result.id != vtparser::vt_message_id::continue_text && result.id != vtparser::vt_message_id::text_ascii)
+        {
+            break;
+        }
+        saw_text = true;
+        applier.apply_text(result.message, buffer, state, result.id);
+        parser.reset();
+    }
+    if (!saw_text)
     {
         std::fprintf(stderr, "unexpected parse result\n");
         return EXIT_FAILURE;
     }
-
-    screen::screen_buffer buffer{10, 5};
-    screen::console_state state{10, 5};
-    corehost::vtstate::state_applier applier;
-    applier.apply_text(result.message, buffer, state);
-
     if (buffer.at(0, 0).primary() != u'A' || buffer.at(1, 0).primary() != u'B')
     {
         std::fprintf(stderr, "text cells wrong\n");
@@ -33,25 +47,51 @@ int main()
         std::fprintf(stderr, "wide cells wrong\n");
         return EXIT_FAILURE;
     }
-    if (state.cursor().x != 4 || state.cursor().y != 0)
+    if (buffer.cursor_x() != 4 || buffer.cursor_y() != 0)
     {
         std::fprintf(stderr, "cursor wrong\n");
         return EXIT_FAILURE;
     }
-    if (applier.last_consumed() != 3)
+    // The ASCII prefix and the CJK tail arrive as two messages; the applier
+    // reports the last one, which is the single wide tail unit.
+    if (applier.last_consumed() != 1)
     {
         std::fprintf(stderr, "consumed wrong\n");
         return EXIT_FAILURE;
     }
+    // DEC special graphics are single-cell even when ambiguous-width
+    // characters are configured as wide.
+    buffer.clear();
+    buffer.set_cursor_position(0, 0);
+    state.ambiguous_is_wide = true;
+    applier.apply_charset(true, state);
+    parser.reset();
+    auto result = parser.parse(u"lqkx");
+    applier.apply_text(result.message, buffer, state);
+    if (buffer.at(0, 0).primary() != u'\u250C' || buffer.at(1, 0).primary() != u'\u2500' ||
+        buffer.at(2, 0).primary() != u'\u2510' || buffer.at(3, 0).primary() != u'\u2502')
+    {
+        std::fprintf(stderr, "line drawing glyphs wrong: %04x %04x %04x %04x\n",
+                     static_cast<unsigned>(buffer.at(0, 0).primary()), static_cast<unsigned>(buffer.at(1, 0).primary()),
+                     static_cast<unsigned>(buffer.at(2, 0).primary()),
+                     static_cast<unsigned>(buffer.at(3, 0).primary()));
+        return EXIT_FAILURE;
+    }
+    if (buffer.at(1, 0).is_continuation() || buffer.at(3, 0).is_continuation() || buffer.cursor_x() != 4)
+    {
+        std::fprintf(stderr, "line drawing width wrong\n");
+        return EXIT_FAILURE;
+    }
+    applier.apply_charset(false, state);
 
     parser.reset();
-    result = parser.parse(u"\x1b#6");
-    if (result.id != vtparser::vt_message_id::set_line_rendition)
+    const auto rendition = parser.parse(u"\x1b#6");
+    if (rendition.id != vtparser::vt_message_id::set_line_rendition)
     {
         std::fprintf(stderr, "rendition parse failed\n");
         return EXIT_FAILURE;
     }
-    applier.apply_line_rendition(result.message, buffer, state);
+    applier.apply_line_rendition(rendition.message, buffer, state);
     if (!buffer.is_double_width(0))
     {
         std::fprintf(stderr, "double width flag missing\n");
@@ -69,8 +109,8 @@ int main()
 
     parser.reset();
     result = parser.parse(u"\x1b[3;5H");
-    applier.apply_cursor_position(result.message, state);
-    if (state.cursor().x != 4 || state.cursor().y != 2)
+    applier.apply_cursor_position(result.message, buffer, state);
+    if (buffer.cursor_x() != 4 || buffer.cursor_y() != 2)
     {
         std::fprintf(stderr, "cursor position failed\n");
         return EXIT_FAILURE;
@@ -123,7 +163,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b]133;A\x07");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (!buffer.has_flag(state.cursor().y, screen::line_flag::prompt_end))
+    if (!buffer.has_flag(buffer.cursor_y(), screen::line_flag::prompt_end))
     {
         std::fprintf(stderr, "prompt mark failed\n");
         return EXIT_FAILURE;
@@ -132,8 +172,8 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b]133;D;7\x07");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (!buffer.has_flag(state.cursor().y, screen::line_flag::command_end) ||
-        buffer.command_exit_code(state.cursor().y) != 7)
+    if (!buffer.has_flag(buffer.cursor_y(), screen::line_flag::command_end) ||
+        buffer.command_exit_code(buffer.cursor_y()) != 7)
     {
         std::fprintf(stderr, "command mark failed\n");
         return EXIT_FAILURE;
@@ -148,15 +188,15 @@ int main()
         return EXIT_FAILURE;
     }
     line_applier.apply_line_feed(buffer, state);
-    if (state.cursor().y != 3)
+    if (buffer.cursor_y() != 3)
     {
         std::fprintf(stderr, "line feed cursor failed\n");
         return EXIT_FAILURE;
     }
 
-    state.set_cursor(0, 4);
+    buffer.set_cursor_position(0, 4);
     line_applier.apply_line_feed(buffer, state);
-    if (state.cursor().y != 4)
+    if (buffer.cursor_y() != 4)
     {
         std::fprintf(stderr, "line feed scroll failed\n");
         return EXIT_FAILURE;
@@ -171,7 +211,7 @@ int main()
     }
 
     corehost::screen::screen_buffer alt_buffer{4, 2};
-    corehost::screen::console_state alt_state{4, 2};
+    corehost::console::console_state alt_state{4, 2};
     corehost::vtstate::state_applier alt_applier;
     parser.reset();
     result = parser.parse(u"M");
@@ -233,20 +273,21 @@ int main()
     }
 
     corehost::screen::screen_buffer wrap_buffer{4, 2};
-    corehost::screen::console_state wrap_state{4, 2};
+    corehost::console::console_state wrap_state{4, 2};
     parser.reset();
     result = parser.parse(u"ABCDE");
     corehost::vtstate::state_applier wrap_applier;
     wrap_applier.apply_text(result.message, wrap_buffer, wrap_state);
     if (wrap_buffer.at(0, 0).primary() != u'A' || wrap_buffer.at(3, 0).primary() != u'D' ||
-        wrap_buffer.at(0, 1).primary() != u'E' || !wrap_buffer.has_flag(0, screen::line_flag::wrapped))
+        wrap_buffer.at(0, 1).primary() != u'E' || !wrap_buffer.has_flag(1, screen::line_flag::wrapped) ||
+        !wrap_buffer.has_flag(0, screen::line_flag::wrap))
     {
         std::fprintf(stderr, "text wrap failed\n");
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer edit_buffer{4, 1};
-    corehost::screen::console_state edit_state{4, 1};
+    corehost::console::console_state edit_state{4, 1};
     corehost::screen::coord edit_cursor{0, 0};
     (void)edit_buffer.write_text_row(edit_cursor, u"ABCD", {}, corehost::screen::cell_style{}, false);
     parser.reset();
@@ -277,19 +318,19 @@ int main()
         return EXIT_FAILURE;
     }
 
-    state.set_cursor(2, 1);
+    buffer.set_cursor_position(2, 1);
     parser.reset();
     result = parser.parse(u"\x1b"
                           "7");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    state.set_cursor(0, 0);
+    buffer.set_cursor_position(0, 0);
     parser.reset();
     result = parser.parse(u"\x1b"
                           "8");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 2 || state.cursor().y != 1)
+    if (buffer.cursor_x() != 2 || buffer.cursor_y() != 1)
     {
-        std::fprintf(stderr, "save/restore cursor failed x=%zu y=%zu valid=%d\n", state.cursor().x, state.cursor().y,
+        std::fprintf(stderr, "save/restore cursor failed x=%zu y=%zu valid=%d\n", buffer.cursor_x(), buffer.cursor_y(),
                      state.saved_cursor.valid);
         return EXIT_FAILURE;
     }
@@ -304,7 +345,7 @@ int main()
     }
 
     corehost::screen::screen_buffer line_buffer{4, 3};
-    corehost::screen::console_state line_state{4, 3};
+    corehost::console::console_state line_state{4, 3};
     (void)line_buffer.write_scalar(0, 0, u'A', corehost::screen::cell_style{});
     parser.reset();
     result = parser.parse(u"\x1b[L");
@@ -324,11 +365,11 @@ int main()
         return EXIT_FAILURE;
     }
 
-    state.set_cursor(2, 1);
+    buffer.set_cursor_position(2, 1);
     parser.reset();
     result = parser.parse(u"\x1b[2A");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().y != 0)
+    if (buffer.cursor_y() != 0)
     {
         std::fprintf(stderr, "cursor up failed\n");
         return EXIT_FAILURE;
@@ -337,7 +378,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[C");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 3)
+    if (buffer.cursor_x() != 3)
     {
         std::fprintf(stderr, "cursor forward failed\n");
         return EXIT_FAILURE;
@@ -346,7 +387,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[3G");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 2)
+    if (buffer.cursor_x() != 2)
     {
         std::fprintf(stderr, "cursor horizontal absolute failed\n");
         return EXIT_FAILURE;
@@ -355,17 +396,17 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[4d");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().y != 3)
+    if (buffer.cursor_y() != 3)
     {
         std::fprintf(stderr, "cursor vertical absolute failed\n");
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer erase_buffer{4, 1};
-    corehost::screen::console_state erase_state{4, 1};
+    corehost::console::console_state erase_state{4, 1};
     corehost::screen::coord erase_cursor{0, 0};
     (void)erase_buffer.write_text_row(erase_cursor, u"ABCD", {}, corehost::screen::cell_style{}, false);
-    erase_state.set_cursor(1, 0);
+    erase_buffer.set_cursor_position(1, 0);
     parser.reset();
     result = parser.parse(u"\x1b[2X");
     (void)corehost::vtstate::apply(result.id, result.message, erase_buffer, erase_state, applier);
@@ -387,7 +428,7 @@ int main()
 
     {
         screen::screen_buffer region_buffer{4, 5};
-        screen::console_state region_state{4, 5};
+        corehost::console::console_state region_state{4, 5};
         for (std::size_t y = 0; y < 5; ++y)
         {
             if (!region_buffer.write_scalar(0, y, static_cast<char16_t>(u'A' + y)))
@@ -396,10 +437,10 @@ int main()
                 return EXIT_FAILURE;
             }
         }
-        region_state.set_scroll_region(1, 3);
-        region_state.set_cursor(0, 3);
+        region_state.set_scroll_region(1, 3, buffer.height());
+        region_buffer.set_cursor_position(0, 3);
         line_applier.apply_line_feed(region_buffer, region_state);
-        if (region_state.cursor().y != 3 || region_buffer.at(0, 0).primary() != u'A' ||
+        if (region_buffer.cursor_y() != 3 || region_buffer.at(0, 0).primary() != u'A' ||
             region_buffer.at(0, 1).primary() != u'C' || region_buffer.at(0, 2).primary() != u'D' ||
             region_buffer.at(0, 3).primary() != u' ' || region_buffer.at(0, 4).primary() != u'E')
         {
@@ -407,10 +448,11 @@ int main()
             return EXIT_FAILURE;
         }
 
-        region_state.set_cursor(2, 3);
+        region_buffer.set_cursor_position(2, 3);
         line_applier.apply_index(region_buffer, region_state);
-        if (region_state.cursor().x != 2 || region_state.cursor().y != 3 || region_buffer.at(0, 1).primary() != u'D' ||
-            region_buffer.at(0, 2).primary() != u' ' || region_buffer.at(0, 3).primary() != u' ')
+        if (region_buffer.cursor_x() != 2 || region_buffer.cursor_y() != 3 ||
+            region_buffer.at(0, 1).primary() != u'D' || region_buffer.at(0, 2).primary() != u' ' ||
+            region_buffer.at(0, 3).primary() != u' ')
         {
             std::fprintf(stderr, "scroll region index failed\n");
             return EXIT_FAILURE;
@@ -420,18 +462,18 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[5;3R");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 2 || state.cursor().y != 4)
+    if (buffer.cursor_x() != 2 || buffer.cursor_y() != 4)
     {
         std::fprintf(stderr, "cpr response failed\n");
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer resize_buffer{4, 2};
-    corehost::screen::console_state resize_state{4, 2};
+    corehost::console::console_state resize_state{4, 2};
     parser.reset();
     result = parser.parse(u"\x1b[8;3;5t");
     (void)corehost::vtstate::apply(result.id, result.message, resize_buffer, resize_state, applier);
-    if (resize_buffer.buffer_size() != corehost::screen::coord{5, 3} || resize_state.height() != 3)
+    if (resize_buffer.buffer_size() != corehost::screen::coord{5, 3} || resize_buffer.height() != 3)
     {
         std::fprintf(stderr, "resize window failed\n");
         return EXIT_FAILURE;
@@ -440,7 +482,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[4 q");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().style != corehost::screen::cursor_style::underline)
+    if (state.cursor().style != corehost::config::cursor_style::underline)
     {
         std::fprintf(stderr, "cursor shape failed\n");
         return EXIT_FAILURE;
@@ -459,7 +501,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[?3h");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.width() != 132)
+    if (buffer.width() != 132)
     {
         std::fprintf(stderr, "set columns 132 failed\n");
         return EXIT_FAILURE;
@@ -467,7 +509,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[?3l");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.width() != 80)
+    if (buffer.width() != 80)
     {
         std::fprintf(stderr, "set columns 80 failed\n");
         return EXIT_FAILURE;
@@ -491,7 +533,7 @@ int main()
     }
 
     corehost::screen::screen_buffer reverse_buffer{4, 3};
-    corehost::screen::console_state reverse_state{4, 3};
+    corehost::console::console_state reverse_state{4, 3};
     (void)reverse_buffer.write_scalar(0, 0, u'A', corehost::screen::cell_style{});
     parser.reset();
     result = parser.parse(u"\x1bM");
@@ -502,15 +544,15 @@ int main()
         return EXIT_FAILURE;
     }
 
-    state.set_cursor(4, 0);
+    buffer.set_cursor_position(4, 0);
     parser.reset();
     result = parser.parse(u"\x1bH");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    state.set_cursor(0, 0);
+    buffer.set_cursor_position(0, 0);
     parser.reset();
     result = parser.parse(u"\x1b[I");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 4)
+    if (buffer.cursor_x() != 4)
     {
         std::fprintf(stderr, "tab stop set failed\n");
         return EXIT_FAILURE;
@@ -518,11 +560,11 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[3g");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    state.set_cursor(0, 0);
+    buffer.set_cursor_position(0, 0);
     parser.reset();
     result = parser.parse(u"\x1b[I");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 0)
+    if (buffer.cursor_x() != 0)
     {
         std::fprintf(stderr, "tab stop clear failed\n");
         return EXIT_FAILURE;
@@ -538,7 +580,7 @@ int main()
     }
 
     corehost::screen::screen_buffer charset_buffer{4, 2};
-    corehost::screen::console_state charset_state{4, 2};
+    corehost::console::console_state charset_state{4, 2};
     parser.reset();
     result = parser.parse(u"\x1b(0");
     (void)corehost::vtstate::apply(result.id, result.message, charset_buffer, charset_state, applier);
@@ -560,44 +602,44 @@ int main()
         return EXIT_FAILURE;
     }
 
-    state.set_cursor(1, 0);
+    buffer.set_cursor_position(1, 0);
     parser.reset();
     result = parser.parse(u"\b");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 0)
+    if (buffer.cursor_x() != 0)
     {
         std::fprintf(stderr, "backspace failed\n");
         return EXIT_FAILURE;
     }
 
-    state.set_cursor(1, 0);
+    buffer.set_cursor_position(1, 0);
     parser.reset();
     result = parser.parse(u"\b");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 0)
+    if (buffer.cursor_x() != 0)
     {
         std::fprintf(stderr, "backspace failed\n");
         return EXIT_FAILURE;
     }
 
-    state.set_cursor(4, 0);
+    buffer.set_cursor_position(4, 0);
     parser.reset();
     result = parser.parse(u"\x1bH");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    state.set_cursor(5, 0);
+    buffer.set_cursor_position(5, 0);
     parser.reset();
     result = parser.parse(u"\x1b[Z");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 4)
+    if (buffer.cursor_x() != 4)
     {
         std::fprintf(stderr, "backward tab failed\n");
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer history_buffer{4, 2};
-    corehost::screen::console_state history_state{4, 2};
+    corehost::console::console_state history_state{4, 2};
     (void)history_buffer.write_scalar(0, 0, u'A', corehost::screen::cell_style{});
-    history_state.set_cursor(0, 1);
+    history_buffer.set_cursor_position(0, 1);
     applier.apply_line_feed(history_buffer, history_state);
     if (history_buffer.history_size() != 1 || history_buffer.history_line(0)[0].primary() != u'A')
     {
@@ -605,12 +647,12 @@ int main()
         return EXIT_FAILURE;
     }
 
-    state.set_cursor(2, 0);
+    buffer.set_cursor_position(2, 0);
     parser.reset();
     result = parser.parse(u"\x1b"
                           "D");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 2 || state.cursor().y != 1)
+    if (buffer.cursor_x() != 2 || buffer.cursor_y() != 1)
     {
         std::fprintf(stderr, "index failed\n");
         return EXIT_FAILURE;
@@ -619,7 +661,7 @@ int main()
     result = parser.parse(u"\x1b"
                           "E");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.cursor().x != 0 || state.cursor().y != 2)
+    if (buffer.cursor_x() != 0 || buffer.cursor_y() != 2)
     {
         std::fprintf(stderr, "next line failed\n");
         return EXIT_FAILURE;

@@ -5,16 +5,28 @@
 #include <vector>
 #include <cstdlib>
 
-struct console_api_fixture final
+// 测试用的真实输入队列、进程表和 payload 读取器：测试数据都在本地 body 内，
+// 不涉及 ConDrv 跨块读取；队列与进程表在无对应 API 的用例里保持为空。
+namespace
+{
+corehost::coreio::input_payload_reader test_payload{win32::handle_view{}};
+win32::event test_input_event{win32::create_tag, true, false};
+corehost::consoleinput::input_queue test_input{test_input_event.view()};
+corehost::coreio::process_registry test_processes;
+} // namespace
+
+struct console_api_fixture
 {
     corehost::screen::screen_buffer buffer;
-    corehost::screen::console_state state;
+    corehost::console::console_state state;
     corehost::consoleapi::console_api api;
-    corehost::consoleinput::input_queue input_queue;
+    win32::event input_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue input_queue{input_queue_event.view()};
     corehost::consoleapi::console_api input_api;
 
     console_api_fixture()
-        : buffer{8, 2}, state{8, 2}, api{buffer, state}, input_queue{}, input_api{buffer, state, &input_queue}
+        : buffer{8, 2}, state{8, 2}, api{buffer, state, test_input, 0, test_processes, test_payload},
+          input_queue{input_queue_event.view()}, input_api{buffer, state, input_queue, 0, test_processes, test_payload}
     {
         input_queue.push(corehost::consoleinput::input_event{});
     }
@@ -33,7 +45,7 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
         std::fprintf(stderr, "write_text failed\n");
         return EXIT_FAILURE;
     }
-    if (buffer.at(0, 0).primary() != u'A' || state.cursor().x != 2)
+    if (buffer.at(0, 0).primary() != u'A' || buffer.cursor_x() != 2)
     {
         std::fprintf(stderr, "write_text state failed\n");
         return EXIT_FAILURE;
@@ -72,7 +84,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     message.descriptor.OutputSize = sizeof(message.body);
     auto *header = reinterpret_cast<CONSOLE_MSG_HEADER *>(message.body);
     header->ApiNumber = ConsolepGetScreenBufferInfo;
-    if (!api.handle(message) || message.complete.IoStatus.Status != 0 ||
+    api.handle(message);
+    if (message.complete.IoStatus.Status != 0 ||
         message.complete.IoStatus.Information != sizeof(CONSOLE_SCREENBUFFERINFO_MSG))
     {
         std::fprintf(stderr, "screen buffer info failed\n");
@@ -85,13 +98,20 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
         std::fprintf(stderr, "screen buffer info size failed\n");
         return EXIT_FAILURE;
     }
+    // headless 下最大窗口尺寸恒等于 buffer 尺寸，与 conhost 一致。
+    if (info->MaximumWindowSize.X != info->Size.X || info->MaximumWindowSize.Y != info->Size.Y)
+    {
+        std::fprintf(stderr, "screen buffer info maximum window size failed\n");
+        return EXIT_FAILURE;
+    }
 
     corehost::coreio::io_msg cursor_message{};
     cursor_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCURSORINFO_MSG);
     cursor_message.descriptor.OutputSize = sizeof(cursor_message.body);
     auto *cursor_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(cursor_message.body);
     cursor_header->ApiNumber = ConsolepGetCursorInfo;
-    if (!api.handle(cursor_message) || cursor_message.complete.IoStatus.Status != 0)
+    api.handle(cursor_message);
+    if (cursor_message.complete.IoStatus.Status != 0)
     {
         std::fprintf(stderr, "cursor info failed\n");
         return EXIT_FAILURE;
@@ -112,7 +132,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     auto *position =
         reinterpret_cast<CONSOLE_SETCURSORPOSITION_MSG *>(position_message.body + sizeof(CONSOLE_MSG_HEADER));
     position->CursorPosition = COORD{3, 1};
-    if (!api.handle(position_message) || state.cursor().x != 3 || state.cursor().y != 1)
+    api.handle(position_message);
+    if (buffer.cursor_x() != 3 || buffer.cursor_y() != 1)
     {
         std::fprintf(stderr, "set cursor position failed\n");
         return EXIT_FAILURE;
@@ -127,7 +148,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_SETCURSORINFO_MSG *>(cursor_info_message.body + sizeof(CONSOLE_MSG_HEADER));
     cursor_set->CursorSize = 50;
     cursor_set->Visible = FALSE;
-    if (!api.handle(cursor_info_message) || state.cursor().visible || state.cursor().size != 50)
+    api.handle(cursor_info_message);
+    if (state.cursor().visible || state.cursor().size != 50)
     {
         std::fprintf(stderr, "set cursor info failed\n");
         return EXIT_FAILURE;
@@ -147,7 +169,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
         write_message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLEOUTPUT_MSG));
     write_cell->char_data.unicode_char = u'Z';
     write_cell->attributes = 0x07;
-    if (!api.handle(write_message) || buffer.at(0, 0).primary() != u'Z')
+    api.handle(write_message);
+    if (buffer.at(0, 0).primary() != u'Z')
     {
         std::fprintf(stderr, "write console output failed\n");
         return EXIT_FAILURE;
@@ -163,8 +186,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_READCONSOLEOUTPUT_MSG *>(read_message.body + sizeof(CONSOLE_MSG_HEADER));
     read_request->CharRegion = SMALL_RECT{0, 0, 0, 0};
     read_request->Unicode = TRUE;
-    if (!api.handle(read_message) ||
-        read_message.complete.IoStatus.Information != sizeof(corehost::interop::win32::char_info) ||
+    api.handle(read_message);
+    if (read_message.complete.IoStatus.Information != sizeof(corehost::interop::win32::char_info) ||
         read_message.complete.Write.Size !=
             sizeof(CONSOLE_READCONSOLEOUTPUT_MSG) + sizeof(corehost::interop::win32::char_info))
     {
@@ -190,7 +213,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     fill_request->ElementType = CONSOLE_REAL_UNICODE;
     fill_request->Element = u'F';
     fill_request->Length = 3;
-    if (!api.handle(fill_message) || buffer.at(1, 1).primary() != u'F' || buffer.at(3, 1).primary() != u'F' ||
+    api.handle(fill_message);
+    if (buffer.at(1, 1).primary() != u'F' || buffer.at(3, 1).primary() != u'F' ||
         fill_message.complete.IoStatus.Information != 3)
     {
         std::fprintf(stderr, "fill console output failed\n");
@@ -211,8 +235,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     string_request->NumRecords = 0;
     std::memcpy(string_message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLEOUTPUTSTRING_MSG),
                 string_data, sizeof(string_data));
-    if (!api.handle(string_message) || buffer.at(0, 0).primary() != u'H' || buffer.at(1, 0).primary() != u'I' ||
-        string_request->NumRecords != 2)
+    api.handle(string_message);
+    if (buffer.at(0, 0).primary() != u'H' || buffer.at(1, 0).primary() != u'I' || string_request->NumRecords != 2)
     {
         std::fprintf(stderr, "write console output string failed\n");
         return EXIT_FAILURE;
@@ -228,7 +252,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     read_string_request->ReadCoord = COORD{0, 0};
     read_string_request->StringType = CONSOLE_REAL_UNICODE;
     read_string_request->NumRecords = 0;
-    if (!api.handle(read_string_message) || read_string_request->NumRecords != 2 ||
+    api.handle(read_string_message);
+    if (read_string_request->NumRecords != 2 ||
         read_string_message.complete.IoStatus.Information != 2 * sizeof(char16_t) ||
         read_string_message.complete.Write.Size != sizeof(CONSOLE_READCONSOLEOUTPUTSTRING_MSG) + 2 * sizeof(char16_t))
     {
@@ -251,8 +276,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     auto *resize_request =
         reinterpret_cast<CONSOLE_SETSCREENBUFFERSIZE_MSG *>(resize_message.body + sizeof(CONSOLE_MSG_HEADER));
     resize_request->Size = COORD{6, 3};
-    if (!api.handle(resize_message) || buffer.buffer_size() != corehost::screen::coord{6, 3} || state.width() != 6 ||
-        state.height() != 3)
+    api.handle(resize_message);
+    if (buffer.buffer_size() != corehost::screen::coord{6, 3} || buffer.buffer_size() != corehost::screen::coord{6, 3})
     {
         std::fprintf(stderr, "set screen buffer size failed\n");
         return EXIT_FAILURE;
@@ -263,7 +288,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     event_message.descriptor.OutputSize = sizeof(event_message.body);
     auto *event_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(event_message.body);
     event_header->ApiNumber = ConsolepGetNumberOfInputEvents;
-    if (!input_api.handle(event_message) || input_queue.record_count() != 1)
+    input_api.handle(event_message);
+    if (input_queue.record_count() != 1)
     {
         std::fprintf(stderr, "input event count failed\n");
         return EXIT_FAILURE;
@@ -286,7 +312,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_GETCONSOLEINPUT_MSG *>(read_input_message.body + sizeof(CONSOLE_MSG_HEADER));
     read_input_request->Flags = 0;
     read_input_request->Unicode = TRUE;
-    if (!input_api.handle(read_input_message) || read_input_request->NumRecords != 1)
+    input_api.handle(read_input_message);
+    if (read_input_request->NumRecords != 1)
     {
         std::fprintf(stderr, "read console input failed\n");
         return EXIT_FAILURE;
@@ -308,7 +335,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_SETCP_MSG *>(code_page_message.body + sizeof(CONSOLE_MSG_HEADER));
     code_page_request->CodePage = 1252;
     code_page_request->Output = FALSE;
-    if (!api.handle(code_page_message) || state.input_code_page != 1252)
+    api.handle(code_page_message);
+    if (state.input_code_page != 1252)
     {
         std::fprintf(stderr, "set code page failed\n");
         return EXIT_FAILURE;
@@ -322,9 +350,27 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     auto *get_code_page_request =
         reinterpret_cast<CONSOLE_GETCP_MSG *>(get_code_page_message.body + sizeof(CONSOLE_MSG_HEADER));
     get_code_page_request->Output = FALSE;
-    if (!api.handle(get_code_page_message) || get_code_page_request->CodePage != 1252)
+    api.handle(get_code_page_message);
+    if (get_code_page_request->CodePage != 1252)
     {
         std::fprintf(stderr, "get code page failed\n");
+        return EXIT_FAILURE;
+    }
+
+    code_page_request->CodePage = 850;
+    code_page_request->Output = TRUE;
+    api.handle(code_page_message);
+    if (state.output_code_page != 850)
+    {
+        std::fprintf(stderr, "set output code page failed\n");
+        return EXIT_FAILURE;
+    }
+
+    get_code_page_request->Output = TRUE;
+    api.handle(get_code_page_message);
+    if (get_code_page_request->CodePage != 850)
+    {
+        std::fprintf(stderr, "get output code page failed\n");
         return EXIT_FAILURE;
     }
 
@@ -338,7 +384,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     title_request->Unicode = TRUE;
     std::memcpy(title_message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SETTITLE_MSG), title_text,
                 sizeof(title_text));
-    if (!api.handle(title_message) || state.title != u"CH")
+    api.handle(title_message);
+    if (state.title != u"CH")
     {
         std::fprintf(stderr, "set title failed\n");
         return EXIT_FAILURE;
@@ -354,7 +401,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_GETTITLE_MSG *>(get_title_message.body + sizeof(CONSOLE_MSG_HEADER));
     get_title_request->Unicode = TRUE;
     get_title_request->Original = FALSE;
-    if (!api.handle(get_title_message) || get_title_request->TitleLength != 2)
+    api.handle(get_title_message);
+    if (get_title_request->TitleLength != 2)
     {
         std::fprintf(stderr, "get title failed\n");
         return EXIT_FAILURE;
@@ -372,11 +420,7 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     selection_message.descriptor.OutputSize = sizeof(selection_message.body);
     auto *selection_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(selection_message.body);
     selection_header->ApiNumber = ConsolepGetSelectionInfo;
-    if (!api.handle(selection_message))
-    {
-        std::fprintf(stderr, "get selection info failed\n");
-        return EXIT_FAILURE;
-    }
+    api.handle(selection_message);
     const auto *selection_info =
         reinterpret_cast<const CONSOLE_GETSELECTIONINFO_MSG *>(selection_message.body + sizeof(CONSOLE_MSG_HEADER));
     if (selection_info->SelectionInfo.dwFlags != 0)
@@ -405,8 +449,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     auto *write_input_record = reinterpret_cast<INPUT_RECORD *>(write_input_message.body + sizeof(CONSOLE_MSG_HEADER) +
                                                                 sizeof(CONSOLE_WRITECONSOLEINPUT_MSG));
     *write_input_record = input_record;
-    if (!input_api.handle(write_input_message) || write_input_request->NumRecords != 1 ||
-        input_queue.record_count() != 1)
+    input_api.handle(write_input_message);
+    if (write_input_request->NumRecords != 1 || input_queue.record_count() != 1)
     {
         std::fprintf(stderr, "write console input failed\n");
         return EXIT_FAILURE;
@@ -424,8 +468,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto &input_api = fixture.input_api;
 
     corehost::screen::screen_buffer scroll_buffer{4, 2};
-    corehost::screen::console_state scroll_state{4, 2};
-    corehost::consoleapi::console_api scroll_api{scroll_buffer, scroll_state};
+    corehost::console::console_state scroll_state{4, 2};
+    corehost::consoleapi::console_api scroll_api{scroll_buffer,  scroll_state, test_input, 0,
+                                                 test_processes, test_payload};
     (void)scroll_buffer.write_scalar(0, 0, u'A', corehost::screen::cell_style{});
     corehost::coreio::io_msg scroll_message{};
     scroll_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SCROLLSCREENBUFFER_MSG);
@@ -441,8 +486,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     scroll_request->DestinationOrigin = COORD{1, 0};
     scroll_request->Fill.Char.UnicodeChar = u'X';
     scroll_request->Fill.Attributes = 0x07;
-    if (!scroll_api.handle(scroll_message) || scroll_buffer.at(1, 0).primary() != u'A' ||
-        scroll_buffer.at(0, 0).primary() != u'X')
+    scroll_api.handle(scroll_message);
+    if (scroll_buffer.at(1, 0).primary() != u'A' || scroll_buffer.at(0, 0).primary() != u'X')
     {
         std::fprintf(stderr, "scroll console buffer failed\n");
         return EXIT_FAILURE;
@@ -453,11 +498,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     lang_message.descriptor.OutputSize = sizeof(lang_message.body);
     auto *lang_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(lang_message.body);
     lang_header->ApiNumber = ConsolepGetLangId;
-    if (!api.handle(lang_message))
-    {
-        std::fprintf(stderr, "get language id failed\n");
-        return EXIT_FAILURE;
-    }
+    api.handle(lang_message);
     const auto *lang_info =
         reinterpret_cast<const CONSOLE_LANGID_MSG *>(lang_message.body + sizeof(CONSOLE_MSG_HEADER));
     const auto acp = ::GetACP();
@@ -476,8 +517,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     }
 
     corehost::screen::screen_buffer write_buffer{4, 2};
-    corehost::screen::console_state write_state{4, 2};
-    corehost::consoleapi::console_api write_api{write_buffer, write_state};
+    corehost::console::console_state write_state{4, 2};
+    corehost::consoleapi::console_api write_api{write_buffer, write_state, test_input, 0, test_processes, test_payload};
     constexpr char16_t write_text[]{u'O', u'K'};
     corehost::coreio::io_msg write_console_message{};
     write_console_message.descriptor.InputSize =
@@ -490,16 +531,18 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     write_console_request->Unicode = TRUE;
     std::memcpy(write_console_message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG), write_text,
                 sizeof(write_text));
-    if (!write_api.handle(write_console_message) || write_buffer.at(0, 0).primary() != u'O' ||
-        write_buffer.at(1, 0).primary() != u'K' || write_state.cursor().x != 2)
+    write_api.handle(write_console_message);
+    if (write_buffer.at(0, 0).primary() != u'O' || write_buffer.at(1, 0).primary() != u'K' ||
+        write_buffer.cursor_x() != 2)
     {
         std::fprintf(stderr, "write console failed\n");
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer window_buffer{8, 2};
-    corehost::screen::console_state window_state{8, 2};
-    corehost::consoleapi::console_api window_api{window_buffer, window_state};
+    corehost::console::console_state window_state{8, 2};
+    corehost::consoleapi::console_api window_api{window_buffer,  window_state, test_input, 0,
+                                                 test_processes, test_payload};
     corehost::coreio::io_msg window_message{};
     window_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SETWINDOWINFO_MSG);
     window_message.descriptor.OutputSize = sizeof(window_message.body);
@@ -509,7 +552,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_SETWINDOWINFO_MSG *>(window_message.body + sizeof(CONSOLE_MSG_HEADER));
     window_request->Absolute = TRUE;
     window_request->Window = SMALL_RECT{0, 0, 3, 1};
-    if (!window_api.handle(window_message) || window_buffer.viewport_size() != corehost::screen::coord{4, 2})
+    window_api.handle(window_message);
+    if (window_buffer.viewport_size() != corehost::screen::coord{4, 2})
     {
         std::fprintf(stderr, "set window info failed\n");
         return EXIT_FAILURE;
@@ -523,7 +567,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *attribute_request =
         reinterpret_cast<CONSOLE_SETTEXTATTRIBUTE_MSG *>(attribute_message.body + sizeof(CONSOLE_MSG_HEADER));
     attribute_request->Attributes = 0x1F;
-    if (!api.handle(attribute_message) || state.default_attributes != 0x1F)
+    api.handle(attribute_message);
+    if (state.default_attributes != 0x1F)
     {
         std::fprintf(stderr, "set text attribute failed\n");
         return EXIT_FAILURE;
@@ -538,9 +583,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *read_console_request =
         reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(read_console_message.body + sizeof(CONSOLE_MSG_HEADER));
     read_console_request->Unicode = TRUE;
-    input_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                         corehost::consoleinput::key_event{u'\r'}});
-    if (!input_api.handle(read_console_message) || read_console_request->NumBytes != 3 * sizeof(char16_t))
+    input_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
+    input_api.handle(read_console_message);
+    if (read_console_request->NumBytes != 3 * sizeof(char16_t))
     {
         std::fprintf(stderr, "read console failed\n");
         return EXIT_FAILURE;
@@ -560,7 +605,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     font_header->ApiNumber = ConsolepGetFontSize;
     auto *font_request = reinterpret_cast<CONSOLE_GETFONTSIZE_MSG *>(font_message.body + sizeof(CONSOLE_MSG_HEADER));
     font_request->FontIndex = 0;
-    if (!api.handle(font_message) || font_request->FontSize.X != 8 || font_request->FontSize.Y != 12)
+    api.handle(font_message);
+    if (font_request->FontSize.X != 8 || font_request->FontSize.Y != 12)
     {
         std::fprintf(stderr, "get font size failed\n");
         return EXIT_FAILURE;
@@ -571,11 +617,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     current_font_message.descriptor.OutputSize = sizeof(current_font_message.body);
     auto *current_font_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(current_font_message.body);
     current_font_header->ApiNumber = ConsolepGetCurrentFont;
-    if (!api.handle(current_font_message))
-    {
-        std::fprintf(stderr, "get current font failed\n");
-        return EXIT_FAILURE;
-    }
+    api.handle(current_font_message);
     const auto *current_font =
         reinterpret_cast<const CONSOLE_CURRENTFONT_MSG *>(current_font_message.body + sizeof(CONSOLE_MSG_HEADER));
     if (current_font->FontSize.X != 8 || current_font->FaceName[0] != u'C')
@@ -585,8 +627,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     }
 
     corehost::screen::screen_buffer info_buffer{8, 2};
-    corehost::screen::console_state info_state{8, 2};
-    corehost::consoleapi::console_api info_api{info_buffer, info_state};
+    corehost::console::console_state info_state{8, 2};
+    corehost::consoleapi::console_api info_api{info_buffer, info_state, test_input, 0, test_processes, test_payload};
     corehost::coreio::io_msg info_message{};
     info_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SCREENBUFFERINFO_MSG);
     info_message.descriptor.OutputSize = sizeof(info_message.body);
@@ -601,8 +643,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     info_request->CurrentWindowSize = COORD{4, 2};
     info_request->MaximumWindowSize = COORD{6, 3};
     info_request->PopupAttributes = 0x07;
-    if (!info_api.handle(info_message) || info_buffer.buffer_size() != corehost::screen::coord{6, 3} ||
-        info_state.cursor().x != 0 || info_state.cursor().y != 0 || info_state.default_attributes != 0x1F ||
+    info_api.handle(info_message);
+    if (info_buffer.buffer_size() != corehost::screen::coord{6, 3} || info_buffer.cursor_x() != 0 ||
+        info_buffer.cursor_y() != 0 || info_state.default_attributes != 0x1F ||
         info_buffer.viewport_size() != corehost::screen::coord{4, 2})
     {
         std::fprintf(stderr, "set screen buffer info failed\n");
@@ -614,11 +657,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     mouse_input_message.descriptor.OutputSize = sizeof(mouse_input_message.body);
     auto *mouse_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(mouse_input_message.body);
     mouse_header->ApiNumber = ConsolepGetMouseInfo;
-    if (!api.handle(mouse_input_message))
-    {
-        std::fprintf(stderr, "get mouse info failed\n");
-        return EXIT_FAILURE;
-    }
+    api.handle(mouse_input_message);
     const auto *mouse_info =
         reinterpret_cast<const CONSOLE_GETMOUSEINFO_MSG *>(mouse_input_message.body + sizeof(CONSOLE_MSG_HEADER));
     if (mouse_info->NumButtons != 5)
@@ -640,14 +679,14 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     set_current_font_request->FontWeight = 700;
     set_current_font_request->FaceName[0] = u'X';
     set_current_font_request->FaceName[1] = 0;
-    if (!api.handle(set_current_font_message) || state.font_size.x != 10 || state.font_size.y != 20 ||
-        state.face_name != u"X")
+    api.handle(set_current_font_message);
+    if (state.font_size.x != 10 || state.font_size.y != 20 || state.face_name != u"X")
     {
         std::fprintf(stderr, "set current font failed\n");
         return EXIT_FAILURE;
     }
 
-    api.set_output_object(1);
+    api.update_objects({.output_object = 1});
     corehost::coreio::io_msg set_mode_message{};
     set_mode_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_MODE_MSG);
     set_mode_message.descriptor.OutputSize = sizeof(set_mode_message.body);
@@ -656,7 +695,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     set_mode_message.descriptor.Object = 1;
     auto *set_mode_request = reinterpret_cast<CONSOLE_MODE_MSG *>(set_mode_message.body + sizeof(CONSOLE_MSG_HEADER));
     set_mode_request->Mode = 0x7;
-    if (!api.handle(set_mode_message) || state.output_mode != 0x7)
+    api.handle(set_mode_message);
+    if (state.output_mode != 0x7)
     {
         std::fprintf(stderr, "set console mode failed\n");
         return EXIT_FAILURE;
@@ -668,8 +708,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *get_mode_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(get_mode_message.body);
     get_mode_header->ApiNumber = ConsolepGetMode;
     get_mode_message.descriptor.Object = 1;
-    if (!api.handle(get_mode_message) ||
-        reinterpret_cast<const CONSOLE_MODE_MSG *>(get_mode_message.body + sizeof(CONSOLE_MSG_HEADER))->Mode != 0x7)
+    api.handle(get_mode_message);
+    if (reinterpret_cast<const CONSOLE_MODE_MSG *>(get_mode_message.body + sizeof(CONSOLE_MSG_HEADER))->Mode != 0x7)
     {
         std::fprintf(stderr, "get console mode failed\n");
         return EXIT_FAILURE;
@@ -683,8 +723,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *set_display_request =
         reinterpret_cast<CONSOLE_SETDISPLAYMODE_MSG *>(set_display_message.body + sizeof(CONSOLE_MSG_HEADER));
     set_display_request->dwFlags = 1;
-    if (!api.handle(set_display_message) || state.display_mode != 1 ||
-        set_display_request->ScreenBufferDimensions.X != 6)
+    api.handle(set_display_message);
+    if (state.display_mode != 1 || set_display_request->ScreenBufferDimensions.X != 6)
     {
         std::fprintf(stderr, "set display mode failed\n");
         return EXIT_FAILURE;
@@ -695,9 +735,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     get_display_message.descriptor.OutputSize = sizeof(get_display_message.body);
     auto *get_display_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(get_display_message.body);
     get_display_header->ApiNumber = ConsolepGetDisplayMode;
-    if (!api.handle(get_display_message) ||
-        reinterpret_cast<const CONSOLE_GETDISPLAYMODE_MSG *>(get_display_message.body + sizeof(CONSOLE_MSG_HEADER))
-                ->ModeFlags != 1)
+    api.handle(get_display_message);
+    if (reinterpret_cast<const CONSOLE_GETDISPLAYMODE_MSG *>(get_display_message.body + sizeof(CONSOLE_MSG_HEADER))
+            ->ModeFlags != 1)
     {
         std::fprintf(stderr, "get display mode failed\n");
         return EXIT_FAILURE;
@@ -706,18 +746,14 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     corehost::coreio::process_registry processes;
     processes.add(42);
     processes.add(43);
-    corehost::consoleapi::console_api process_api{buffer, state, nullptr, 0, &processes};
+    corehost::consoleapi::console_api process_api{buffer, state, test_input, 0, processes, test_payload};
     corehost::coreio::io_msg process_message{};
     process_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEPROCESSLIST_MSG);
     process_message.descriptor.OutputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEPROCESSLIST_MSG) + 2 * sizeof(std::uint32_t);
     auto *process_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(process_message.body);
     process_header->ApiNumber = ConsolepGetConsoleProcessList;
-    if (!process_api.handle(process_message))
-    {
-        std::fprintf(stderr, "get process list failed\n");
-        return EXIT_FAILURE;
-    }
+    process_api.handle(process_message);
     const auto *process_info =
         reinterpret_cast<const CONSOLE_GETCONSOLEPROCESSLIST_MSG *>(process_message.body + sizeof(CONSOLE_MSG_HEADER));
     const auto *process_data = reinterpret_cast<const std::uint32_t *>(
@@ -734,7 +770,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     flush_message.descriptor.OutputSize = sizeof(flush_message.body);
     auto *flush_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(flush_message.body);
     flush_header->ApiNumber = ConsolepFlushInputBuffer;
-    if (!input_api.handle(flush_message) || !input_queue.empty())
+    input_api.handle(flush_message);
+    if (!input_queue.empty())
     {
         std::fprintf(stderr, "flush input buffer failed\n");
         return EXIT_FAILURE;
@@ -750,7 +787,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     set_history_request->HistoryBufferSize = 100;
     set_history_request->NumberOfHistoryBuffers = 8;
     set_history_request->dwFlags = 1;
-    if (!api.handle(set_history_message) || state.history_buffer_size != 100)
+    api.handle(set_history_message);
+    if (state.history_buffer_size != 100)
     {
         std::fprintf(stderr, "set history failed\n");
         return EXIT_FAILURE;
@@ -761,11 +799,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     get_history_message.descriptor.OutputSize = sizeof(get_history_message.body);
     auto *get_history_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(get_history_message.body);
     get_history_header->ApiNumber = ConsolepGetHistory;
-    if (!api.handle(get_history_message))
-    {
-        std::fprintf(stderr, "get history failed\n");
-        return EXIT_FAILURE;
-    }
+    api.handle(get_history_message);
     const auto *history_info =
         reinterpret_cast<const CONSOLE_HISTORY_MSG *>(get_history_message.body + sizeof(CONSOLE_MSG_HEADER));
     if (history_info->HistoryBufferSize != 100 || history_info->NumberOfHistoryBuffers != 8)
@@ -786,7 +820,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     newline_request->Unicode = TRUE;
     std::memcpy(newline_message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG), newline_text,
                 sizeof(newline_text));
-    if (!write_api.handle(newline_message) || write_buffer.at(0, 1).primary() != u'B')
+    write_api.handle(newline_message);
+    if (write_buffer.at(0, 1).primary() != u'B')
     {
         std::fprintf(stderr, "write console newline failed\n");
         return EXIT_FAILURE;
@@ -806,41 +841,45 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     ascii_request->NumRecords = 2;
     std::memcpy(ascii_message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLEOUTPUTSTRING_MSG),
                 ascii_data, sizeof(ascii_data));
-    if (!api.handle(ascii_message) || buffer.at(0, 1).primary() != u'P' || buffer.at(1, 1).primary() != u'Q')
+    api.handle(ascii_message);
+    if (buffer.at(0, 1).primary() != u'P' || buffer.at(1, 1).primary() != u'Q')
     {
         std::fprintf(stderr, "ascii output string failed\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleapi::console_api active_api{buffer, state};
-    active_api.set_alternate_object(0x77);
+    corehost::consoleapi::console_api active_api{buffer, state, test_input, 0, test_processes, test_payload};
+    active_api.update_objects({.alternate_object = 0x77});
     corehost::coreio::io_msg active_message{};
     active_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER);
     active_message.descriptor.OutputSize = sizeof(active_message.body);
     active_message.descriptor.Object = 0x77;
     auto *active_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(active_message.body);
     active_header->ApiNumber = ConsolepSetActiveScreenBuffer;
-    if (!active_api.handle(active_message) || !buffer.alternate_active())
+    active_api.handle(active_message);
+    if (!buffer.alternate_active())
     {
         std::fprintf(stderr, "set active screen buffer failed\n");
         return EXIT_FAILURE;
     }
     active_message.descriptor.Object = 0;
-    if (!active_api.handle(active_message) || buffer.alternate_active())
+    active_api.handle(active_message);
+    if (buffer.alternate_active())
     {
         std::fprintf(stderr, "reset active screen buffer failed\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue line_queue;
+    win32::event line_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue line_queue{line_queue_event.view()};
     corehost::consoleinput::key_event line_key;
     line_key.character = u'A';
-    line_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key, line_key});
+    line_queue.push(corehost::consoleinput::input_event{line_key});
     line_key.character = u'\r';
-    line_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key, line_key});
+    line_queue.push(corehost::consoleinput::input_event{line_key});
     line_key.character = u'B';
-    line_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key, line_key});
-    corehost::consoleapi::console_api line_api{buffer, state, &line_queue};
+    line_queue.push(corehost::consoleinput::input_event{line_key});
+    corehost::consoleapi::console_api line_api{buffer, state, line_queue, 0, test_processes, test_payload};
     corehost::coreio::io_msg line_message{};
     line_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     line_message.descriptor.OutputSize =
@@ -849,38 +888,40 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     line_header->ApiNumber = ConsolepReadConsole;
     auto *line_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(line_message.body + sizeof(CONSOLE_MSG_HEADER));
     line_request->Unicode = TRUE;
-    if (!line_api.handle(line_message) || line_queue.record_count() != 1)
+    line_api.handle(line_message);
+    if (line_queue.record_count() != 1)
     {
         std::fprintf(stderr, "read console unread restore failed\n");
         return EXIT_FAILURE;
     }
     corehost::consoleinput::input_event remaining{};
     if (line_queue.read(std::span<corehost::consoleinput::input_event>{&remaining, 1}) != 1 ||
-        remaining.key.character != u'B')
+        remaining.key().character != u'B')
     {
         std::fprintf(stderr, "read console remaining order failed\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue line_edit_queue;
+    win32::event line_edit_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue line_edit_queue{line_edit_queue_event.view()};
     auto push_edit = [&](char16_t character) {
         corehost::consoleinput::key_event key;
         key.character = character;
-        line_edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key, key});
+        line_edit_queue.push(corehost::consoleinput::input_event{key});
     };
     push_edit(u'A');
     push_edit(u'B');
     {
         corehost::consoleinput::key_event key;
         key.key = corehost::consoleinput::virtual_key::left;
-        line_edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key, key});
+        line_edit_queue.push(corehost::consoleinput::input_event{key});
         key = {};
         key.key = corehost::consoleinput::virtual_key::insert;
-        line_edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key, key});
+        line_edit_queue.push(corehost::consoleinput::input_event{key});
     }
     push_edit(u'C');
     push_edit(u'\r');
-    corehost::consoleapi::console_api line_edit_api{buffer, state, &line_edit_queue};
+    corehost::consoleapi::console_api line_edit_api{buffer, state, line_edit_queue, 0, test_processes, test_payload};
     corehost::coreio::io_msg line_edit_msg{};
     line_edit_msg.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     line_edit_msg.descriptor.OutputSize =
@@ -892,21 +933,22 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     line_edit_request->Unicode = TRUE;
     const auto *line_edit_output = reinterpret_cast<const char16_t *>(line_edit_msg.body + sizeof(CONSOLE_MSG_HEADER) +
                                                                       sizeof(CONSOLE_READCONSOLE_MSG));
-    if (!line_edit_api.handle(line_edit_msg) || line_edit_request->NumBytes != 4 * sizeof(char16_t) ||
-        line_edit_output[0] != u'A' || line_edit_output[1] != u'C' || line_edit_output[2] != u'\r' ||
-        line_edit_output[3] != u'\n')
+    line_edit_api.handle(line_edit_msg);
+    if (line_edit_request->NumBytes != 4 * sizeof(char16_t) || line_edit_output[0] != u'A' ||
+        line_edit_output[1] != u'C' || line_edit_output[2] != u'\r' || line_edit_output[3] != u'\n')
     {
         std::fprintf(stderr, "read console insert mode failed\n");
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer echo_buffer{4, 2};
-    corehost::screen::console_state echo_state{4, 2};
-    corehost::consoleinput::input_queue echo_queue;
+    corehost::console::console_state echo_state{4, 2};
+    win32::event echo_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue echo_queue{echo_queue_event.view()};
     corehost::consoleinput::key_event echo_key;
     echo_key.character = u'E';
-    echo_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key, echo_key});
-    corehost::consoleapi::console_api echo_api{echo_buffer, echo_state, &echo_queue};
+    echo_queue.push(corehost::consoleinput::input_event{echo_key});
+    corehost::consoleapi::console_api echo_api{echo_buffer, echo_state, echo_queue, 0, test_processes, test_payload};
     corehost::coreio::io_msg echo_message{};
     echo_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     echo_message.descriptor.OutputSize =
@@ -915,21 +957,22 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     echo_header->ApiNumber = ConsolepReadConsole;
     auto *echo_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(echo_message.body + sizeof(CONSOLE_MSG_HEADER));
     echo_request->Unicode = TRUE;
-    if (echo_api.handle(echo_message) || echo_buffer.at(0, 0).primary() != u'E' || echo_state.cursor().x != 1)
+    echo_api.handle(echo_message);
+    if (echo_buffer.at(0, 0).primary() != u'E' || echo_buffer.cursor_x() != 1)
     {
         std::fprintf(stderr, "read console echo failed\n");
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer cluster_buffer{8, 2};
-    corehost::screen::console_state cluster_state{8, 2};
-    cluster_state.measurement = corehost::screen::text_measurement::graphemes;
-    corehost::consoleinput::input_queue cluster_queue;
-    cluster_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                           corehost::consoleinput::key_event{u'e'}});
-    cluster_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                           corehost::consoleinput::key_event{u'\u0301'}});
-    corehost::consoleapi::console_api cluster_api{cluster_buffer, cluster_state, &cluster_queue};
+    corehost::console::console_state cluster_state{8, 2};
+    cluster_state.measurement = corehost::config::text_measurement::graphemes;
+    win32::event cluster_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue cluster_queue{cluster_queue_event.view()};
+    cluster_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'e'}});
+    cluster_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\u0301'}});
+    corehost::consoleapi::console_api cluster_api{cluster_buffer, cluster_state, cluster_queue, 0,
+                                                  test_processes, test_payload};
     corehost::coreio::io_msg cluster_message{};
     cluster_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     cluster_message.descriptor.OutputSize =
@@ -939,22 +982,22 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *cluster_request =
         reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cluster_message.body + sizeof(CONSOLE_MSG_HEADER));
     cluster_request->Unicode = TRUE;
-    const bool cluster_handled = cluster_api.handle(cluster_message);
+    cluster_api.handle(cluster_message);
     std::u16string glyph_text;
     cluster_buffer.glyph_at_into(0, 0, glyph_text);
-    if (cluster_handled || glyph_text != u"e\u0301" || cluster_state.cursor().x != 1)
+    if (glyph_text != u"e\u0301" || cluster_buffer.cursor_x() != 1)
     {
         std::fprintf(stderr, "combining echo failed\n");
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer wide_buffer{8, 2};
-    corehost::screen::console_state wide_state{8, 2};
-    wide_state.measurement = corehost::screen::text_measurement::wcswidth;
-    corehost::consoleinput::input_queue wide_queue;
-    wide_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                        corehost::consoleinput::key_event{u'\u4E2D'}});
-    corehost::consoleapi::console_api wide_api{wide_buffer, wide_state, &wide_queue};
+    corehost::console::console_state wide_state{8, 2};
+    wide_state.measurement = corehost::config::text_measurement::wcswidth;
+    win32::event wide_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue wide_queue{wide_queue_event.view()};
+    wide_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\u4E2D'}});
+    corehost::consoleapi::console_api wide_api{wide_buffer, wide_state, wide_queue, 0, test_processes, test_payload};
     corehost::coreio::io_msg wide_message{};
     wide_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     wide_message.descriptor.OutputSize =
@@ -963,18 +1006,19 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     wide_header->ApiNumber = ConsolepReadConsole;
     auto *wide_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(wide_message.body + sizeof(CONSOLE_MSG_HEADER));
     wide_request->Unicode = TRUE;
-    const bool wide_handled = wide_api.handle(wide_message);
+    wide_api.handle(wide_message);
     wide_buffer.glyph_at_into(0, 0, glyph_text);
-    if (wide_handled || glyph_text != u"\u4E2D" || wide_state.cursor().x != 2)
+    if (glyph_text != u"\u4E2D" || wide_buffer.cursor_x() != 2)
     {
         std::fprintf(stderr, "wide echo failed\n");
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer wrap_off_buffer{4, 2};
-    corehost::screen::console_state wrap_off_state{4, 2};
+    corehost::console::console_state wrap_off_state{4, 2};
     wrap_off_state.output_mode = 0;
-    corehost::consoleapi::console_api wrap_off_api{wrap_off_buffer, wrap_off_state};
+    corehost::consoleapi::console_api wrap_off_api{wrap_off_buffer, wrap_off_state, test_input, 0,
+                                                   test_processes,  test_payload};
     if (wrap_off_api.write_text(u"ABCDE") || wrap_off_buffer.at(0, 0).primary() != u'A' ||
         wrap_off_buffer.at(3, 0).primary() != u'D' || wrap_off_buffer.at(0, 1).primary() != u' ')
     {
@@ -983,25 +1027,26 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     }
 
     corehost::screen::screen_buffer wrap_on_buffer{4, 2};
-    corehost::screen::console_state wrap_on_state{4, 2};
+    corehost::console::console_state wrap_on_state{4, 2};
     wrap_on_state.output_mode = 0x0001;
-    corehost::consoleapi::console_api wrap_on_api{wrap_on_buffer, wrap_on_state};
+    corehost::consoleapi::console_api wrap_on_api{wrap_on_buffer, wrap_on_state, test_input, 0,
+                                                  test_processes, test_payload};
     const auto wrap_on_result = wrap_on_api.write_text(u"ABCDE");
     if (!wrap_on_result || wrap_on_buffer.at(0, 1).primary() != u'E')
     {
         std::fprintf(stderr, "wrap enabled failed: result=%d cell=%04x cursor=%zu,%zu\n",
                      static_cast<int>(wrap_on_result), static_cast<unsigned>(wrap_on_buffer.at(0, 1).primary()),
-                     wrap_on_state.cursor().x, wrap_on_state.cursor().y);
+                     wrap_on_buffer.cursor_x(), wrap_on_buffer.cursor_y());
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer zero_buffer{8, 2};
-    corehost::screen::console_state zero_state{8, 2};
-    zero_state.measurement = corehost::screen::text_measurement::wcswidth;
-    corehost::consoleinput::input_queue zero_queue;
-    zero_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                        corehost::consoleinput::key_event{u'\u0301'}});
-    corehost::consoleapi::console_api zero_api{zero_buffer, zero_state, &zero_queue};
+    corehost::console::console_state zero_state{8, 2};
+    zero_state.measurement = corehost::config::text_measurement::wcswidth;
+    win32::event zero_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue zero_queue{zero_queue_event.view()};
+    zero_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\u0301'}});
+    corehost::consoleapi::console_api zero_api{zero_buffer, zero_state, zero_queue, 0, test_processes, test_payload};
     corehost::coreio::io_msg zero_message{};
     zero_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     zero_message.descriptor.OutputSize =
@@ -1010,9 +1055,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     zero_header->ApiNumber = ConsolepReadConsole;
     auto *zero_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(zero_message.body + sizeof(CONSOLE_MSG_HEADER));
     zero_request->Unicode = TRUE;
-    const bool zero_handled = zero_api.handle(zero_message);
+    zero_api.handle(zero_message);
     zero_buffer.glyph_at_into(0, 0, glyph_text);
-    if (zero_handled || glyph_text != u" " || zero_state.cursor().x != 0)
+    if (glyph_text != u" " || zero_buffer.cursor_x() != 0)
     {
         std::fprintf(stderr, "zero width echo failed\n");
         return EXIT_FAILURE;
@@ -1026,15 +1071,17 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *font_size_request =
         reinterpret_cast<CONSOLE_GETFONTSIZE_MSG *>(font_size_message.body + sizeof(CONSOLE_MSG_HEADER));
     font_size_request->FontIndex = 0;
-    if (!api.handle(font_size_message) || font_size_request->FontSize.X != 10 || font_size_request->FontSize.Y != 20)
+    api.handle(font_size_message);
+    if (font_size_request->FontSize.X != 10 || font_size_request->FontSize.Y != 20)
     {
         std::fprintf(stderr, "get font size failed\n");
         return EXIT_FAILURE;
     }
 
     corehost::screen::screen_buffer history_buffer{4, 2};
-    corehost::screen::console_state history_state{4, 2};
-    corehost::consoleapi::console_api history_api{history_buffer, history_state};
+    corehost::console::console_state history_state{4, 2};
+    corehost::consoleapi::console_api history_api{history_buffer, history_state, test_input, 0,
+                                                  test_processes, test_payload};
     history_state.add_command(u"cmd");
     corehost::coreio::io_msg history_length_message{};
     history_length_message.descriptor.InputSize =
@@ -1045,7 +1092,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *history_length_request = reinterpret_cast<CONSOLE_GETCOMMANDHISTORYLENGTH_MSG *>(history_length_message.body +
                                                                                            sizeof(CONSOLE_MSG_HEADER));
     history_length_request->Unicode = TRUE;
-    if (!history_api.handle(history_length_message) || history_length_request->CommandHistoryLength != 8)
+    history_api.handle(history_length_message);
+    if (history_length_request->CommandHistoryLength != 8)
     {
         std::fprintf(stderr, "command history length failed\n");
         return EXIT_FAILURE;
@@ -1060,11 +1108,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *history_request =
         reinterpret_cast<CONSOLE_GETCOMMANDHISTORY_MSG *>(history_message.body + sizeof(CONSOLE_MSG_HEADER));
     history_request->Unicode = TRUE;
-    if (!history_api.handle(history_message))
-    {
-        std::fprintf(stderr, "get command history failed\n");
-        return EXIT_FAILURE;
-    }
+    history_api.handle(history_message);
     const auto *history_text = reinterpret_cast<const char16_t *>(history_message.body + sizeof(CONSOLE_MSG_HEADER) +
                                                                   sizeof(CONSOLE_GETCOMMANDHISTORY_MSG));
     if (history_text[0] != u'c' || history_text[2] != u'd' || history_text[3] != 0)
@@ -1092,7 +1136,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     std::memcpy(alias_data, alias_exe, sizeof(alias_exe));
     std::memcpy(alias_data + 3, alias_source, sizeof(alias_source));
     std::memcpy(alias_data + 4, alias_target, sizeof(alias_target));
-    if (!api.handle(add_alias_message) || state.aliases.size() != 1)
+    api.handle(add_alias_message);
+    if (state.aliases.size() != 1)
     {
         std::fprintf(stderr, "add alias failed\n");
         return EXIT_FAILURE;
@@ -1112,8 +1157,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *get_alias_data = reinterpret_cast<char16_t *>(get_alias_request + 1);
     std::memcpy(get_alias_data, alias_exe, sizeof(alias_exe));
     std::memcpy(get_alias_data + 3, alias_source, sizeof(alias_source));
-    if (!api.handle(get_alias_message) || get_alias_request->TargetLength != sizeof(char16_t) * 2 ||
-        get_alias_data[0] != u'y')
+    api.handle(get_alias_message);
+    if (get_alias_request->TargetLength != sizeof(char16_t) * 2 || get_alias_data[0] != u'y')
     {
         std::fprintf(stderr, "get alias failed\n");
         return EXIT_FAILURE;
@@ -1127,7 +1172,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *aliases_length_request =
         reinterpret_cast<CONSOLE_GETALIASESLENGTH_MSG *>(aliases_length_message.body + sizeof(CONSOLE_MSG_HEADER));
     aliases_length_request->Unicode = TRUE;
-    if (!api.handle(aliases_length_message) || aliases_length_request->AliasesLength != 8)
+    api.handle(aliases_length_message);
+    if (aliases_length_request->AliasesLength != 8)
     {
         std::fprintf(stderr, "aliases length failed\n");
         return EXIT_FAILURE;
@@ -1141,7 +1187,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *aliases_request =
         reinterpret_cast<CONSOLE_GETALIASES_MSG *>(aliases_message.body + sizeof(CONSOLE_MSG_HEADER));
     aliases_request->Unicode = TRUE;
-    if (!api.handle(aliases_message) || aliases_request->AliasesBufferLength != 8)
+    api.handle(aliases_message);
+    if (aliases_request->AliasesBufferLength != 8)
     {
         std::fprintf(stderr, "get aliases failed\n");
         return EXIT_FAILURE;
@@ -1162,7 +1209,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     std::memcpy(alias_data, alias_exe, sizeof(alias_exe));
     std::memcpy(alias_data + 3, u"z", sizeof(char16_t));
     std::memcpy(alias_data + 4, u"w", sizeof(char16_t));
-    if (!api.handle(add_alias_message) || state.aliases.size() != 2)
+    api.handle(add_alias_message);
+    if (state.aliases.size() != 2)
     {
         std::fprintf(stderr, "add second alias failed\n");
         return EXIT_FAILURE;
@@ -1175,7 +1223,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     exes_header->ApiNumber = ConsolepGetAliasExes;
     auto *exes_request = reinterpret_cast<CONSOLE_GETALIASEXES_MSG *>(exes_message.body + sizeof(CONSOLE_MSG_HEADER));
     exes_request->Unicode = TRUE;
-    if (!api.handle(exes_message) || exes_request->AliasExesBufferLength != 8)
+    api.handle(exes_message);
+    if (exes_request->AliasExesBufferLength != 8)
     {
         std::fprintf(stderr, "get alias exes failed\n");
         return EXIT_FAILURE;
@@ -1193,41 +1242,38 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     console_window_message.descriptor.OutputSize = sizeof(console_window_message.body);
     auto *console_window_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(console_window_message.body);
     console_window_header->ApiNumber = ConsolepGetConsoleWindow;
-    if (!api.handle(console_window_message) || reinterpret_cast<const CONSOLE_GETCONSOLEWINDOW_MSG64 *>(
-                                                   console_window_message.body + sizeof(CONSOLE_MSG_HEADER))
-                                                       ->hwnd != 0)
+    api.handle(console_window_message);
+    if (reinterpret_cast<const CONSOLE_GETCONSOLEWINDOW_MSG64 *>(console_window_message.body +
+                                                                 sizeof(CONSOLE_MSG_HEADER))
+            ->hwnd != 0)
     {
         std::fprintf(stderr, "get console window failed\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleapi::console_api window_handle_api{buffer, state};
+    corehost::consoleapi::console_api window_handle_api{buffer, state, test_input, 0, test_processes, test_payload};
     window_handle_api.set_window_handle(0x55);
-    if (!window_handle_api.handle(console_window_message) ||
-        reinterpret_cast<const CONSOLE_GETCONSOLEWINDOW_MSG64 *>(console_window_message.body +
+    window_handle_api.handle(console_window_message);
+    if (reinterpret_cast<const CONSOLE_GETCONSOLEWINDOW_MSG64 *>(console_window_message.body +
                                                                  sizeof(CONSOLE_MSG_HEADER))
-                ->hwnd != reinterpret_cast<HWND>(0x55))
+            ->hwnd != reinterpret_cast<HWND>(0x55))
     {
         std::fprintf(stderr, "get console window handle failed\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue mouse_queue;
-    corehost::consoleinput::input_event mouse_event{corehost::consoleinput::input_event_type::mouse};
-    mouse_event.mouse = corehost::consoleinput::mouse_event{4, 2, 1, 0, 0};
+    win32::event mouse_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue mouse_queue{mouse_queue_event.view()};
+    corehost::consoleinput::input_event mouse_event{corehost::consoleinput::mouse_event{4, 2, 1, 0, 0}};
     mouse_queue.push(std::move(mouse_event));
-    corehost::consoleapi::console_api mouse_api{buffer, state, &mouse_queue};
+    corehost::consoleapi::console_api mouse_api{buffer, state, mouse_queue, 0, test_processes, test_payload};
     corehost::coreio::io_msg mouse_record_message{};
     mouse_record_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEINPUT_MSG);
     mouse_record_message.descriptor.OutputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEINPUT_MSG) + sizeof(INPUT_RECORD);
     auto *mouse_record_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(mouse_record_message.body);
     mouse_record_header->ApiNumber = ConsolepGetConsoleInput;
-    if (!mouse_api.handle(mouse_record_message))
-    {
-        std::fprintf(stderr, "read mouse input failed\n");
-        return EXIT_FAILURE;
-    }
+    mouse_api.handle(mouse_record_message);
     const auto *mouse_record = reinterpret_cast<const INPUT_RECORD *>(
         mouse_record_message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEINPUT_MSG));
     if (mouse_record->EventType != MOUSE_EVENT || mouse_record->Event.MouseEvent.dwMousePosition.X != 4 ||
@@ -1237,18 +1283,18 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
-    corehost::consoleapi::console_api mode_api{buffer, state, nullptr, 0x55};
+    corehost::consoleapi::console_api mode_api{buffer, state, test_input, 0x55, test_processes, test_payload};
     set_mode_message.descriptor.Object = 0x55;
     set_mode_request->Mode = 0x0200 | 0x0080 | 0x0020;
-    if (!mode_api.handle(set_mode_message) || (state.input_mode & 0x0200) == 0 ||
-        (state.input_private_mode & 0x0020) == 0)
+    mode_api.handle(set_mode_message);
+    if ((state.input_mode & 0x0200) == 0 || (state.input_private_mode & 0x0020) == 0)
     {
         std::fprintf(stderr, "set input mode private failed\n");
         return EXIT_FAILURE;
     }
     get_mode_message.descriptor.Object = 0x55;
-    if (!mode_api.handle(get_mode_message) ||
-        (reinterpret_cast<const CONSOLE_MODE_MSG *>(get_mode_message.body + sizeof(CONSOLE_MSG_HEADER))->Mode &
+    mode_api.handle(get_mode_message);
+    if ((reinterpret_cast<const CONSOLE_MODE_MSG *>(get_mode_message.body + sizeof(CONSOLE_MSG_HEADER))->Mode &
          0x0080) == 0)
     {
         std::fprintf(stderr, "get input mode extended failed\n");
@@ -1256,18 +1302,20 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     }
     set_mode_message.descriptor.Object = 1;
     set_mode_request->Mode = 0x100;
-    if (!api.handle(set_mode_message) || set_mode_message.complete.IoStatus.Status == 0)
+    api.handle(set_mode_message);
+    if (set_mode_message.complete.IoStatus.Status == 0)
     {
         std::fprintf(stderr, "invalid output mode accepted\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue initial_queue;
-    initial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                           corehost::consoleinput::key_event{u'A'}});
+    win32::event initial_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue initial_queue{initial_queue_event.view()};
+    initial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
     corehost::screen::screen_buffer initial_buffer{4, 2};
-    corehost::screen::console_state initial_state{4, 2};
-    corehost::consoleapi::console_api initial_api{initial_buffer, initial_state, &initial_queue};
+    corehost::console::console_state initial_state{4, 2};
+    corehost::consoleapi::console_api initial_api{initial_buffer, initial_state, initial_queue, 0,
+                                                  test_processes, test_payload};
     corehost::coreio::io_msg initial_message{};
     initial_message.descriptor.InputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + sizeof(char16_t);
@@ -1280,9 +1328,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     initial_request->Unicode = TRUE;
     initial_request->InitialNumBytes = sizeof(char16_t);
     *reinterpret_cast<char16_t *>(initial_request + 1) = u'Z';
-    initial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                           corehost::consoleinput::key_event{u'\r'}});
-    if (!initial_api.handle(initial_message) || initial_request->NumBytes != 4 * sizeof(char16_t))
+    initial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
+    initial_api.handle(initial_message);
+    if (initial_request->NumBytes != 4 * sizeof(char16_t))
     {
         std::fprintf(stderr, "read console initial data failed\n");
         return EXIT_FAILURE;
@@ -1294,12 +1342,13 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue wakeup_queue;
-    wakeup_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                          corehost::consoleinput::key_event{u'\x01'}});
+    win32::event wakeup_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue wakeup_queue{wakeup_queue_event.view()};
+    wakeup_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\x01'}});
     corehost::screen::screen_buffer wakeup_buffer{4, 2};
-    corehost::screen::console_state wakeup_state{4, 2};
-    corehost::consoleapi::console_api wakeup_api{wakeup_buffer, wakeup_state, &wakeup_queue};
+    corehost::console::console_state wakeup_state{4, 2};
+    corehost::consoleapi::console_api wakeup_api{wakeup_buffer,  wakeup_state, wakeup_queue, 0,
+                                                 test_processes, test_payload};
     corehost::coreio::io_msg wakeup_message{};
     wakeup_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     wakeup_message.descriptor.OutputSize =
@@ -1310,7 +1359,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(wakeup_message.body + sizeof(CONSOLE_MSG_HEADER));
     wakeup_request->Unicode = TRUE;
     wakeup_request->CtrlWakeupMask = 1;
-    if (!wakeup_api.handle(wakeup_message) || wakeup_request->NumBytes != 3 * sizeof(char16_t))
+    wakeup_api.handle(wakeup_message);
+    if (wakeup_request->NumBytes != 3 * sizeof(char16_t))
     {
         std::fprintf(stderr, "read console ctrl wakeup failed\n");
         return EXIT_FAILURE;
@@ -1333,7 +1383,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_SETTITLE_MSG *>(set_title_message.body + sizeof(CONSOLE_MSG_HEADER));
     set_title_request->Unicode = FALSE;
     std::memcpy(set_title_request + 1, title_ascii, sizeof(title_ascii));
-    if (!api.handle(set_title_message) || state.title != u"Hi")
+    api.handle(set_title_message);
+    if (state.title != u"Hi")
     {
         std::fprintf(stderr, "set ascii title failed\n");
         return EXIT_FAILURE;
@@ -1347,7 +1398,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *ascii_title_request =
         reinterpret_cast<CONSOLE_GETTITLE_MSG *>(ascii_title_message.body + sizeof(CONSOLE_MSG_HEADER));
     ascii_title_request->Unicode = FALSE;
-    if (!api.handle(ascii_title_message) || ascii_title_request->TitleLength != 2)
+    api.handle(ascii_title_message);
+    if (ascii_title_request->TitleLength != 2)
     {
         std::fprintf(stderr, "get ascii title failed\n");
         return EXIT_FAILURE;
@@ -1364,21 +1416,25 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_ADDALIAS_MSG) + sizeof(alias_exe) + sizeof(alias_source);
     std::memcpy(alias_data, alias_exe, sizeof(alias_exe));
     std::memcpy(alias_data + 3, alias_source, sizeof(alias_source));
-    if (!api.handle(add_alias_message) || state.aliases.size() != 1)
+    api.handle(add_alias_message);
+    if (state.aliases.size() != 1)
     {
         std::fprintf(stderr, "delete alias failed\n");
         return EXIT_FAILURE;
     }
     std::memcpy(alias_data, alias_exe, sizeof(alias_exe));
     std::memcpy(alias_data + 3, u"z", sizeof(char16_t));
-    if (!api.handle(add_alias_message) || !state.aliases.empty())
+    api.handle(add_alias_message);
+    if (!state.aliases.empty())
     {
         std::fprintf(stderr, "delete second alias failed\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue write_mouse_queue;
-    corehost::consoleapi::console_api write_mouse_api{buffer, state, &write_mouse_queue};
+    win32::event write_mouse_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue write_mouse_queue{write_mouse_queue_event.view()};
+    corehost::consoleapi::console_api write_mouse_api{buffer, state,          write_mouse_queue,
+                                                      0,      test_processes, test_payload};
     corehost::coreio::io_msg write_mouse_message{};
     write_mouse_message.descriptor.InputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLEINPUT_MSG) + sizeof(INPUT_RECORD);
@@ -1393,14 +1449,15 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     write_mouse_record->EventType = MOUSE_EVENT;
     write_mouse_record->Event.MouseEvent.dwMousePosition = COORD{4, 2};
     write_mouse_record->Event.MouseEvent.dwButtonState = 1;
-    if (!write_mouse_api.handle(write_mouse_message) || write_mouse_queue.record_count() != 1)
+    write_mouse_api.handle(write_mouse_message);
+    if (write_mouse_queue.record_count() != 1)
     {
         std::fprintf(stderr, "write mouse input failed\n");
         return EXIT_FAILURE;
     }
     corehost::consoleinput::input_event written_mouse{};
     (void)write_mouse_queue.read(std::span<corehost::consoleinput::input_event>{&written_mouse, 1});
-    if (written_mouse.type != corehost::consoleinput::input_event_type::mouse || written_mouse.mouse.x != 4)
+    if (written_mouse.type() != corehost::consoleinput::input_event_type::mouse || written_mouse.mouse().x != 4)
     {
         std::fprintf(stderr, "write mouse input data failed\n");
         return EXIT_FAILURE;
@@ -1412,11 +1469,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     std::memcpy(alias_data, alias_exe, sizeof(alias_exe));
     std::memcpy(alias_data + 3, alias_source, sizeof(alias_source));
     std::memcpy(alias_data + 4, alias_target, sizeof(alias_target));
-    if (!api.handle(add_alias_message))
-    {
-        std::fprintf(stderr, "restore alias failed\n");
-        return EXIT_FAILURE;
-    }
+    api.handle(add_alias_message);
 
     corehost::coreio::io_msg filtered_length_message{};
     filtered_length_message.descriptor.InputSize =
@@ -1428,13 +1481,15 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_GETALIASESLENGTH_MSG *>(filtered_length_message.body + sizeof(CONSOLE_MSG_HEADER));
     filtered_request->Unicode = TRUE;
     std::memcpy(filtered_request + 1, alias_exe, sizeof(alias_exe));
-    if (!api.handle(filtered_length_message) || filtered_request->AliasesLength != 8)
+    api.handle(filtered_length_message);
+    if (filtered_request->AliasesLength != 8)
     {
         std::fprintf(stderr, "aliases length exe filter failed\n");
         return EXIT_FAILURE;
     }
     *reinterpret_cast<char16_t *>(filtered_request + 1) = u'X';
-    if (!api.handle(filtered_length_message) || filtered_request->AliasesLength != 0)
+    api.handle(filtered_length_message);
+    if (filtered_request->AliasesLength != 0)
     {
         std::fprintf(stderr, "aliases length unknown exe failed\n");
         return EXIT_FAILURE;
@@ -1451,10 +1506,12 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     auto &input_queue = fixture.input_queue;
     auto &input_api = fixture.input_api;
 
-    corehost::consoleinput::input_queue pending_queue;
+    win32::event pending_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue pending_queue{pending_queue_event.view()};
     corehost::screen::screen_buffer pending_buffer{4, 2};
-    corehost::screen::console_state pending_state{4, 2};
-    corehost::consoleapi::console_api pending_api{pending_buffer, pending_state, &pending_queue};
+    corehost::console::console_state pending_state{4, 2};
+    corehost::consoleapi::console_api pending_api{pending_buffer, pending_state, pending_queue, 0,
+                                                  test_processes, test_payload};
     corehost::coreio::io_msg pending_message{};
     pending_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     pending_message.descriptor.OutputSize =
@@ -1464,16 +1521,16 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     auto *pending_request =
         reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(pending_message.body + sizeof(CONSOLE_MSG_HEADER));
     pending_request->Unicode = TRUE;
-    if (pending_api.handle(pending_message))
+    pending_api.handle(pending_message);
+    if (!pending_api.has_pending_read())
     {
         std::fprintf(stderr, "read console did not suspend\n");
         return EXIT_FAILURE;
     }
-    pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                           corehost::consoleinput::key_event{u'A'}});
-    pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                           corehost::consoleinput::key_event{u'\r'}});
-    if (!pending_api.resume_read(pending_message) || pending_request->NumBytes != 3 * sizeof(char16_t))
+    pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
+    pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
+    pending_api.resume_read(pending_message);
+    if (pending_request->NumBytes != 3 * sizeof(char16_t))
     {
         std::fprintf(stderr, "read console resume failed\n");
         return EXIT_FAILURE;
@@ -1486,23 +1543,26 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     ctrl_header->ApiNumber = ConsolepGenerateCtrlEvent;
     auto *ctrl_request = reinterpret_cast<CONSOLE_CTRLEVENT_MSG *>(ctrl_message.body + sizeof(CONSOLE_MSG_HEADER));
     ctrl_request->CtrlEvent = CTRL_C_EVENT;
-    if (!api.handle(ctrl_message) || ctrl_message.complete.IoStatus.Status != 0)
+    api.handle(ctrl_message);
+    if (ctrl_message.complete.IoStatus.Status != 0)
     {
         std::fprintf(stderr, "generate ctrl event failed\n");
         return EXIT_FAILURE;
     }
     ctrl_request->CtrlEvent = 9;
-    if (!api.handle(ctrl_message) ||
-        ctrl_message.complete.IoStatus.Status != corehost::coreio::error::status_invalid_parameter)
+    api.handle(ctrl_message);
+    if (ctrl_message.complete.IoStatus.Status != corehost::coreio::error::status_invalid_parameter)
     {
         std::fprintf(stderr, "invalid ctrl event accepted\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue flush_queue;
+    win32::event flush_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue flush_queue{flush_queue_event.view()};
     corehost::screen::screen_buffer flush_buffer{4, 2};
-    corehost::screen::console_state flush_state{4, 2};
-    corehost::consoleapi::console_api flush_api{flush_buffer, flush_state, &flush_queue};
+    corehost::console::console_state flush_state{4, 2};
+    corehost::consoleapi::console_api flush_api{flush_buffer,   flush_state, flush_queue, 0,
+                                                test_processes, test_payload};
     corehost::coreio::io_msg cancel_message{};
     cancel_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     cancel_message.descriptor.OutputSize =
@@ -1511,7 +1571,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     cancel_header->ApiNumber = ConsolepReadConsole;
     auto *cancel_read = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cancel_message.body + sizeof(CONSOLE_MSG_HEADER));
     cancel_read->Unicode = TRUE;
-    if (flush_api.handle(cancel_message))
+    flush_api.handle(cancel_message);
+    if (!flush_api.has_pending_read())
     {
         std::fprintf(stderr, "flush pending read did not suspend\n");
         return EXIT_FAILURE;
@@ -1520,16 +1581,19 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     flush_request.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER);
     auto *flush_request_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(flush_request.body);
     flush_request_header->ApiNumber = ConsolepFlushInputBuffer;
-    if (!flush_api.handle(flush_request) || !flush_api.take_cancel_pending())
+    flush_api.handle(flush_request);
+    if (!flush_api.take_cancel_pending())
     {
         std::fprintf(stderr, "flush did not cancel pending read\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue input_wait_queue;
+    win32::event input_wait_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue input_wait_queue{input_wait_queue_event.view()};
     corehost::screen::screen_buffer input_wait_buffer{4, 2};
-    corehost::screen::console_state input_wait_state{4, 2};
-    corehost::consoleapi::console_api input_wait_api{input_wait_buffer, input_wait_state, &input_wait_queue};
+    corehost::console::console_state input_wait_state{4, 2};
+    corehost::consoleapi::console_api input_wait_api{input_wait_buffer, input_wait_state, input_wait_queue, 0,
+                                                     test_processes,    test_payload};
     corehost::coreio::io_msg input_wait_message{};
     input_wait_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEINPUT_MSG);
     input_wait_message.descriptor.OutputSize =
@@ -1539,26 +1603,26 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     auto *input_wait_request =
         reinterpret_cast<CONSOLE_GETCONSOLEINPUT_MSG *>(input_wait_message.body + sizeof(CONSOLE_MSG_HEADER));
     input_wait_request->Flags = 0;
-    if (input_wait_api.handle(input_wait_message) ||
-        input_wait_api.take_pending_read_kind() != corehost::consoleapi::console_api::pending_read_kind::console_input)
+    input_wait_api.handle(input_wait_message);
+    if (input_wait_api.take_pending_read_kind() != corehost::consoleapi::console_api::pending_read_kind::console_input)
     {
         std::fprintf(stderr, "GetConsoleInput did not suspend\n");
         return EXIT_FAILURE;
     }
-    input_wait_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                              corehost::consoleinput::key_event{u'A'}});
-    if (!input_wait_api.resume_console_input(input_wait_message) || input_wait_request->NumRecords != 1)
+    input_wait_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
+    input_wait_api.resume_console_input(input_wait_message);
+    if (input_wait_request->NumRecords != 1)
     {
         std::fprintf(stderr, "GetConsoleInput resume failed\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue peek_queue;
-    peek_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                        corehost::consoleinput::key_event{u'A'}});
+    win32::event peek_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue peek_queue{peek_queue_event.view()};
+    peek_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
     corehost::screen::screen_buffer peek_buffer{4, 2};
-    corehost::screen::console_state peek_state{4, 2};
-    corehost::consoleapi::console_api peek_api{peek_buffer, peek_state, &peek_queue};
+    corehost::console::console_state peek_state{4, 2};
+    corehost::consoleapi::console_api peek_api{peek_buffer, peek_state, peek_queue, 0, test_processes, test_payload};
     corehost::coreio::io_msg peek_message{};
     peek_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEINPUT_MSG);
     peek_message.descriptor.OutputSize =
@@ -1568,28 +1632,26 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     auto *peek_request =
         reinterpret_cast<CONSOLE_GETCONSOLEINPUT_MSG *>(peek_message.body + sizeof(CONSOLE_MSG_HEADER));
     peek_request->Flags = CONSOLE_READ_NOREMOVE;
-    if (!peek_api.handle(peek_message) || peek_request->NumRecords != 1 || peek_queue.record_count() != 1)
+    peek_api.handle(peek_message);
+    if (peek_request->NumRecords != 1 || peek_queue.record_count() != 1)
     {
         std::fprintf(stderr, "GetConsoleInput NOREMOVE failed\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue edit_queue;
+    win32::event edit_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue edit_queue{edit_queue_event.view()};
     corehost::screen::screen_buffer edit_buffer{20, 4};
-    corehost::screen::console_state edit_state{20, 4};
-    corehost::consoleapi::console_api edit_api{edit_buffer, edit_state, &edit_queue};
-    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                        corehost::consoleinput::key_event{u'A'}});
-    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                        corehost::consoleinput::key_event{u'B'}});
+    corehost::console::console_state edit_state{20, 4};
+    corehost::consoleapi::console_api edit_api{edit_buffer, edit_state, edit_queue, 0, test_processes, test_payload};
+    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
+    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'B'}});
     corehost::consoleinput::key_event left_key;
     left_key.character = 0;
     left_key.key = corehost::consoleinput::virtual_key::left;
-    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key, left_key});
-    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                        corehost::consoleinput::key_event{u'X'}});
-    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                        corehost::consoleinput::key_event{u'\r'}});
+    edit_queue.push(corehost::consoleinput::input_event{left_key});
+    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'X'}});
+    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
     corehost::coreio::io_msg edit_message{};
     edit_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     edit_message.descriptor.OutputSize =
@@ -1598,11 +1660,7 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     edit_header->ApiNumber = ConsolepReadConsole;
     auto *edit_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(edit_message.body + sizeof(CONSOLE_MSG_HEADER));
     edit_request->Unicode = TRUE;
-    if (!edit_api.handle(edit_message))
-    {
-        std::fprintf(stderr, "line edit read failed\n");
-        return EXIT_FAILURE;
-    }
+    edit_api.handle(edit_message);
     const auto *edit_output = reinterpret_cast<const char16_t *>(edit_message.body + sizeof(CONSOLE_MSG_HEADER) +
                                                                  sizeof(CONSOLE_READCONSOLE_MSG));
     if (edit_request->NumBytes != 5 * sizeof(char16_t) || edit_output[0] != u'A' || edit_output[1] != u'X' ||
@@ -1612,26 +1670,27 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
-    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key, left_key});
+    edit_queue.push(corehost::consoleinput::input_event{left_key});
     corehost::consoleinput::key_event up_key;
     up_key.character = 0;
     up_key.key = corehost::consoleinput::virtual_key::up;
-    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key, up_key});
-    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                        corehost::consoleinput::key_event{u'\r'}});
-    if (!edit_api.handle(edit_message) || edit_request->NumBytes != 5 * sizeof(char16_t) || edit_output[0] != u'A' ||
-        edit_output[1] != u'X' || edit_output[2] != u'B')
+    edit_queue.push(corehost::consoleinput::input_event{up_key});
+    edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
+    edit_api.handle(edit_message);
+    if (edit_request->NumBytes != 5 * sizeof(char16_t) || edit_output[0] != u'A' || edit_output[1] != u'X' ||
+        edit_output[2] != u'B')
     {
         std::fprintf(stderr, "history recall failed\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue prepend_queue;
-    prepend_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                           corehost::consoleinput::key_event{u'C'}});
+    win32::event prepend_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue prepend_queue{prepend_queue_event.view()};
+    prepend_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'C'}});
     corehost::screen::screen_buffer prepend_buffer{4, 2};
-    corehost::screen::console_state prepend_state{4, 2};
-    corehost::consoleapi::console_api prepend_api{prepend_buffer, prepend_state, &prepend_queue};
+    corehost::console::console_state prepend_state{4, 2};
+    corehost::consoleapi::console_api prepend_api{prepend_buffer, prepend_state, prepend_queue, 0,
+                                                  test_processes, test_payload};
     corehost::coreio::io_msg prepend_message{};
     prepend_message.descriptor.InputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLEINPUT_MSG) + 2 * sizeof(INPUT_RECORD);
@@ -1649,26 +1708,23 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     prepend_records[1].EventType = KEY_EVENT;
     prepend_records[1].Event.KeyEvent.bKeyDown = TRUE;
     prepend_records[1].Event.KeyEvent.uChar.UnicodeChar = u'B';
-    if (!prepend_api.handle(prepend_message))
-    {
-        std::fprintf(stderr, "WriteConsoleInput prepend failed\n");
-        return EXIT_FAILURE;
-    }
+    prepend_api.handle(prepend_message);
     std::array<corehost::consoleinput::input_event, 3> prepend_events{};
     const auto prepend_count = prepend_queue.read(std::span<corehost::consoleinput::input_event>{prepend_events});
-    if (prepend_count != 3 || prepend_events[0].key.character != u'A' || prepend_events[1].key.character != u'B' ||
-        prepend_events[2].key.character != u'C')
+    if (prepend_count != 3 || prepend_events[0].key().character != u'A' || prepend_events[1].key().character != u'B' ||
+        prepend_events[2].key().character != u'C')
     {
         std::fprintf(stderr, "WriteConsoleInput prepend order failed\n");
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue partial_queue;
+    win32::event partial_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue partial_queue{partial_queue_event.view()};
     corehost::screen::screen_buffer partial_buffer{8, 2};
-    corehost::screen::console_state partial_state{8, 2};
-    corehost::consoleapi::console_api partial_api{partial_buffer, partial_state, &partial_queue};
-    partial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                           corehost::consoleinput::key_event{u'A'}});
+    corehost::console::console_state partial_state{8, 2};
+    corehost::consoleapi::console_api partial_api{partial_buffer, partial_state, partial_queue, 0,
+                                                  test_processes, test_payload};
+    partial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
     corehost::coreio::io_msg partial_message{};
     partial_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     partial_message.descriptor.OutputSize =
@@ -1678,15 +1734,15 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     auto *partial_request =
         reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(partial_message.body + sizeof(CONSOLE_MSG_HEADER));
     partial_request->Unicode = TRUE;
-    if (partial_api.handle(partial_message) ||
-        partial_api.take_pending_read_kind() != corehost::consoleapi::console_api::pending_read_kind::console_read)
+    partial_api.handle(partial_message);
+    if (partial_api.take_pending_read_kind() != corehost::consoleapi::console_api::pending_read_kind::console_read)
     {
         std::fprintf(stderr, "partial line did not suspend\n");
         return EXIT_FAILURE;
     }
-    partial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                           corehost::consoleinput::key_event{u'\r'}});
-    if (!partial_api.resume_read(partial_message) || partial_request->NumBytes != 3 * sizeof(char16_t))
+    partial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
+    partial_api.resume_read(partial_message);
+    if (partial_request->NumBytes != 3 * sizeof(char16_t))
     {
         std::fprintf(stderr, "partial line resume failed\n");
         return EXIT_FAILURE;
@@ -1699,14 +1755,13 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue ansi_queue;
-    ansi_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                        corehost::consoleinput::key_event{u'A'}});
-    ansi_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                        corehost::consoleinput::key_event{u'\r'}});
+    win32::event ansi_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue ansi_queue{ansi_queue_event.view()};
+    ansi_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
+    ansi_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
     corehost::screen::screen_buffer ansi_buffer{8, 2};
-    corehost::screen::console_state ansi_state{8, 2};
-    corehost::consoleapi::console_api ansi_api{ansi_buffer, ansi_state, &ansi_queue};
+    corehost::console::console_state ansi_state{8, 2};
+    corehost::consoleapi::console_api ansi_api{ansi_buffer, ansi_state, ansi_queue, 0, test_processes, test_payload};
     corehost::coreio::io_msg ansi_message{};
     ansi_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     ansi_message.descriptor.OutputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 8;
@@ -1714,7 +1769,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     ansi_header->ApiNumber = ConsolepReadConsole;
     auto *ansi_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(ansi_message.body + sizeof(CONSOLE_MSG_HEADER));
     ansi_request->Unicode = FALSE;
-    if (!ansi_api.handle(ansi_message) || ansi_request->NumBytes != 3)
+    ansi_api.handle(ansi_message);
+    if (ansi_request->NumBytes != 3)
     {
         std::fprintf(stderr, "ansi read console failed bytes=%lu unicode=%d\\n", ansi_request->NumBytes,
                      ansi_request->Unicode);
@@ -1729,9 +1785,10 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     }
 
     corehost::screen::screen_buffer ansi_write_buffer{8, 2};
-    corehost::screen::console_state ansi_write_state{8, 2};
+    corehost::console::console_state ansi_write_state{8, 2};
     ansi_write_state.input_code_page = 65001;
-    corehost::consoleapi::console_api ansi_write_api{ansi_write_buffer, ansi_write_state};
+    corehost::consoleapi::console_api ansi_write_api{ansi_write_buffer, ansi_write_state, test_input, 0,
+                                                     test_processes,    test_payload};
     corehost::coreio::io_msg ansi_write_message{};
     ansi_write_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG) + 2;
     ansi_write_message.descriptor.OutputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG);
@@ -1744,8 +1801,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
                                                      sizeof(CONSOLE_WRITECONSOLE_MSG));
     ansi_write_data[0] = 'O';
     ansi_write_data[1] = 'K';
-    if (!ansi_write_api.handle(ansi_write_message) || ansi_write_buffer.at(0, 0).primary() != u'O' ||
-        ansi_write_buffer.at(1, 0).primary() != u'K')
+    ansi_write_api.handle(ansi_write_message);
+    if (ansi_write_buffer.at(0, 0).primary() != u'O' || ansi_write_buffer.at(1, 0).primary() != u'K')
     {
         std::fprintf(stderr, "ansi write console failed\n");
         return EXIT_FAILURE;
@@ -1763,7 +1820,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     ansi_read_request->ReadCoord = COORD{0, 1};
     ansi_read_request->NumRecords = 2;
     ansi_read_request->StringType = CONSOLE_ASCII;
-    if (!ansi_write_api.handle(ansi_read_message) || ansi_read_request->NumRecords != 2)
+    ansi_write_api.handle(ansi_read_message);
+    if (ansi_read_request->NumRecords != 2)
     {
         std::fprintf(stderr, "ansi read output string failed\n");
         return EXIT_FAILURE;
@@ -1776,8 +1834,10 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue ansi_input_queue;
-    corehost::consoleapi::console_api ansi_input_api{ansi_write_buffer, ansi_write_state, &ansi_input_queue};
+    win32::event ansi_input_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue ansi_input_queue{ansi_input_queue_event.view()};
+    corehost::consoleapi::console_api ansi_input_api{ansi_write_buffer, ansi_write_state, ansi_input_queue, 0,
+                                                     test_processes,    test_payload};
     corehost::coreio::io_msg ansi_input_message{};
     ansi_input_message.descriptor.InputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLEINPUT_MSG) + sizeof(INPUT_RECORD);
@@ -1793,14 +1853,10 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     ansi_input_record->EventType = KEY_EVENT;
     ansi_input_record->Event.KeyEvent.bKeyDown = TRUE;
     ansi_input_record->Event.KeyEvent.uChar.AsciiChar = 'Z';
-    if (!ansi_input_api.handle(ansi_input_message))
-    {
-        std::fprintf(stderr, "ansi write input failed\n");
-        return EXIT_FAILURE;
-    }
+    ansi_input_api.handle(ansi_input_message);
     corehost::consoleinput::input_event ansi_event{};
     if (ansi_input_queue.read(std::span<corehost::consoleinput::input_event>{&ansi_event, 1}) != 1 ||
-        ansi_event.key.character != u'Z')
+        ansi_event.key().character != u'Z')
     {
         std::fprintf(stderr, "ansi write input data failed\n");
         return EXIT_FAILURE;
@@ -1809,8 +1865,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     corehost::coreio::process_registry ctrl_processes;
     ctrl_processes.add(42, 7);
     corehost::screen::screen_buffer ctrl_buffer{4, 2};
-    corehost::screen::console_state ctrl_state{4, 2};
-    corehost::consoleapi::console_api ctrl_api{ctrl_buffer, ctrl_state, nullptr, 0, &ctrl_processes};
+    corehost::console::console_state ctrl_state{4, 2};
+    corehost::consoleapi::console_api ctrl_api{ctrl_buffer, ctrl_state, test_input, 0, ctrl_processes, test_payload};
     corehost::coreio::io_msg ctrl_group_message{};
     ctrl_group_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_CTRLEVENT_MSG);
     auto *ctrl_group_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(ctrl_group_message.body);
@@ -1819,11 +1875,7 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_CTRLEVENT_MSG *>(ctrl_group_message.body + sizeof(CONSOLE_MSG_HEADER));
     ctrl_group_request->CtrlEvent = CTRL_C_EVENT;
     ctrl_group_request->ProcessGroupId = 7;
-    if (!ctrl_api.handle(ctrl_group_message))
-    {
-        std::fprintf(stderr, "group ctrl event failed\n");
-        return EXIT_FAILURE;
-    }
+    ctrl_api.handle(ctrl_group_message);
     std::vector<std::pair<DWORD, DWORD>> ctrl_events;
     ctrl_api.take_ctrl_events(ctrl_events);
     if (ctrl_events.size() != 1 || ctrl_events[0].first != CTRL_C_EVENT || ctrl_events[0].second != 42)
@@ -1832,12 +1884,13 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
-    corehost::consoleinput::input_queue ctrl_c_queue;
-    ctrl_c_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::input_event_type::key,
-                                                          corehost::consoleinput::key_event{u'\x03'}});
+    win32::event ctrl_c_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_queue ctrl_c_queue{ctrl_c_queue_event.view()};
+    ctrl_c_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\x03'}});
     corehost::screen::screen_buffer ctrl_c_buffer{8, 2};
-    corehost::screen::console_state ctrl_c_state{8, 2};
-    corehost::consoleapi::console_api ctrl_c_api{ctrl_c_buffer, ctrl_c_state, &ctrl_c_queue};
+    corehost::console::console_state ctrl_c_state{8, 2};
+    corehost::consoleapi::console_api ctrl_c_api{ctrl_c_buffer,  ctrl_c_state, ctrl_c_queue, 0,
+                                                 test_processes, test_payload};
     corehost::coreio::io_msg ctrl_c_message{};
     ctrl_c_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     ctrl_c_message.descriptor.OutputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 8;
@@ -1846,8 +1899,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     auto *ctrl_c_request =
         reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(ctrl_c_message.body + sizeof(CONSOLE_MSG_HEADER));
     ctrl_c_request->Unicode = TRUE;
-    if (!ctrl_c_api.handle(ctrl_c_message) ||
-        ctrl_c_message.complete.IoStatus.Status != corehost::coreio::error::status_alerted ||
+    ctrl_c_api.handle(ctrl_c_message);
+    if (ctrl_c_message.complete.IoStatus.Status != corehost::coreio::error::status_alerted ||
         ctrl_c_request->NumBytes != 0)
     {
         std::fprintf(stderr, "ctrl+c read alert failed\n");
@@ -1860,6 +1913,55 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     return EXIT_SUCCESS;
 }
 
+// Tab 走到下一个制表位：输入 ab<TAB>cd<CR> 后，读到的文本应为 ab + 6 个空格 + cd。
+static int run_console_api_input_tests(console_api_fixture &fixture)
+{
+    corehost::coreio::io_msg message{};
+    message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
+    message.descriptor.OutputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 32 * sizeof(char16_t);
+
+    auto *header = reinterpret_cast<CONSOLE_MSG_HEADER *>(message.body);
+    header->ApiNumber = ConsolepReadConsole;
+    auto *request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(message.body + sizeof(CONSOLE_MSG_HEADER));
+    request->Unicode = TRUE;
+
+    constexpr std::u16string_view typed{u"ab\tcd\r"};
+    for (const auto character : typed)
+    {
+        fixture.input_queue.push(corehost::consoleinput::input_event{
+            corehost::consoleinput::key_event{character},
+        });
+    }
+
+    fixture.input_api.handle(message);
+
+    const auto *data =
+        reinterpret_cast<const char16_t *>(message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG));
+    const auto units = request->NumBytes / sizeof(char16_t);
+    if (units != 12)
+    {
+        std::fprintf(stderr, "tab stop: expected 12 units, got %zu\n", units);
+        return EXIT_FAILURE;
+    }
+
+    for (std::size_t i = 2; i < 8; ++i)
+    {
+        if (data[i] != u' ')
+        {
+            std::fprintf(stderr, "tab stop: unit %zu is %04x, expected space\n", i, static_cast<unsigned>(data[i]));
+            return EXIT_FAILURE;
+        }
+    }
+
+    if (data[0] != u'a' || data[1] != u'b' || data[8] != u'c' || data[9] != u'd')
+    {
+        std::fprintf(stderr, "tab stop: text mismatch\n");
+        return EXIT_FAILURE;
+    }
+
+    return EXIT_SUCCESS;
+}
 int main()
 {
     console_api_fixture fixture;
@@ -1873,6 +1975,11 @@ int main()
         return result;
 
     result = run_console_api_pending_tests(fixture);
+    if (result != EXIT_SUCCESS)
+        return result;
+
+    console_api_fixture input_fixture;
+    result = run_console_api_input_tests(input_fixture);
     if (result != EXIT_SUCCESS)
         return result;
 

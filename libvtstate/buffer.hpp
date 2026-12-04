@@ -1,6 +1,6 @@
 #pragma once
 
-#include "raw_buffer.hpp"
+#include "utility/raw_buffer.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +13,7 @@ namespace corehost::vtserializer
 
 // Reusable serializer output buffer. clear() keeps capacity so callers can
 // serialize batch after batch without reallocating.
-class byte_buffer final
+class byte_buffer
 {
   public:
     void reserve(std::size_t capacity)
@@ -80,7 +80,7 @@ class byte_buffer final
     }
 
   private:
-    vtparser::raw_byte_vector<char8_t> bytes_;
+    utility::raw_byte_vector<char8_t> bytes_;
 };
 
 } // namespace corehost::vtserializer

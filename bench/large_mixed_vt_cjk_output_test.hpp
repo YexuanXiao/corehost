@@ -18,8 +18,8 @@ namespace bench
     auto trigger_name = unique_event_name();
     win32::event trigger{win32::create_tag, true, false, trigger_name};
 
-    auto command = quote(current_exe_path()) + L" --emit-mixed " + std::to_wstring(target_bytes) + L" " +
-                   quote(widen(marker)) + L" " + quote(widen(ready)) + L" " + quote(trigger_name);
+    auto command = quote(current_exe_path()) + u" --emit-mixed " + to_u16_string(target_bytes) + u" " +
+                   quote(widen(marker)) + u" " + quote(widen(ready)) + u" " + quote(trigger_name);
 
     conpty_session session{std::move(command)};
     if (!session.wait_for(ready, std::chrono::seconds{10}))

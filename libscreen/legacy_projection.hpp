@@ -11,7 +11,7 @@ namespace corehost::screen
 
 // Platform-neutral CHAR_INFO used inside libscreen. libinterop owns the ABI
 // layout; conversion is explicit at the boundary.
-struct char_info final
+struct char_info
 {
     char16_t character{u' '};
     std::uint16_t attributes{interop::win32::default_attributes};
@@ -31,13 +31,8 @@ struct char_info final
         attributes = static_cast<std::uint16_t>(attributes | interop::win32::lvb_trailing_byte);
     }
 
-    char16_t character = value.text_unit();
-    if (value.has_cluster() || value.has_image())
-    {
-        character = u'\uFFFD';
-    }
-
-    return char_info{character, attributes};
+    // complex/image cell 构造时 primary_ 已是 U+FFFD，text_unit() 直接取用。
+    return char_info{value.text_unit(), attributes};
 }
 
 [[nodiscard]] inline interop::win32::char_info to_win32(char_info value) noexcept

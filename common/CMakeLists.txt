@@ -49,7 +49,9 @@ target_sources(common
                 utility/log.hpp
                 utility/simd_support.hpp
                 utility/notification.hpp
+                utility/abi_string.hpp
                 utility/raw_byte_allocator.hpp
+                utility/raw_buffer.hpp
                 utility/temp_path.hpp
                 utility/utf.hpp
                 utility/wil.hpp

@@ -2,7 +2,7 @@
 #include "terminal_reader.hpp"
 #include "vt_input_thread.hpp"
 #include "signal_thread.hpp"
-#include "pseudo_window.hpp"
+#include "pseudo_window_source.hpp"
 #include "terminal_writer.hpp"
 
 #include <windows.h>
@@ -90,7 +90,7 @@ int main()
     ::CloseHandle(pipe_write);
     ::CloseHandle(pipe_read);
 
-    struct recording_sink final
+    struct recording_sink
     {
         std::string bytes;
         bool eof{};
@@ -141,7 +141,7 @@ int main()
     stop_thread.stop_and_join();
     ::CloseHandle(stop_write);
     ::CloseHandle(stop_read);
-    struct recording_signal_sink final
+    struct recording_signal_sink
     {
         std::uint16_t id{};
         std::vector<std::byte> payload;
@@ -225,13 +225,13 @@ int main()
     ::CloseHandle(bad_read);
 
     corehost::screen::screen_buffer signal_buffer{8, 2};
-    corehost::screen::console_state signal_state{8, 2};
-    corehost::conptyio::pseudo_window signal_window;
+    corehost::console::console_state signal_state{8, 2};
+    corehost::conptyio::pseudo_window_source signal_window;
     std::uint32_t resize = (3u << 16) | 10u;
     corehost::conptyio::apply_signal(
         8, std::span<const std::byte>{reinterpret_cast<const std::byte *>(&resize), sizeof(resize)}, signal_buffer,
         signal_state, signal_window);
-    if (signal_buffer.buffer_size() != corehost::screen::coord{10, 3} || signal_state.width() != 10)
+    if (signal_buffer.buffer_size() != corehost::screen::coord{10, 3} || signal_buffer.width() != 10)
     {
         std::fprintf(stderr, "signal resize failed\n");
         return EXIT_FAILURE;
@@ -241,7 +241,7 @@ int main()
     corehost::conptyio::apply_signal(
         2, std::span<const std::byte>{reinterpret_cast<const std::byte *>(&clear), sizeof(clear)}, signal_buffer,
         signal_state, signal_window);
-    if (signal_state.cursor().x != 0 || signal_state.cursor().y != 0)
+    if (signal_buffer.cursor_x() != 0 || signal_buffer.cursor_y() != 0)
     {
         std::fprintf(stderr, "signal clear failed\n");
         return EXIT_FAILURE;

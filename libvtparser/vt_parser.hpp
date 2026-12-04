@@ -22,7 +22,7 @@
 //       code_points.remove_prefix(result.consumed);
 //       if (result.id != vt_message_id::continue_) {
 //           switch (result.id) {
-//               case vt_message_id::text:
+//               case vt_message_id::text_ascii:
 //                   // 使用 result.message.payload.text (u16string_view)
 //                   // p.reset();
 //                   break;
@@ -52,7 +52,7 @@
 #include <array>
 #include <vector>
 #include "simd/simd.hpp"
-#include "raw_buffer.hpp"
+#include "utility/raw_buffer.hpp"
 
 namespace corehost::vtparser
 {
@@ -64,9 +64,9 @@ namespace corehost::vtparser
 // unknown_sequence: 无法识别或语法错误的控制序列。
 enum class vt_message_id
 {
-    continue_text = 0, // 可打印字符 → echo + 插入行缓冲
-    continue_ = 1,     // 转义内部状态 → 无操作
-    text = 2,          // 纯可打印文本消息（不含控制字符）
+    continue_text = 0, // 非 ASCII ground 文本块 → echo + 插入行缓冲
+    continue_ = 1,     // 输入不足 / 转义内部状态 → 无操作
+    text_ascii = 2,    // 纯 ASCII ground 文本块（>= 0x20 且 < 0x7F）→ 可批量写 cell
     unknown_sequence,  // 无法识别或语法错误的 ESC/CSI/OSC/SS3 序列
 
     // 文本之外的 OSC/窗口元数据。title 会写入本地状态；OSC 8 只透传给
@@ -80,6 +80,7 @@ enum class vt_message_id
 
     // C0/ESC 基础控制。输入方向用于行编辑和 RAW_READ 行终止判断；输出方向会
     // 更新本地 cursor/screen 并序列化为对应 VT。
+    bell,
     carriage_return, // \r
     line_feed,
     next_line, // \n
@@ -193,7 +194,11 @@ enum class vt_message_id
 struct vt_count_payload
 {
     // VT count 参数。默认 1 表示序列未显式提供数量或提供 0 时按 1 处理。
-    short value = 1;
+    int value = 1;
+    // 序列的修饰键参数（VT 约定：1 + SHIFT/ALT/CTRL 位）。0 表示序列没有写这个
+    // 参数，此时按 VT 默认值 1（无修饰键）理解。方向键这类 id 的输出方向含义不
+    // 关心它，输入方向据此算出 KEY_EVENT 的 dwControlKeyState。
+    short modifier = 0;
 };
 
 struct vt_position_payload
@@ -202,6 +207,10 @@ struct vt_position_payload
     short row = 1;
     // VT column 参数，1-based。调用方进入 console_state 时再转为 0-based。
     short col = 1;
+    // 序列的修饰键参数（1 + SHIFT/ALT/CTRL 位）。0 表示序列没有写这个参数。
+    // `CSI 1;5H` 在输入方向是 Ctrl+Home，输出方向是 CUP(1,5)，只能靠它区分。
+    // 只有 `CSI 1;NH`（行恒为 1）被当作修饰键形式。
+    short modifier = 0;
 };
 
 struct vt_scroll_region_payload
@@ -311,12 +320,6 @@ struct vt_sgr_color_payload
     {
         return kind == vt_sgr_color_kind::indexed;
     }
-
-    // true 表示 value/g/b 三个字段保存 RGB 分量。
-    [[nodiscard]] bool is_rgb() const noexcept
-    {
-        return kind == vt_sgr_color_kind::rgb;
-    }
 };
 
 struct vt_sgr_payload
@@ -359,12 +362,6 @@ struct vt_sgr_payload
     {
         return (clear_flags & vt_sgr_flag_bit(flag)) != 0;
     }
-
-    // true 表示本条 SGR 包含 0，调用方应重置全部图形属性。
-    [[nodiscard]] bool has_reset() const noexcept
-    {
-        return has(vt_sgr_flag::reset);
-    }
 };
 
 struct vt_win32_key_payload
@@ -395,13 +392,15 @@ struct vt_mouse_payload
     bool release = false;
 };
 
-struct vt_private_mode_payload final
+struct vt_private_mode_payload
 {
+    std::array<unsigned short, 4> modes{};
     unsigned short mode{};
+    unsigned char count{};
     bool enabled{};
 };
 
-struct vt_hyperlink_payload final
+struct vt_hyperlink_payload
 {
     // OSC 8 params（例如 id=foo）、URI、从 params 提取的 id。
     std::u16string_view params;
@@ -409,7 +408,7 @@ struct vt_hyperlink_payload final
     std::u16string_view id;
 };
 
-struct vt_semantic_payload final
+struct vt_semantic_payload
 {
     char16_t kind{};
     std::u16string_view argument;
@@ -465,7 +464,6 @@ union vt_message_payload {
 struct vt_message
 {
     vt_message_payload payload;
-    bool text_is_ascii = false;
 };
 
 struct vt_parse_result
@@ -511,7 +509,7 @@ class vt_parser
 
   public:
     // raw 由调用方持有，parser 把当前消息文本/标题 view 指向该缓冲。
-    explicit vt_parser(raw_u16buffer &raw) noexcept : _raw(raw), _ground_text{simd::select_ground_backend()}
+    explicit vt_parser(utility::raw_u16buffer &raw) noexcept : _raw(raw), _ground_text{simd::select_ground_backend()}
     {
     }
 
@@ -520,17 +518,21 @@ class vt_parser
         if (input.empty())
             return {};
 
-        _msg.text_is_ascii = false;
         const auto input_size = input.size();
         size_t i = 0;
         if (_mode == parser_mode::ground)
         {
+            // The scanner returns one homogeneous block and reports its kind in
+            // the same pass. A pure ASCII block becomes text_ascii so the cell
+            // writer can bulk-fill it; a non-ASCII block stays continue_text and
+            // keeps the cluster scan. A control character yields length 0 here
+            // and is handled by _parse_ground_control below.
             bool ascii = true;
-            if (const auto text_run = _direct_ground_text_run_length(input, ascii); text_run != 0)
+            const auto text_run = _direct_ground_text_run_length(input, ascii);
+            if (text_run != 0)
             {
                 _msg.payload.text = input.substr(0, text_run);
-                _msg.text_is_ascii = ascii;
-                return _make_result(vt_message_id::continue_text, text_run);
+                return _make_result(ascii ? vt_message_id::text_ascii : vt_message_id::continue_text, text_run);
             }
 
             auto id = _parse_ground_control(input[0]);
@@ -549,8 +551,8 @@ class vt_parser
     }
 
   private:
-    // 返回输入开头可直接作为 ground 文本消费的 codepoint 数。调用点已经
-    // 确认 parser 处于 ground；函数只负责找到首个 C0/DEL 控制字符。
+    // 返回输入开头可直接作为 ground 文本消费的 codepoint 数，并在同一次扫描里
+    // 报告该块是否为可打印 ASCII（见 simd::ground_text_* 的契约）。
     [[nodiscard]] size_t _direct_ground_text_run_length(std::u16string_view text, bool &ascii) const noexcept
     {
         if (text.size() >= 8)
@@ -586,6 +588,7 @@ class vt_parser
     {
         printable,
         esc,
+        bell,
         carriage_return,
         line_feed,
         tab,
@@ -621,6 +624,8 @@ class vt_parser
         {
         case 0x00:
             return ground_char_kind::nul;
+        case 0x07:
+            return ground_char_kind::bell;
         case 0x08:
             return ground_char_kind::backspace;
         case u'\t':
@@ -646,6 +651,8 @@ class vt_parser
         {
         case ground_char_kind::nul:
             return vt_message_id::char_nul;
+        case ground_char_kind::bell:
+            return vt_message_id::bell;
         case ground_char_kind::backspace:
             return vt_message_id::char_backspace;
         case ground_char_kind::del:
@@ -831,9 +838,8 @@ class vt_parser
             _reset_params();
             return vt_message_id::unknown_sequence;
         case csi_char_kind::digit:
-            // CSI 参数按 short 存储；异常大的数字会在 dispatch/default 逻辑中
-            // 被截断或导致序列按文本处理。
-            _current_param = static_cast<short>(_current_param * 10 + (ch - u'0'));
+            // 参数按 int 累积并饱和到 max_parameter_value，累加过程中不溢出。
+            _current_param = _clamp(_current_param * 10 + (ch - u'0'));
             _has_param = true;
             return vt_message_id::continue_;
         case csi_char_kind::semicolon:
@@ -913,7 +919,7 @@ class vt_parser
             return vt_message_id::continue_; // 等待字符集终态
         case u'#':
             _intermediate = '#';
-            return vt_message_id::continue_; // 等待 line rendition final
+            return vt_message_id::continue_; // 等待 line rendition
         case u'_':
             _string_id = vt_message_id::apc_sequence;
             _mode = parser_mode::apc;
@@ -1011,7 +1017,7 @@ class vt_parser
     // ── 中央缓冲区与视图位置 ──
     // _raw 保存当前跨字符累计的文本或控制序列；text-before-control、
     // unknown_sequence、OSC title 的 view 指向该缓冲。continue_text 不使用它。
-    raw_u16buffer &_raw;
+    utility::raw_u16buffer &_raw;
     simd::ground_text_function _ground_text;
 
     // 当前 ESC/CSI/OSC 序列在 _raw 中的起始偏移。vt_parse_result::raw_sequence
@@ -1028,9 +1034,10 @@ class vt_parser
     // ── CSI 参数收集 ──
     // _params 保存已经被 ';' 结束的参数；_current_param 保存正在累积的参数。
     // _param_index 是已提交参数数量，范围 0..MAX_PARAMS。
-    std::array<short, MAX_PARAMS> _params{};
+    // 参数用 int 存储，累积时饱和到 max_parameter_value（65535），避免在 32767 先溢出。
+    std::array<int, MAX_PARAMS> _params{};
     size_t _param_index = 0;
-    short _current_param = 0;
+    int _current_param = 0;
     // false 表示当前参数为空，dispatch 通过 _get_param 的默认值补 VT 默认参数。
     bool _has_param = false;
     // CSI/ESC intermediate 字节；0 表示当前序列没有 intermediate。
@@ -1077,22 +1084,70 @@ class vt_parser
     }
 
     // 获取第 i 个已收集 CSI 参数；未提供该参数时返回调用方指定的默认值。
-    short _get_param(size_t i, short d = 0) const noexcept
+    [[nodiscard]] int _get_param(size_t i, int d = 0) const noexcept
     {
         return (i < _param_index) ? _params[i] : d;
     }
 
     // VT 的 1-based 位置参数把缺省值和显式 0 都解释为默认位置。
-    short _get_positive_param(size_t i, short d) const noexcept
+    [[nodiscard]] int _get_positive_param(size_t i, int d) const noexcept
     {
         const auto value = _get_param(i, d);
         return value == 0 ? d : _clamp(value);
     }
 
-    // 把解析出的 short 参数限制在 VT handler 可接受的正数范围内。
-    static short _clamp(short v) noexcept
+    // CSI 序列第二个参数是修饰键（1 + SHIFT/ALT/CTRL 位）。没写这个参数时返回
+    // 0，调用方按「无修饰键」处理；这样 `CSI A` 与 `CSI 1;1A` 能被区分开。
+    [[nodiscard]] short _modifier_param() const noexcept
     {
-        return v > 32767 ? static_cast<short>(32767) : v;
+        return _param_index > 1 ? _get_param(1, 1) : static_cast<short>(0);
+    }
+
+    // CSI Ps ~ 的按键映射。
+    [[nodiscard]] static vt_message_id _dispatch_generic_key(short identifier) noexcept
+    {
+        switch (identifier)
+        {
+        case 1:
+            return vt_message_id::key_home;
+        case 2:
+            return vt_message_id::key_insert;
+        case 3:
+            return vt_message_id::key_delete;
+        case 4:
+            return vt_message_id::key_end;
+        case 5:
+            return vt_message_id::key_page_up;
+        case 6:
+            return vt_message_id::key_page_down;
+        case 15:
+            return vt_message_id::key_f5;
+        case 17:
+            return vt_message_id::key_f6;
+        case 18:
+            return vt_message_id::key_f7;
+        case 19:
+            return vt_message_id::key_f8;
+        case 20:
+            return vt_message_id::key_f9;
+        case 21:
+            return vt_message_id::key_f10;
+        case 23:
+            return vt_message_id::key_f11;
+        case 24:
+            return vt_message_id::key_f12;
+        default:
+            return vt_message_id::continue_;
+        }
+    }
+
+    // 参数上限：累积时就饱和到这个值，而不是等 dispatch 再截断。
+    static constexpr int max_parameter_value = 65535;
+
+    // 把解析出的参数限制在 VT handler 可接受的正数范围内。
+    [[nodiscard]] static int _clamp(int v) noexcept
+    {
+        return v > max_parameter_value ? max_parameter_value : v;
     }
 
     // 把从 start 开始的原文标记为 unknown_sequence payload；非 OSC 错误
@@ -1120,7 +1175,6 @@ class vt_parser
             _set_unknown_sequence(_seq_start);
             id = vt_message_id::unknown_sequence;
         }
-        _seq_start = 0;
         return id;
     }
 
@@ -1275,7 +1329,7 @@ class vt_parser
         short code = 0;
         while (pos < seq_size && seq[pos] >= u'0' && seq[pos] <= u'9')
         {
-            code = static_cast<short>(code * 10 + (seq[pos] - u'0'));
+            code = code * 10 + (seq[pos] - u'0');
             ++pos;
         }
         if (pos >= seq_size || seq[pos] != u';')
@@ -1310,6 +1364,7 @@ class vt_parser
 
             m.payload.hyperlink.params = payload.substr(0, separator);
             m.payload.hyperlink.uri = payload.substr(separator + 1);
+            m.payload.hyperlink.id = {};
 
             const auto id_start = m.payload.hyperlink.params.find(u"id=");
             if (id_start != std::u16string_view::npos)
@@ -1406,34 +1461,31 @@ class vt_parser
 
         switch (terminator)
         {
-        // 相对光标移动；dispatch 生成钳制后的 count payload。
+        // 相对光标移动；dispatch 生成钳制后的 count payload。第二个参数是修饰键，
+        // 输入方向用它算出 dwControlKeyState，输出方向忽略。
         case u'A':
             if (priv)
                 return vt_message_id::continue_;
-            if (_param_index > 1 && _get_param(1, 1) == 5)
-                return vt_message_id::key_ctrl_up;
             m.payload.count.value = _clamp(n);
+            m.payload.count.modifier = _modifier_param();
             return vt_message_id::cursor_up;
         case u'B':
             if (priv)
                 return vt_message_id::continue_;
-            if (_param_index > 1 && _get_param(1, 1) == 5)
-                return vt_message_id::key_ctrl_down;
             m.payload.count.value = _clamp(n);
+            m.payload.count.modifier = _modifier_param();
             return vt_message_id::cursor_down;
         case u'C':
             if (priv)
                 return vt_message_id::continue_;
-            if (_param_index > 1 && _get_param(1, 1) == 5)
-                return vt_message_id::key_ctrl_right;
             m.payload.count.value = _clamp(n);
+            m.payload.count.modifier = _modifier_param();
             return vt_message_id::cursor_forward;
         case u'D':
             if (priv)
                 return vt_message_id::continue_;
-            if (_param_index > 1 && _get_param(1, 1) == 5)
-                return vt_message_id::key_ctrl_left;
             m.payload.count.value = _clamp(n);
+            m.payload.count.modifier = _modifier_param();
             return vt_message_id::cursor_backward;
         case u'E':
             if (priv)
@@ -1444,6 +1496,7 @@ class vt_parser
             if (priv)
                 return vt_message_id::continue_;
             m.payload.count.value = _clamp(n);
+            m.payload.count.modifier = _modifier_param();
             return vt_message_id::cursor_prev_line;
         // 绝对/坐标型光标定位；dispatch 生成钳制后的 position payload。
         case u'G':
@@ -1462,6 +1515,11 @@ class vt_parser
                 return vt_message_id::continue_;
             m.payload.position.row = _get_positive_param(0, 1);
             m.payload.position.col = _get_positive_param(1, 1);
+            // Home/End 的带修饰键写法是 `CSI 1 ; N H`：行恒为 1，第二个参数是
+            // 修饰键而不是列。输入方向据此识别 Shift/Ctrl+Home，输出方向仍然按
+            // CUP(1,N) 处理。
+            m.payload.position.modifier =
+                (m.payload.position.row == 1 && _param_index > 1) ? _get_param(1, 1) : static_cast<short>(0);
             return vt_message_id::cursor_position;
         case u's':
             if (!priv)
@@ -1492,6 +1550,11 @@ class vt_parser
             default:
                 m.payload.private_mode.mode = static_cast<unsigned short>(_get_param(0));
                 m.payload.private_mode.enabled = true;
+                m.payload.private_mode.count = static_cast<unsigned char>(std::min<std::size_t>(_param_index, 4));
+                for (std::size_t i = 0; i < m.payload.private_mode.count; ++i)
+                {
+                    m.payload.private_mode.modes[i] = static_cast<unsigned short>(_get_param(i));
+                }
                 return vt_message_id::set_private_mode;
             }
         case u'l':
@@ -1513,12 +1576,18 @@ class vt_parser
             default:
                 m.payload.private_mode.mode = static_cast<unsigned short>(_get_param(0));
                 m.payload.private_mode.enabled = false;
+                m.payload.private_mode.count = static_cast<unsigned char>(std::min<std::size_t>(_param_index, 4));
+                for (std::size_t i = 0; i < m.payload.private_mode.count; ++i)
+                {
+                    m.payload.private_mode.modes[i] = static_cast<unsigned short>(_get_param(i));
+                }
                 return vt_message_id::set_private_mode;
             }
 
         // 滚动
         case u'S':
             m.payload.count.value = _clamp(n);
+            m.payload.count.modifier = _modifier_param();
             return vt_message_id::scroll_up;
         case u'T':
             m.payload.count.value = _clamp(n);
@@ -1545,6 +1614,7 @@ class vt_parser
             return vt_message_id::insert_characters;
         case u'P':
             m.payload.count.value = _clamp(n);
+            m.payload.count.modifier = _modifier_param();
             return vt_message_id::delete_characters;
         case u'X':
             m.payload.count.value = _clamp(n);
@@ -1693,10 +1763,22 @@ class vt_parser
         case u'c':
             return vt_message_id::device_attributes;
 
+        // CSI Q 在输入方向是 F2；输出引擎不认它，apply() 走 default 忽略。
+        case u'Q':
+            m.payload.count.modifier = _modifier_param();
+            return vt_message_id::key_f2;
+
         // CPR 应答: CSI Pl ; Pc R — 终端对 DSR CPR (\x1b[6n) 的应答
         case u'R':
             if (!priv)
             {
+                // _param_index 至少为 1（序列结束时 _add_param 会提交一次）；只有
+                // 真正写了数字或分号才会继续增长，所以 == 1 表示没有参数，此时
+                // 这条序列是 F3 的 CSI 拼写而不是 CPR 应答。
+                if (_param_index == 1)
+                {
+                    return vt_message_id::key_f3;
+                }
                 m.payload.cpr.row = _clamp(_get_param(0, 1));
                 m.payload.cpr.col = _clamp(_get_param(1, 1));
                 return (m.payload.cpr.row > 0 && m.payload.cpr.col > 0) ? vt_message_id::cpr_response
@@ -1725,37 +1807,22 @@ class vt_parser
             return vt_message_id::win32_input_key;
         }
 
-        // 终端键盘功能键
-        case u'~':
-            switch (_get_param(0))
+        // 终端键盘功能键。第二个参数是修饰键，输入方向用它算出
+        // dwControlKeyState，输出方向忽略。
+        case u'~': {
+            const auto identifier = _get_param(0);
+            auto id = _dispatch_generic_key(identifier);
+            if (id == vt_message_id::continue_)
             {
-            case 2:
-                return vt_message_id::key_insert;
-            case 3:
-                return vt_message_id::key_delete;
-            case 5:
-                return vt_message_id::key_page_up;
-            case 6:
-                return vt_message_id::key_page_down;
-            case 15:
-                return vt_message_id::key_f5;
-            case 17:
-                return vt_message_id::key_f6;
-            case 18:
-                return vt_message_id::key_f7;
-            case 19:
-                return vt_message_id::key_f8;
-            case 20:
-                return vt_message_id::key_f9;
-            case 21:
-                return vt_message_id::key_f10;
-            case 23:
-                return vt_message_id::key_f11;
-            case 24:
-                return vt_message_id::key_f12;
-            default:
-                return vt_message_id::continue_;
+                return id;
             }
+            // 记录编号：`~` 序列产生的 key_* 与 SS3 产生的 key_* 共用同一个 id，
+            // 只有这里写了编号，输入方向据此区分两者（SS3 不带修饰键，也不加
+            // ENHANCED_KEY）。
+            m.payload.count.value = identifier;
+            m.payload.count.modifier = _modifier_param();
+            return id;
+        }
         default:
             return vt_message_id::continue_;
         }

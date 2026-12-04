@@ -84,14 +84,26 @@ add_subdirectory(libvtparser)
 add_subdirectory(libscreen)
 add_subdirectory(libscreen/bench)
 
+# ── libconfig (pure configuration types; no module dependencies) ──
+add_subdirectory(libconfig)
+
+# ── libconsolestate (console state types, no API/queues) ──────
+add_subdirectory(libconsolestate)
+
 # ── libconsole (console state, input queues, API operations) ─
+add_subdirectory(libuisixel)
+add_subdirectory(libvtstate)
 add_subdirectory(libconsole)
 
 # ── libvtstate (parser messages -> libscreen state + serializer) ──
-add_subdirectory(libvtstate)
 
 # ── libpseudowindow (shared hidden console window) ─────
 add_subdirectory(libpseudowindow)
+add_subdirectory(libd3d12ui)
+add_subdirectory(libcoreui)
+add_subdirectory(libime)
+add_subdirectory(libcorewindow)
+add_subdirectory(libuitext)
 
 # ── libcorepty (new modular host assembly) ───────────
 add_subdirectory(libcorepty)
@@ -107,9 +119,13 @@ add_subdirectory(bench)
 
 # Current corepty tests only; legacy corehost/libcorepty1 tests were removed.
 enable_testing()
+add_subdirectory(libscrollbar)
 add_subdirectory(libcorepty/tests)
 add_subdirectory(libconsole/tests)
 add_subdirectory(libcoreio/tests)
 add_subdirectory(libscreen/tests)
 add_subdirectory(libvtparser/tests)
 add_subdirectory(libvtstate/tests)
+add_subdirectory(corehost/window/tests)
+add_subdirectory(corehost/cli/tests)
+add_subdirectory(libconfig/tests)

@@ -41,19 +41,20 @@ class event
 {
   public:
     // ── Create new event ────────────────────────────────────
-    event(create_tag_t /*tag*/, bool manual_reset, bool initial_state, win32::wcstring_view name = {})
+    event(create_tag_t /*tag*/, bool manual_reset, bool initial_state, win32::u16cstring_view name = {})
     {
-        HANDLE raw = ::CreateEventW(nullptr, manual_reset ? TRUE : FALSE, initial_state ? TRUE : FALSE, name.c_str());
+        HANDLE raw = ::CreateEventW(nullptr, manual_reset ? TRUE : FALSE, initial_state ? TRUE : FALSE,
+                                    win32::as_wide_view(name).c_str());
         if (raw == nullptr)
             win32::throw_last_error();
         _handle = win32::handle{raw};
     }
 
     // ── Open existing named event ───────────────────────────
-    event(open_tag_t /*tag*/, win32::wcstring_view name, DWORD desired_access = EVENT_ALL_ACCESS,
+    event(open_tag_t /*tag*/, win32::u16cstring_view name, DWORD desired_access = EVENT_ALL_ACCESS,
           bool inherit_handle = false)
     {
-        HANDLE raw = ::OpenEventW(desired_access, inherit_handle ? TRUE : FALSE, name.c_str());
+        HANDLE raw = ::OpenEventW(desired_access, inherit_handle ? TRUE : FALSE, win32::as_wide_view(name).c_str());
         if (raw == nullptr)
         {
             win32::throw_last_error();

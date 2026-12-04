@@ -28,7 +28,7 @@ namespace bench
 {
     constexpr std::string_view marker = "__CONPTY_BENCH_INPUT_DONE__";
     constexpr std::string_view ready = "__CONPTY_BENCH_INPUT_READY__";
-    auto command = quote(current_exe_path()) + L" --consume-input " + quote(widen(marker)) + L" " + quote(widen(ready));
+    auto command = quote(current_exe_path()) + u" --consume-input " + quote(widen(marker)) + u" " + quote(widen(ready));
     auto payload = create_cjk_terminal_input_payload(target_bytes, marker);
 
     conpty_session session{std::move(command)};

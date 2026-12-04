@@ -7,7 +7,7 @@
 namespace corehost::vtparser
 {
 
-struct kitty_graphics final
+struct kitty_graphics
 {
     char16_t action{};
     std::uint32_t image_id{};
