@@ -1,10 +1,12 @@
 #pragma once
 
+#include "box_drawing_glyphs.hpp"
 #include "deque.hpp"
 #include "text_engine.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <flat_map>
 #include <span>
@@ -75,6 +77,14 @@ class cell_atlas
             return &found->second;
         }
 
+        if (box_drawing::contains(scalar))
+        {
+            if (const auto *region = find_or_add_box_mask(scalar))
+            {
+                return region;
+            }
+        }
+
         const std::array<char16_t, 1> text{scalar};
         engine_.rasterize(std::u16string_view{text.data(), text.size()}, scratch_, false);
         if (scratch_.empty() || scratch_.front().alpha.empty())
@@ -104,7 +114,7 @@ class cell_atlas
     }
 
     [[nodiscard]] const atlas_region *find_or_add_mask(std::uint32_t key, std::uint32_t width, std::uint32_t height,
-                                                       std::span<const std::uint8_t> alpha)
+                                                       std::span<const std::uint8_t> alpha, int left = 0, int top = 0)
     {
         if (const auto found = mask_entries_.find(key); found != mask_entries_.end())
         {
@@ -121,6 +131,8 @@ class cell_atlas
         {
             return nullptr;
         }
+        region.left = left;
+        region.top = top;
         for (std::uint32_t row = 0; row < height; ++row)
         {
             const auto source = alpha.subspan(static_cast<std::size_t>(row) * width, width);
@@ -137,6 +149,14 @@ class cell_atlas
         if (text.empty())
         {
             return nullptr;
+        }
+
+        if (text.size() == 1 && box_drawing::contains(text.front()))
+        {
+            if (const auto *region = find_or_add_box_mask(text.front()))
+            {
+                return region;
+            }
         }
 
         engine_.rasterize(text, scratch_, bold, italic);
@@ -193,6 +213,29 @@ class cell_atlas
     }
 
   private:
+    static constexpr std::uint32_t box_mask_max_width = 128;
+    static constexpr std::uint32_t box_mask_max_height = 128;
+
+    [[nodiscard]] const atlas_region *find_or_add_box_mask(char16_t scalar)
+    {
+        const auto &metrics = engine_.metrics();
+        const auto width = std::max(1u, static_cast<std::uint32_t>(std::lround(metrics.advance)));
+        const auto height = std::max(
+            1u, static_cast<std::uint32_t>(std::ceil(metrics.ascent + metrics.descent + metrics.line_gap)) + 1u);
+        if (width > box_mask_max_width || height > box_mask_max_height)
+        {
+            return nullptr;
+        }
+
+        const auto size = static_cast<std::size_t>(width) * height;
+        const auto mask = std::span<std::uint8_t>{box_mask_scratch_}.first(size);
+        if (!box_drawing::rasterize(scalar, width, height, mask))
+        {
+            return nullptr;
+        }
+        return find_or_add_mask(scalar, width, height, mask, 0, -static_cast<int>(std::lround(metrics.ascent)));
+    }
+
     [[nodiscard]] bool allocate(std::uint32_t width, std::uint32_t height, std::uint32_t &x, std::uint32_t &y,
                                 std::uint32_t &shelf_height, std::uint32_t limit, atlas_region &region) noexcept
     {
@@ -231,6 +274,7 @@ class cell_atlas
     std::flat_map<std::uint32_t, atlas_region> mask_entries_;
     bizwen::deque<atlas_region> transient_regions_;
     std::vector<glyph_bitmap> scratch_;
+    std::array<std::uint8_t, box_mask_max_width * box_mask_max_height> box_mask_scratch_{};
     std::uint32_t shelf_x_{};
     std::uint32_t shelf_y_{};
     std::uint32_t shelf_height_{};

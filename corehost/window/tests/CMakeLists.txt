@@ -1,3 +1,9 @@
+add_executable(test_box_drawing_glyphs
+    test_box_drawing_glyphs.cpp
+)
+target_link_libraries(test_box_drawing_glyphs PRIVATE libuitext)
+add_test(NAME UiText.BoxDrawingGlyphs COMMAND test_box_drawing_glyphs)
+set_tests_properties(UiText.BoxDrawingGlyphs PROPERTIES LABELS "uitext" TIMEOUT 30)
 add_executable(test_text_metrics
     test_text_metrics.cpp
 )
