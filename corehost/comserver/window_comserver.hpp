@@ -12,6 +12,7 @@ namespace corehost::comserver
 struct window_handoff_result
 {
     win32::handle server;
+    win32::handle event;
     coreio::io_msg connect{};
     short width{};
     short height{};

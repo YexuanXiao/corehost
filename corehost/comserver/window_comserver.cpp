@@ -57,12 +57,14 @@ struct window_console_handoff final : com::implements<window_console_handoff, IC
         *process = nullptr;
 
         auto dup_server = win32::duplicate_handle(win32::handle_view(server));
+        auto dup_event = win32::duplicate_handle(win32::handle_view(input_event));
         const auto connect_info = read_connect_message(dup_server.view(), msg);
 
         result.connect = make_connect_result(connect_info, msg);
         apply_connect_size(result, connect_info);
         result.client_process_id = static_cast<unsigned long>(msg->Process);
         result.server = std::move(dup_server);
+        result.event = std::move(dup_event);
 
         auto proc = win32::duplicate_self();
         *process = proc.release();

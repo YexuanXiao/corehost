@@ -40,10 +40,8 @@ int __stdcall wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
                 return 0;
             }
             const auto config = corehost::config::load_config_from_registry();
-            win32::event input_event{win32::create_tag, true, false};
-            corehost::coreio::set_server_info(handoff.server.view(), input_event.view());
             corehost::window::window_connected_entry(handoff.server.view(), handoff.connect, handoff.width,
-                                                     handoff.height, config, input_event.view());
+                                                     handoff.height, config, handoff.event.view());
             return 0;
         }
         auto handoff = corehost::comserver::com_server_entry();
