@@ -13,6 +13,9 @@
 #   also backed up and set to the corehost CLSID. With -Window, the --window argument
 #   is appended in the COM registration.
 #
+#   Without -Window, Install requires an existing DelegationTerminal (it will not
+#   create one); if it is missing, Install refuses to run.
+#
 #   Uninstall restores DelegationConsole (and DelegationTerminal, if it was set by
 #   Install) from the backup, or removes the value if it did not exist before
 #   installation, and removes the corehost COM server registration.
@@ -121,6 +124,22 @@ function Install {
     }
     $CorehostPath = (Resolve-Path $CorehostPath).Path
     Write-Step "$exeName path: $CorehostPath"
+
+    # Without -Window, DelegationTerminal must already exist: we do not create it,
+    # and installing without a terminal to hand off to would be useless. Refuse.
+    if (-not $Window) {
+        $existingTerminal = $null
+        if (Test-Path $RegPath) {
+            try { $existingTerminal = Get-ItemPropertyValue -Path $RegPath -Name DelegationTerminal -ErrorAction Stop } catch {}
+        }
+        if (-not $existingTerminal) {
+            Write-Host "Error: DelegationTerminal does not exist under $RegPath." -ForegroundColor Red
+            Write-Host "Install without -Window requires an existing DelegationTerminal (the terminal to hand off to)." -ForegroundColor Red
+            Write-Host "Configure a default terminal first, or run with -Window to have it set automatically." -ForegroundColor Red
+            exit 1
+        }
+        Write-Step "Existing DelegationTerminal found: $existingTerminal"
+    }
 
     # Ensure the %%Startup key exists
     if (-not (Test-Path $RegPath)) {
