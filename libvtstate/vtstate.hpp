@@ -207,14 +207,12 @@ class state_applier
         assert(cursor.x >= 0 && cursor.y >= 0);
 
         std::size_t consumed = 0;
-        // A text_ascii block is the scanner's pure ASCII run: every unit is below
-        // 0x80, so it is plain one-cell text even under the DEC graphics charset,
-        // whose 0x60..0x7E range the parser already cut such a block away from.
-        // apply() guarantees the text is non-empty.
+        // A text_ascii block is the scanner's pure ASCII run. It can use the
+        // row fast path only when the DEC graphics charset did not translate
+        // the run into non-ASCII line-drawing codepoints first.
         assert(!text.empty());
-        if (id == vtparser::vt_message_id::text_ascii)
+        if (id == vtparser::vt_message_id::text_ascii && !line_drawing)
         {
-            assert(!line_drawing);
             const auto run = buffer.write_text_row_ascii(cursor, text, style, true, hyperlink);
             consumed = run.consumed;
         }
