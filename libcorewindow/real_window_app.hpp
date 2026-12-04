@@ -446,19 +446,20 @@ class real_window_app
             kernel_.input().push(consoleinput::input_event{key});
             return false;
         }
-        case window_input_event::kind::key:
+        case window_input_event::kind::key: {
             if (handle_scrollbar_key(event))
             {
                 return false;
             }
+            const auto key_code = event.virtual_key;
             if (vt_input_active())
             {
-                if (event.character == VK_BACK && event.control)
+                if (key_code == VK_BACK && event.control)
                 {
                     push_vt_text(u"\x08");
                     return false;
                 }
-                if (event.character == VK_ESCAPE)
+                if (key_code == VK_ESCAPE)
                 {
                     kernel_.input().push(consoleinput::input_event{consoleinput::key_event{
                         .character = u'\x1b',
@@ -471,16 +472,15 @@ class real_window_app
                     }});
                     return false;
                 }
-                const auto sequence =
-                    vt_key_sequence(static_cast<std::uint16_t>(event.character), event.control, event.shift, event.alt);
+                const auto sequence = vt_key_sequence(key_code, event.character, event.control, event.shift, event.alt);
                 if (!sequence.empty())
                 {
                     push_vt_text(sequence);
                     return false;
                 }
-                if (event.control && !event.alt && event.character >= u'A' && event.character <= u'Z')
+                if (event.control && !event.alt && key_code >= u'A' && key_code <= u'Z')
                 {
-                    const char16_t control_character = static_cast<char16_t>(event.character - u'A' + 1);
+                    const char16_t control_character = static_cast<char16_t>(key_code - u'A' + 1);
                     push_vt_text(std::u16string_view{&control_character, 1});
                     return false;
                 }
@@ -489,8 +489,7 @@ class real_window_app
             {
                 scrollbar_focused_ = false;
             }
-            if (!kernel_.screen().alternate_active() && event.control &&
-                (event.character == u'C' || event.character == u'c'))
+            if (!kernel_.screen().alternate_active() && event.control && (key_code == u'C' || key_code == u'c'))
             {
                 const auto &selection = kernel_.state().selection();
                 if (selection.active)
@@ -503,23 +502,23 @@ class real_window_app
                 }
                 return false;
             }
-            if (!kernel_.screen().alternate_active() && event.control &&
-                (event.character == u'V' || event.character == u'v'))
+            if (!kernel_.screen().alternate_active() && event.control && (key_code == u'V' || key_code == u'v'))
             {
                 pending_clipboard_ = clipboard_action::paste;
                 return false;
             }
             key = consoleinput::key_event{
-                .key = static_cast<consoleinput::virtual_key>(event.character),
+                .key = static_cast<consoleinput::virtual_key>(key_code),
                 .control_state = static_cast<std::uint32_t>((event.control ? 0x0008U : 0U) |
                                                             (event.shift ? 0x0010U : 0U) | (event.alt ? 0x0002U : 0U)),
             };
-            if (event.control && event.character >= u'A' && event.character <= u'Z')
+            if (event.control && key_code >= u'A' && key_code <= u'Z')
             {
-                key.character = static_cast<char16_t>(event.character - u'A' + 1);
+                key.character = static_cast<char16_t>(key_code - u'A' + 1);
             }
             kernel_.input().push(consoleinput::input_event{key});
             return false;
+        }
         case window_input_event::kind::mouse:
             update_scrollbar_hover(event);
             if (handle_scrollbar_mouse(event))
@@ -651,8 +650,20 @@ class real_window_app
         return vt_key_with_parameters(1, final, false, modifiers);
     }
 
-    [[nodiscard]] static utility::raw_u16string vt_key_sequence(std::uint16_t key, bool control, bool shift, bool alt)
+    [[nodiscard]] static utility::raw_u16string vt_key_sequence(std::uint16_t key, char16_t character, bool control,
+                                                                bool shift, bool alt)
     {
+        if (alt && !control)
+        {
+            if (character >= u' ' && character <= u'~')
+            {
+                return utility::raw_u16string{u'\x1b', character};
+            }
+            if (key >= u'A' && key <= u'Z')
+            {
+                return utility::raw_u16string{u'\x1b', static_cast<char16_t>(shift ? key : key - u'A' + u'a')};
+            }
+        }
         const auto modifiers = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (control ? 4 : 0);
 
         switch (key)
@@ -1077,7 +1088,8 @@ class real_window_app
             return false;
         }
         const auto rows = static_cast<double>(std::max<std::size_t>(renderer_.grid_rows(), 1));
-        switch (event.character)
+        const auto key_code = event.virtual_key;
+        switch (key_code)
         {
         case VK_UP:
             renderer_.scroll_by_rows(1.0);

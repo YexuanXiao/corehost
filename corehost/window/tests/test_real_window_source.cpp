@@ -12,6 +12,7 @@ namespace
 struct collected
 {
     std::vector<char16_t> characters;
+    std::vector<char16_t> keys;
 
     // UI 线程持锁直写：测试接收者直接收下文本事件。
     bool on_window_input(const corehost::window::window_input_event &event)
@@ -19,6 +20,10 @@ struct collected
         if (event.type == corehost::window::window_input_event::kind::text)
         {
             characters.push_back(event.character);
+        }
+        else if (event.type == corehost::window::window_input_event::kind::key)
+        {
+            keys.push_back(event.virtual_key != 0 ? event.virtual_key : event.character);
         }
         return false;
     }
@@ -72,6 +77,21 @@ int main()
             std::fprintf(stderr, "real window text event mismatch\n");
             return EXIT_FAILURE;
         }
+    }
+
+    if (::PostMessageW(source.handle(), WM_SYSCHAR, u'f', 0x00210001) == FALSE)
+    {
+        std::fprintf(stderr, "real window syschar post failed\n");
+        return EXIT_FAILURE;
+    }
+    for (int i = 0; i < 200 && state.keys.empty(); ++i)
+    {
+        ::Sleep(10);
+    }
+    if (state.keys.empty() || state.keys.front() != 0x46)
+    {
+        std::fprintf(stderr, "syschar was not delivered as Alt+F key\n");
+        return EXIT_FAILURE;
     }
 
     (void)::PostMessageW(source.handle(), WM_CLOSE, 0, 0);

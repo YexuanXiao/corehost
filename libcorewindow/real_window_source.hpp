@@ -530,13 +530,32 @@ class real_window_source
             self->deliver(std::move(event));
             return 0;
         }
+        case WM_SYSCHAR: {
+            const auto paired = self->retrieve_key_info(hwnd, true);
+            const auto paired_scan = paired.has_value() ? paired->second : static_cast<std::uint16_t>(HIWORD(lparam));
+            const auto paired_key = paired.has_value()
+                                        ? paired->first
+                                        : static_cast<std::uint16_t>(::MapVirtualKeyW(paired_scan, MAPVK_VSC_TO_VK));
+            const bool control = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            window_input_event event;
+            event.type = control ? window_input_event::kind::text : window_input_event::kind::key;
+            event.character = static_cast<char16_t>(wparam);
+            event.virtual_key = paired_key;
+            event.scan_code = paired_scan;
+            event.control = control;
+            event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            event.alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
+            self->deliver(std::move(event));
+            return 0;
+        }
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
             const bool control = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
             const bool alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
             window_input_event event;
             event.type = window_input_event::kind::key;
-            event.character = static_cast<char16_t>(wparam);
+            event.virtual_key = static_cast<std::uint16_t>(wparam);
+            event.scan_code = static_cast<std::uint16_t>(HIWORD(lparam));
             event.control = control;
             event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
             event.alt = alt;
