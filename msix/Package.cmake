@@ -21,12 +21,26 @@ if(NOT MAKEAPPX_EXECUTABLE OR NOT EXISTS "${MAKEAPPX_EXECUTABLE}")
     message(FATAL_ERROR "makeappx.exe was not found; pass -DMAKEAPPX_EXECUTABLE=<path>")
 endif()
 
+# Packing requires the manifest template, the app payload, and the project's own
+# conhost_proxy output. Everything is supplied by the msix CMake target; nothing
+# here is optional.
+if(NOT OPENCONSOLE_PROXY_DLL)
+    message(FATAL_ERROR "OPENCONSOLE_PROXY_DLL is required for the manifest")
+endif()
+if(NOT EXISTS "${OPENCONSOLE_PROXY_DLL}")
+    message(FATAL_ERROR "OPENCONSOLE_PROXY_DLL does not exist: ${OPENCONSOLE_PROXY_DLL}")
+endif()
+
 file(REMOVE_RECURSE "${STAGE_DIR}")
 file(MAKE_DIRECTORY "${STAGE_DIR}/Assets")
 configure_file("${SOURCE_DIR}/msix/Package.appxmanifest.in" "${STAGE_DIR}/AppxManifest.xml" @ONLY)
 file(COPY "${SOURCE_DIR}/msix/Assets/" DESTINATION "${STAGE_DIR}/Assets")
 file(COPY_FILE "${COREHOSTW_EXE}" "${STAGE_DIR}/corehostw.exe")
 file(COPY_FILE "${SHELL_EXT_DLL}" "${STAGE_DIR}/CoreHostShellExt.dll")
+
+# Proxy/stub for the default terminal handoff interfaces. It is the project's
+# own conhost_proxy target, so the manifest CLSID and the DLL cannot drift apart.
+file(COPY_FILE "${OPENCONSOLE_PROXY_DLL}" "${STAGE_DIR}/OpenConsoleProxy.dll")
 
 get_filename_component(output_directory "${OUTPUT_FILE}" DIRECTORY)
 file(MAKE_DIRECTORY "${output_directory}")

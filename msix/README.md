@@ -2,7 +2,7 @@
 
 This directory contains all MSIX-specific sources and payload files:
 
-- `Package.appxmanifest.in` — package identity template, app execution alias, COM surrogate, and Windows 11 Explorer context menu.
+- `Package.appxmanifest.in` — package identity template, app execution alias, default terminal (defterm) app extensions and handoff COM registrations, COM surrogate, and Windows 11 Explorer context menu.
 - `ShellExtension/` — C++/WinRT `IExplorerCommand` implementation.
 - `Assets/` — placeholder package logos.
 - `CMakeLists.txt` — builds `CoreHostShellExt.dll`.
@@ -62,6 +62,30 @@ The package also works with a trusted self-signed certificate for local
 testing. The certificate must be trusted by the machine and its subject must
 match `Identity/Publisher`.
 
+
+## Default terminal
+
+The manifest declares CoreHost as a default terminal candidate:
+
+- `com.microsoft.windows.console.host` and `com.microsoft.windows.terminal.host`
+  app extensions, both pointing at the same class
+  `{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}`. Both halves must be present in one
+  package; with only one, the entry never appears in the Windows Terminal
+  default terminal list.
+- That class is registered as an `ExeServer` on `corehostw.exe`, which must
+  expose `IConsoleHandoff`, `IDefaultTerminalMarker`, and `ITerminalHandoff3`.
+  `IDefaultTerminalMarker` is what lets the handoff happen under "Let Windows
+  decide", so it cannot be dropped.
+- The three interfaces are registered under a single `ProxyStub` entry whose
+  CLSID is CoreHost's own proxy CLSID
+  `C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7` and whose payload is
+  `OpenConsoleProxy.dll`. That DLL is built by the project itself: the
+  `conhost_proxy` target in `proxy/CMakeLists.txt` produces it from the
+  MIDL-generated sources, using the same `PROXY_CLSID_IS` value, so the manifest
+  CLSID and the DLL cannot drift apart. The value is mirrored in
+  `common/com/clsid.hpp` as `corehost_proxy`. The `msix` target depends on the
+  proxy and copies `$<TARGET_FILE:conhost_proxy>` into the package, so no
+  externally supplied DLL is needed.
 
 ## CI and releases
 

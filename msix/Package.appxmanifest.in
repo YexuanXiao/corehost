@@ -7,6 +7,24 @@
   COREHOST_MSIX_IDENTITY_NAME, COREHOST_MSIX_PUBLISHER, and
   COREHOST_MSIX_IDENTITY_VERSION. Keep Publisher in sync with the signing
   certificate. makeappx only creates the unsigned .msix payload.
+
+  Default terminal support:
+  The com.microsoft.windows.console.host and com.microsoft.windows.terminal.host
+  app extensions below are what makes CoreHost show up in the "Default terminal
+  application" lists. Windows discovers those with AppExtensionCatalog, pairs a
+  console host and a terminal host from the same package (DelegationConfig::
+  s_GetAvailablePackages), and activates the CLSIDs declared here. CoreHost
+  implements both roles in a single class. When the user then selects it, the
+  CLSIDs are written to HKCU\Console\%%Startup (DelegationConsole /
+  DelegationTerminal); conhost activates DelegationConsole and requires it to
+  implement the IDefaultTerminalMarker interface (746E6BC0-AB05-4E38-
+  AB14-71E86763141F), so that interface must stay registered here as well.
+
+  The ProxyStubClsid for the handoff interfaces is CoreHost's own proxy CLSID,
+  C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7. It is the PROXY_CLSID_IS defined in
+  proxy/CMakeLists.txt and compiled into proxy/<arch>/dlldata.c, so the
+  literal CLSIDs below and OpenConsoleProxy.dll always carry the same value.
+  Keep this in sync with common/com/clsid.hpp (corehost_proxy).
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -93,22 +111,29 @@
           </uap3:AppExecutionAlias>
         </uap3:Extension>
         <uap3:Extension Category="windows.appExtension">
-          <uap3:AppExtension Name="com.microsoft.windows.console.host" Id="CoreHost" DisplayName="CoreHost" Description="CoreHost" PublicFolder="Public">
+          <uap3:AppExtension Name="com.microsoft.windows.console.host"
+                             Id="CoreHost"
+                             DisplayName="CoreHost"
+                             Description="CoreHost Console">
             <uap3:Properties>
               <Clsid>{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}</Clsid>
             </uap3:Properties>
           </uap3:AppExtension>
         </uap3:Extension>
         <uap3:Extension Category="windows.appExtension">
-          <uap3:AppExtension Name="com.microsoft.windows.terminal.host" Id="CoreHost" DisplayName="CoreHost" Description="CoreHost" PublicFolder="Public">
+          <uap3:AppExtension Name="com.microsoft.windows.terminal.host"
+                             Id="CoreHost"
+                             DisplayName="CoreHost"
+                             Description="CoreHost Terminal">
             <uap3:Properties>
               <Clsid>{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}</Clsid>
             </uap3:Properties>
           </uap3:AppExtension>
         </uap3:Extension>
+
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:ExeServer DisplayName="CoreHost" Executable="corehostw.exe" Arguments="--window">
+            <com:ExeServer DisplayName="CoreHost default console" Executable="corehostw.exe" Arguments="--window">
               <com:Class Id="47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B" />
             </com:ExeServer>
             <com:SurrogateServer DisplayName="CoreHost shell context menu">
@@ -117,6 +142,22 @@
                          ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
+        </com:Extension>
+
+        <com:Extension Category="windows.comInterface">
+          <com:ComInterface>
+            <com:ProxyStub Id="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7"
+                           DisplayName="OpenConsoleHandoffProxy"
+                           Path="OpenConsoleProxy.dll" />
+            <com:Interface Id="E686C757-9A35-4A1C-B3CE-0BCC8B5C69F4"
+                           ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
+            <!-- ITerminalHandoff3 -->
+            <com:Interface Id="6F23DA90-15C5-4203-9DB0-64E73F1B1B00"
+                           ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
+            <!-- IDefaultTerminalMarker -->
+            <com:Interface Id="746E6BC0-AB05-4E38-AB14-71E86763141F"
+                           ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
+          </com:ComInterface>
         </com:Extension>
 
         <desktop4:Extension Category="windows.fileExplorerContextMenus">

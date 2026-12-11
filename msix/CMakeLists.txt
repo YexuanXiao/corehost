@@ -48,9 +48,10 @@ add_custom_target(msix
             "-DPROCESSOR_ARCHITECTURE=${COREHOST_MSIX_PROCESSOR_ARCHITECTURE}"
             "-DCOREHOSTW_EXE=$<TARGET_FILE:corehostw>"
             "-DSHELL_EXT_DLL=$<TARGET_FILE:shell_ext>"
+            "-DOPENCONSOLE_PROXY_DLL=$<TARGET_FILE:conhost_proxy>"
             "-DMAKEAPPX_EXECUTABLE=${MAKEAPPX_EXECUTABLE}"
             -P "${CMAKE_SOURCE_DIR}/msix/Package.cmake"
-    DEPENDS corehostw shell_ext
+    DEPENDS corehostw shell_ext conhost_proxy
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     COMMENT "Packaging CoreHost.msix"
     BYPRODUCTS "${COREHOST_MSIX_PACKAGE_PATH}"
