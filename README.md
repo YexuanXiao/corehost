@@ -14,7 +14,7 @@ corehost now has a GUI. It correctly supports Unicode, and it's small and fast. 
 
 ![screenshot dark](https://storage.nykz.org/pics/corehost/dark.png)
 
-corehost currently ships an unsigned MSIX to provide the binary, the app execution alias, and the right-click menu extension. To install it, open the Settings app / System / Advanced / Developer Mode, then extract it to a directory that won't be deleted, then use `Add-AppxPackage -Register C:\Downloads\Corehost\AppxManifest.xml`. If you don't need the right-click menu extension, extract the MSIX as a zip and run corehostw.exe. Either way, running `corehostw.exe --register` will register corehost as the default terminal.
+corehost currently ships an unsigned MSIX to provide the binary, the app execution alias, and the right-click menu extension. To install it, open the Settings app / System / Advanced / Developer Mode, then extract it to a directory that won't be deleted, then use `Add-AppxPackage -Register C:\Downloads\Corehost\AppxManifest.xml`. See the "corehost as default terminal" section below for how to set corehost as the default terminal. If you don't need the right-click menu extension/default console, extract the MSIX as a zip and run corehostw.exe.
 
 corehost currently uses the registry for configuration, and [CONFIGURATION.md](CONFIGURATION.md) documents all available configurations. Currently, all configurations are loaded at startup and are not updated dynamically.
 
@@ -109,7 +109,7 @@ Warning: Using corehost to replace the system conhost.exe is a dangerous operati
 
 ### corehost as default terminal
 
-corehost implements the default console protocol and can be registered as the default console in Windows. `scripts/Set-CoreHostDefault.ps1 -Install -Window` registers corehostw as the default console. When a console program is launched from the Run dialog, the window of corehost will open. Pass `-CoreHostPath <path>` if the binary is not under `build\Release`. Also, the command line `corehostw.exe --register` can be used.
+Due to OS limitations, MSIX must be installed in order to set corehost as the default console. After installing MSIX, corehost can be set as the default terminal by using `corehostw.exe --register` or by going to Settings/System/Advanced/Terminal.
 
 ### corehost as pseudo console
 
@@ -117,7 +117,7 @@ corehost implements pseudo console functionality. Third-party terminals can use 
 
 ### corehost as default console
 
-Using `scripts/Set-CoreHostDefault.ps1 -Install` registers corehost as the default console, and the third-party terminal must implement `ITerminalHandoff3` and register itself as the default terminal. When a console program is launched from the Run dialog, conhost.exe starts corehost first, and then corehost starts the third-party terminal.
+Using `scripts/Set-CoreHostDefault.ps1 -Install` registers corehost as the default console, and the third-party terminal must implement `ITerminalHandoff3` and register itself as the default terminal. When a console program is launched from the Run dialog, conhost.exe starts corehost first, and then corehost starts the third-party terminal. Due to OS limitations, MSIX must be installed in order to set corehost as the default console.
 
 ## Compatibility
 
