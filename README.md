@@ -14,7 +14,7 @@ corehost now has a GUI. It correctly supports Unicode, and it's small and fast. 
 
 ![screenshot dark](https://storage.nykz.org/pics/corehost/dark.png)
 
-corehost currently ships an unsigned MSIX to provide the binary, the app execution alias, and the right-click menu extension. To install it, extract it to a directory that won't be deleted, then use `Add-AppxPackage -Register C:\Downloads\Corehost\AppxManifest.xml`. If you don't need the right-click menu extension, extract the MSIX as a zip and run corehostw.exe. Either way, running `corehostw.exe --register` will register corehost as the default terminal.
+corehost currently ships an unsigned MSIX to provide the binary, the app execution alias, and the right-click menu extension. To install it, open the Settings app / System / Advanced / Developer Mode, then extract it to a directory that won't be deleted, then use `Add-AppxPackage -Register C:\Downloads\Corehost\AppxManifest.xml`. If you don't need the right-click menu extension, extract the MSIX as a zip and run corehostw.exe. Either way, running `corehostw.exe --register` will register corehost as the default terminal.
 
 corehost currently uses the registry for configuration, and [CONFIGURATION.md](CONFIGURATION.md) documents all available configurations. Currently, all configurations are loaded at startup and are not updated dynamically.
 
