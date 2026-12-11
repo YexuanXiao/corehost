@@ -263,7 +263,7 @@ Enable font ligatures.
 
 Variable-font axis values for the normal style.
 
-## variation_bold.*, variation_italic.*, variation_bold_italic.*
+## variation_bold.\*, variation_italic.\*, variation_bold_italic.\*
 
 - **Implemented**: Yes
 - **Value name**: `font.variation_bold.weight` (and the other four axes),
@@ -310,9 +310,6 @@ Selects which grayscale correction is applied when drawing glyphs:
 | `gamma` | yes | no |
 | `contrast` | no | yes |
 | `none` | no | no |
-
-The correction is applied when the renderer is initialized and re-applied
-after a device-lost recovery.
 
 ---
 
