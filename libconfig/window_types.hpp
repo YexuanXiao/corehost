@@ -173,7 +173,6 @@ enum class right_click_action : std::uint8_t
     automatic,
     copy,
     paste,
-    menu,
     none,
 };
 
@@ -241,9 +240,22 @@ enum class backdrop_mode : std::uint8_t
 {
     none,
     mica,
+    mica_alt,
     acrylic,
 };
 
 inline constexpr backdrop_mode default_backdrop_mode = backdrop_mode::none;
+
+// 背景透明度 / backdrop 的生效范围。
+// all：整个窗口；title：只作用于窗口客户区（标题栏保持系统默认）；
+// content：只作用于终端内容区，行列号所在区域保持系统背景。
+enum class surface_scope : std::uint8_t
+{
+    all,
+    title,
+    content,
+};
+
+inline constexpr surface_scope default_surface_scope = surface_scope::all;
 inline constexpr console_palette default_palette = console_palette::campbell();
 } // namespace corehost::config

@@ -332,6 +332,9 @@ inline void read_fallbacks(const reader &source, const corehost_config &defaults
 
 inline corehost_config load_config_from_registry() noexcept
 {
+    constexpr auto surface_scope_values =
+        std::array{std::pair{u"all"sv, surface_scope::all}, std::pair{u"title"sv, surface_scope::title},
+                   std::pair{u"content"sv, surface_scope::content}};
     const auto defaults = corehost_config{};
     auto config = defaults;
     const auto key = win32::registry_key{win32::open_noexcept, win32::predefined_key::hkcu, u"Software\\CoreHost"};
@@ -358,9 +361,9 @@ inline corehost_config load_config_from_registry() noexcept
     read_scheme(source, u"color.light.", config.color.light);
     read_scheme(source, u"color.dark.", config.color.dark);
 
-    source.float32(u"background.background_opacity", config.background.opacity);
     source.text(u"background.image", config.background.image);
     source.float32(u"background.image_opacity", config.background.image_opacity);
+    source.enumeration(u"background.scope", surface_scope_values, config.background.scope);
 
     source.enumeration(u"cursor.style",
                        std::array{std::pair{u"automatic"sv, cursor_style::automatic},
@@ -435,12 +438,12 @@ inline corehost_config load_config_from_registry() noexcept
     source.boolean(u"mouse.selection_double_click", config.mouse.selection_double_click);
     source.boolean(u"mouse.selection_triple_click", config.mouse.selection_triple_click);
     source.boolean(u"mouse.selection_trim_block", config.mouse.selection_trim_block);
-    source.enumeration(
-        u"mouse.right_click_action",
-        std::array{std::pair{u"automatic"sv, right_click_action::automatic},
-                   std::pair{u"copy"sv, right_click_action::copy}, std::pair{u"paste"sv, right_click_action::paste},
-                   std::pair{u"menu"sv, right_click_action::menu}, std::pair{u"none"sv, right_click_action::none}},
-        config.mouse.right_click);
+    source.enumeration(u"mouse.right_click_action",
+                       std::array{std::pair{u"automatic"sv, right_click_action::automatic},
+                                  std::pair{u"copy"sv, right_click_action::copy},
+                                  std::pair{u"paste"sv, right_click_action::paste},
+                                  std::pair{u"none"sv, right_click_action::none}},
+                       config.mouse.right_click);
     source.boolean(u"mouse.middle_click_paste", config.mouse.middle_click_paste);
 
     constexpr auto policy_values =
@@ -478,7 +481,6 @@ inline corehost_config load_config_from_registry() noexcept
         config.hyperlink.modifier);
 
     source.boolean(u"title.force_corehost", config.title.force_corehost);
-    source.boolean(u"window.shadow", config.window_behavior.shadow);
     source.enumeration(u"window.launch_mode",
                        std::array{std::pair{u"automatic"sv, launch_mode::automatic},
                                   std::pair{u"default"sv, launch_mode::automatic},
@@ -487,7 +489,7 @@ inline corehost_config load_config_from_registry() noexcept
                        config.window_behavior.launch);
     read_signed(source, u"window.position_x", config.window_behavior.position_x);
     read_signed(source, u"window.position_y", config.window_behavior.position_y);
-    source.boolean(u"window.always_on_top", config.window_behavior.always_on_top);
+    source.boolean(u"window.shadow", config.window_behavior.shadow);
     source.boolean(u"window.inherit_working_directory", config.window_behavior.inherit_working_directory);
     source.boolean(u"window.allow_move_resize", config.window_behavior.allow_move_resize);
 
@@ -544,37 +546,36 @@ inline corehost_config load_config_from_registry() noexcept
 
     source.boolean(u"ime.tsf_enabled", config.ime.tsf_enabled);
     source.dword(u"ime.candidate_offset_cells", config.ime.candidate_offset_cells);
-    source.boolean(u"ime.message_pump", config.ime.message_pump);
-    source.boolean(u"accessibility.uia_enable", config.accessibility.uia_enable);
-    source.dword(u"accessibility.high_contrast", config.accessibility.high_contrast);
-    source.boolean(u"accessibility.reduce_motion", config.accessibility.reduce_motion);
 
-    source.enumeration(u"font.text_options.font",
-                       std::array{std::pair{u"cascadia_mono"sv, font_family::cascadia_mono},
-                                  std::pair{u"cascadia_code"sv, font_family::cascadia_code}},
-                       config.font.text_options.font);
-    source.boolean(u"font.text_options.contrast", config.font.text_options.contrast);
-    source.boolean(u"font.text_options.alpha_correction", config.font.text_options.alpha_correction);
-    source.dword(u"mouse.selection_auto_scroll_interval_ms", config.mouse.selection_auto_scroll_interval_ms);
-    source.dword(u"mouse.selection_auto_scroll_edge_rows", config.mouse.selection_auto_scroll_edge_rows);
-    source.enumeration(
-        u"clipboard.copy_line_ending",
-        std::array{std::pair{u"crlf"sv, copy_line_ending::crlf}, std::pair{u"lf"sv, copy_line_ending::lf}},
-        config.clipboard.copy_ending);
     source.enumeration(u"window.backdrop",
                        std::array{std::pair{u"none"sv, backdrop_mode::none}, std::pair{u"mica"sv, backdrop_mode::mica},
+                                  std::pair{u"mica_alt"sv, backdrop_mode::mica_alt},
                                   std::pair{u"acrylic"sv, backdrop_mode::acrylic}},
                        config.window_behavior.backdrop);
+    source.enumeration(u"window.backdrop_scope", surface_scope_values, config.window_behavior.backdrop_scope);
     std::uint32_t opacity = 0;
     if (source.dword(u"window.opacity", opacity) && opacity <= 255)
     {
         config.window_behavior.opacity = static_cast<std::uint8_t>(opacity);
     }
+    source.enumeration(u"window.opacity_scope", surface_scope_values, config.window_behavior.opacity_scope);
     source.enumeration(u"window.scrollbar",
                        std::array{std::pair{u"auto_hide"sv, scrollbar_visibility::auto_hide},
                                   std::pair{u"always"sv, scrollbar_visibility::always}},
                        config.window_behavior.scrollbar);
     source.exit_policy(u"window.exit_policy", config.window_behavior.exit_policy);
+
+    source.dword(u"mouse.selection_auto_scroll_interval_ms", config.mouse.selection_auto_scroll_interval_ms);
+    source.dword(u"mouse.selection_auto_scroll_edge_rows", config.mouse.selection_auto_scroll_edge_rows);
+
+    source.enumeration(
+        u"clipboard.copy_line_ending",
+        std::array{std::pair{u"crlf"sv, copy_line_ending::crlf}, std::pair{u"lf"sv, copy_line_ending::lf}},
+        config.clipboard.copy_ending);
+
+    source.boolean(u"accessibility.uia_enable", config.accessibility.uia_enable);
+    source.dword(u"accessibility.high_contrast", config.accessibility.high_contrast);
+    source.boolean(u"accessibility.reduce_motion", config.accessibility.reduce_motion);
 
     return config;
 }

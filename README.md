@@ -6,6 +6,18 @@
   <img src="corehost/corehost.png" alt="corehost logo" width="200">
 </p>
 
+## News
+
+corehost now has a GUI. It correctly supports Unicode, and it's small and fast. It exists because I needed to use it to verify whether my console implementation is correct. corehost's mission remains unchanged: a new foundation for the Windows console. corehost still has a large number of potential bugs, because the console is very complex, but corehost's code quality is quite good, so any issues can be resolved quickly. If you're interested in corehost, be sure to give it a try, share any bugs, and contribute.
+
+![screenshot light](https://storage.nykz.org/pics/corehost/light.png)
+
+![screenshot dark](https://storage.nykz.org/pics/corehost/dark.png)
+
+corehost currently ships an unsigned MSIX to provide the binary, the app execution alias, and the right-click menu extension. To install it, extract it to a directory that won't be deleted, then use `Add-AppxPackage -Register C:\Downloads\Corehost\AppxManifest.xml`. If you don't need the right-click menu extension, extract the MSIX as a zip and run corehostw.exe. Either way, running `corehostw.exe --register` will register corehost as the default terminal.
+
+corehost currently uses the registry for configuration, and [CONFIGURATION.md](CONFIGURATION.md) documents all available configurations. Currently, all configurations are loaded at startup and are not updated dynamically.
+
 ## Table of Contents
 
 <ul>
@@ -126,11 +138,12 @@ Refer to CI for cross compilation and building with Clang.
 ### Build targets
 
 - `corehostw`: The full-functionality version; only this version can replace conhost.exe and provides a terminal window.
-- `corehost`: A simplified version that implements the pseudo console and default console protocols, containing only the code used to drive third-party terminals, which can save around 300 KB of binary size.
+- `corehost`: A simplified version that implements the pseudo console and default console protocols, containing only the code used to drive third-party terminals, which can save around 400 KB of binary size.
 - `libcorepty`: The entry point of ConPTY, which assembles the console runtime and the VT input/output from the terminal GUI. Third-party terminals can link libcorepty into their programs without needing to use an external conhost process.
 - `conpty`: the shared library form of libconpty for third-party terminals that export the symbols declared by winconpty.h (e.g. CreatePseudoConsole).
 - `conpty_static`: the static library form of libconpty.
 - `conhost_proxy`: the COM proxy/stub DLL used by default-terminal handoff and COM embedding.
+- `msix`: Generate the MSIX package.
 
 ### CMake options
 

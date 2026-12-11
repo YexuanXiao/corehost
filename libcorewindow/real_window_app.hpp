@@ -204,7 +204,7 @@ class real_window_app
         }
 
         renderer_.set_dark(resolved_dark());
-        renderer_.set_transparent_background(apply_window_appearance());
+        apply_window_appearance();
         window_.show();
         window_endpoint_.hwnd = reinterpret_cast<std::uintptr_t>(window_.handle());
         // UI 线程持控制台锁把窗口输入直写进控制台，不再经过 mailbox。
@@ -608,41 +608,115 @@ class real_window_app
         const bool dark = theme == winrt::WindowsUdk::UI::Themes::VisualTheme::Dark;
         LOG2("app theme changed dark=%d", dark ? 1 : 0);
         renderer_.set_dark(dark);
-        (void)apply_window_appearance();
+        apply_window_appearance();
     }
 
-    bool apply_window_appearance() noexcept
+    // 窗口范围取两者中更受限的一个：范围越小越可见。
+    [[nodiscard]] static config::surface_scope narrower_scope(config::surface_scope a, config::surface_scope b) noexcept
+    {
+        const auto rank = [](config::surface_scope value) {
+            switch (value)
+            {
+            case config::surface_scope::content:
+                return 0;
+            case config::surface_scope::title:
+                return 1;
+            case config::surface_scope::all:
+                return 2;
+            }
+            return 2;
+        };
+        return rank(a) <= rank(b) ? a : b;
+    }
+
+    // DWMWA_SYSTEMBACKDROP_TYPE 的取值；none 返回 0 表示不设置。
+    [[nodiscard]] static int backdrop_type(config::backdrop_mode mode) noexcept
+    {
+        switch (mode)
+        {
+        case config::backdrop_mode::none:
+            return 0;
+        case config::backdrop_mode::mica:
+            return 2; // DWMSBT_MAINWINDOW
+        case config::backdrop_mode::mica_alt:
+            return 4; // DWMSBT_TABBEDWINDOW
+        case config::backdrop_mode::acrylic:
+            return 3; // DWMSBT_TRANSIENTWINDOW
+        }
+        return 0;
+    }
+
+    [[nodiscard]] bool apply_backdrop(HWND hwnd) noexcept
+    {
+        const int type = backdrop_type(config_.window_behavior.backdrop);
+        if (type == 0)
+        {
+            return false;
+        }
+        const auto result = ::DwmSetWindowAttribute(hwnd, 38, &type, sizeof(type));
+        LOG2("window backdrop mode=%d hr=%08x", type, static_cast<unsigned>(result));
+        return SUCCEEDED(result);
+    }
+
+    // DWM 没有“只对标题栏/只对内容区”应用 backdrop 的窗口属性，范围只能通过
+    // 清屏色 alpha 表达：content 让内容区透明，all 让整个客户区透明；
+    // title 保持不透明，只让系统标题栏的 backdrop 生效。
+    void apply_transparency(bool backdrop_applied) noexcept
+    {
+        const auto scope = narrower_scope(config_.window_behavior.backdrop_scope, config_.background.scope);
+        const bool transparent = backdrop_applied && scope != config::surface_scope::title;
+        renderer_.set_transparent_background(transparent);
+        LOG2("window backdrop scope=%d transparent=%d", static_cast<int>(scope), transparent ? 1 : 0);
+    }
+
+    void apply_window_frame(HWND hwnd) noexcept
+    {
+        if (config_.window_behavior.shadow)
+        {
+            return;
+        }
+        const int policy = 1;                                            // DWMNCRP_DISABLED
+        (void)::DwmSetWindowAttribute(hwnd, 2, &policy, sizeof(policy)); // DWMWA_NCRENDERING_POLICY
+    }
+
+    // 窗口透明度同样受范围约束：
+    //   all     -> 整窗 layered alpha；
+    //   content -> 只给内容区画半透明清屏色，标题栏保持系统默认；
+    //   title   -> 只给客户区画半透明清屏色（标题栏本身由系统合成）。
+    void apply_window_opacity(HWND hwnd) noexcept
+    {
+        const auto opacity = config_.window_behavior.opacity;
+        const auto scope = config_.window_behavior.opacity_scope;
+        // 窗口创建时已带 WS_EX_LAYERED（基于 window.opacity，见 real_window_source）。
+        const bool layered = (::GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) != 0;
+        if (scope != config::surface_scope::all)
+        {
+            // 系统没有“只对标题栏/只对内容区”的窗口透明度属性；保持整窗
+            // 不透明，避免把标题栏一起淡化。
+            if (layered)
+            {
+                (void)::SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+            }
+            LOG2("window opacity scope=%d not applied", static_cast<int>(scope));
+            return;
+        }
+        if (!layered)
+        {
+            LOG2("window opacity disabled (255)");
+            return;
+        }
+        const auto result = ::SetLayeredWindowAttributes(hwnd, 0, opacity, LWA_ALPHA);
+        LOG2("window opacity=%u layered=%d error=%u", static_cast<unsigned>(opacity), result ? 1 : 0, ::GetLastError());
+    }
+
+    void apply_window_appearance() noexcept
     {
         const auto hwnd = window_.handle();
         BOOL dark = resolved_dark() ? TRUE : FALSE;
         (void)::DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
-        bool backdrop_applied = false;
-        if (config_.window_behavior.backdrop != config::backdrop_mode::none)
-        {
-            const int backdrop = config_.window_behavior.backdrop == config::backdrop_mode::mica ? 2 : 3;
-            const auto result = ::DwmSetWindowAttribute(hwnd, 38, &backdrop, sizeof(backdrop));
-            backdrop_applied = SUCCEEDED(result);
-            LOG2("window backdrop mode=%d hr=%08x", backdrop, static_cast<unsigned>(result));
-        }
-        if (!config_.window_behavior.shadow)
-        {
-            const int policy = 1;                                            // DWMNCRP_DISABLED
-            (void)::DwmSetWindowAttribute(hwnd, 2, &policy, sizeof(policy)); // DWMWA_NCRENDERING_POLICY
-        }
-        if (config_.window_behavior.opacity < 255)
-        {
-            // 窗口在创建时就带上 WS_EX_LAYERED（见 real_window_source），
-            // 这里只需要设置 alpha，不必再做 Get/SetWindowLongPtr 的读改写。
-            assert((::GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) != 0);
-            const auto layered = ::SetLayeredWindowAttributes(hwnd, 0, config_.window_behavior.opacity, LWA_ALPHA);
-            LOG2("window opacity=%u layered=%d error=%u", static_cast<unsigned>(config_.window_behavior.opacity),
-                 layered ? 1 : 0, ::GetLastError());
-        }
-        else
-        {
-            LOG2("window opacity disabled (255)");
-        }
-        return backdrop_applied;
+        apply_transparency(apply_backdrop(hwnd));
+        apply_window_frame(hwnd);
+        apply_window_opacity(hwnd);
     }
 
     [[nodiscard]] bool has_selection() const noexcept

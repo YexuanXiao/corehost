@@ -5,13 +5,6 @@
 
 namespace corehost::config
 {
-enum class font_family : std::uint8_t
-{
-    cascadia_mono,
-    cascadia_code,
-};
-
-inline constexpr font_family default_font_family = font_family::cascadia_mono;
 inline constexpr bool default_contrast = true;
 inline constexpr bool default_alpha_correction = true;
 
@@ -73,12 +66,5 @@ inline constexpr std::array<font_axis, 5> default_font_variation_bold_italic()
     value[2].value = 1.0f;
     return value;
 }
-
-struct text_options
-{
-    font_family font{default_font_family};
-    bool contrast{default_contrast};
-    bool alpha_correction{default_alpha_correction};
-};
 
 } // namespace corehost::config

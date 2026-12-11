@@ -171,20 +171,20 @@ struct color_config
     theme_mode mode{theme_mode::auto_mode};
 };
 
-// float（对齐 4）放在 u16string（对齐 8）之后：先在末字节块内放两个 float，
+// float（对齐 4）放在 u16string（对齐 8）之后：先在末字节块内放 float，
 // 再把字符串放在前面，尾部只补到 8 的倍数。
 struct background_config
 {
     std::u16string image;
-    interop::render opacity{1.0f};
     interop::render image_opacity{1.0f};
+    surface_scope scope{default_surface_scope};
 };
 
-// 断言字段顺序与紧凑性（两个 float 紧随字符串之后、无额外填充），而不是写死
+// 断言字段顺序与紧凑性（float 紧随字符串之后、无额外填充），而不是写死
 // 具体字节数：std::u16string 的大小取决于标准库配置（Debug/ASan 下是 40 字节，
 // Release 下是 32 字节），写死会在 Debug 构建里失败。
-static_assert(offsetof(background_config, opacity) == sizeof(std::u16string));
-static_assert(offsetof(background_config, image_opacity) == sizeof(std::u16string) + sizeof(float));
+static_assert(offsetof(background_config, image_opacity) == sizeof(std::u16string));
+static_assert(offsetof(background_config, scope) == sizeof(std::u16string) + sizeof(float));
 static_assert(sizeof(background_config) <= sizeof(std::u16string) + 2 * sizeof(float) + alignof(background_config));
 
 struct cursor_config
@@ -195,7 +195,7 @@ struct cursor_config
 };
 
 // 对齐：font_fallback_list(8) → array<font_axis,5>(4) → float(4) →
-// font_rendering_mode(4) → 枚举(1) → bool(1) → text_options(1)。
+// font_rendering_mode(4) → 枚举(1) → bool(1)。
 struct font_config
 {
     font_fallback_list family_fallback_list{default_font_fallbacks()};
@@ -209,7 +209,6 @@ struct font_config
     font_anti_alias anti_alias{font_anti_alias::grayscale};
     bool ligatures{};
     bool color_emoji{true};
-    text_options text_options{};
 };
 
 // 全部 1 字节对齐成员，顺序不影响大小，保持语义分组。
@@ -231,8 +230,9 @@ struct window_behavior_config
     backdrop_mode backdrop{default_backdrop_mode};
     scrollbar_visibility scrollbar{default_scrollbar_visibility};
     client_exit_policy exit_policy{default_exit_policy};
+    surface_scope backdrop_scope{default_surface_scope};
+    surface_scope opacity_scope{default_surface_scope};
     bool shadow{true};
-    bool always_on_top{};
     bool inherit_working_directory{true};
     bool allow_move_resize{true};
     std::uint8_t opacity{default_opacity};
@@ -370,7 +370,6 @@ struct ime_config
 {
     std::uint32_t candidate_offset_cells{2};
     bool tsf_enabled{true};
-    bool message_pump{};
 };
 
 static_assert(sizeof(ime_config) == 8);
@@ -439,7 +438,7 @@ inline color_config default_color_config()
 
 // 尺寸回归保护：重排后各结构体都不应超过这些值。
 static_assert(sizeof(cursor_config) == 8);
-static_assert(sizeof(window_behavior_config) == 20);
+static_assert(sizeof(window_behavior_config) <= 24);
 static_assert(sizeof(mouse_config) == 24);
 static_assert(sizeof(scrollback_config) == 16);
 static_assert(sizeof(console_config) == 16);
