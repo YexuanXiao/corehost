@@ -18,7 +18,7 @@ namespace corehost::vtparser
 
 // Incremental UTF-8 decoder. Incomplete tails are kept in a four-byte fixed
 // buffer, so pipe chunks can split any multi-byte sequence without allocating.
-class utf8_decoder final
+class utf8_decoder
 {
   public:
     utf8_decoder() noexcept : decode_ascii_{simd::select_decode_backend()}

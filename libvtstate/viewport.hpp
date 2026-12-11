@@ -5,8 +5,9 @@
 #include "control.hpp"
 #include "text.hpp"
 
-#include "screen_buffer.hpp"
-#include "console_state.hpp"
+#include "libscreen/screen_buffer.hpp"
+#include "libconsolestate/console_state.hpp"
+#include "terminal_progress.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -18,13 +19,14 @@ namespace corehost::vtserializer
 // CUP, SGR only on attribute changes, and glyph runs are UTF-8 encoded directly
 // into the shared serializer buffer.
 inline void render_damage(byte_buffer &output, const screen::screen_buffer &buffer, screen::coord cursor,
-                          const screen::console_state *state = nullptr,
+                          const corehost::console::console_state *state = nullptr,
                           std::size_t trim_trailing_blanks_from = static_cast<std::size_t>(-1),
-                          bool include_cursor_visibility = true, bool move_cursor = true)
+                          bool include_cursor_visibility = true, bool move_cursor = true,
+                          const vtstate::terminal_progress *progress = nullptr)
 {
     const auto origin = buffer.viewport_origin();
     const auto size = buffer.viewport_size();
-    const auto buffer_width = static_cast<std::size_t>(buffer.buffer_size().x);
+    const auto buffer_width = static_cast<std::size_t>(buffer.buffer_size().columns);
     const auto buffer_height = buffer.height();
 
     auto current_hyperlink = screen::no_cell_hyperlink;
@@ -34,7 +36,7 @@ inline void render_damage(byte_buffer &output, const screen::screen_buffer &buff
     std::size_t last_rendered_end = 0;
     bool first_rendered_row = true;
 
-    for (std::int32_t row = 0; row < size.y; ++row)
+    for (std::int32_t row = 0; row < size.rows; ++row)
     {
         const auto y = static_cast<std::size_t>(origin.y + row);
         if (y >= buffer_height)
@@ -42,11 +44,13 @@ inline void render_damage(byte_buffer &output, const screen::screen_buffer &buff
             break;
         }
 
-        auto begin = buffer.damage_begin(y);
-        auto end = buffer.damage_end(y);
-        begin = std::max(begin, static_cast<std::size_t>(origin.x));
-        end = std::min(end, static_cast<std::size_t>(origin.x) + static_cast<std::size_t>(size.x));
-        end = std::min(end, buffer_width);
+        if (!buffer.row_damaged(y))
+        {
+            continue;
+        }
+
+        auto begin = static_cast<std::size_t>(origin.x);
+        auto end = std::min(static_cast<std::size_t>(origin.x) + static_cast<std::size_t>(size.columns), buffer_width);
         if (begin >= end)
         {
             continue;
@@ -72,13 +76,12 @@ inline void render_damage(byte_buffer &output, const screen::screen_buffer &buff
         }
 
         const auto column = static_cast<int>(begin - static_cast<std::size_t>(origin.x));
-        if (first_rendered_row && state != nullptr && state->terminal_cursor_valid && state->terminal_cursor_y == row &&
-            state->terminal_cursor_x == column)
+        if (first_rendered_row && progress != nullptr && progress->valid() && progress->y() == row &&
+            progress->x() == column)
         {
             // already at the first damage cell
         }
-        else if (first_rendered_row && state != nullptr && state->terminal_cursor_valid &&
-                 state->terminal_cursor_y == row && column == 0)
+        else if (first_rendered_row && progress != nullptr && progress->valid() && progress->y() == row && column == 0)
         {
             output.append_text(u8"\r");
         }
@@ -135,7 +138,7 @@ inline void render_damage(byte_buffer &output, const screen::screen_buffer &buff
 
             if (value.has_cluster())
             {
-                const auto cluster = buffer.cluster_of(value);
+                const auto cluster = buffer.cluster_of(static_cast<std::size_t>(y), value);
                 append_utf16(output, std::u16string_view{cluster.data(), cluster.size()});
             }
             else
@@ -161,20 +164,21 @@ inline void render_damage(byte_buffer &output, const screen::screen_buffer &buff
 // Full viewport repaint used when the terminal may have lost local content,
 // notably after switching to/from the alternate buffer.
 inline void render_viewport(byte_buffer &output, const screen::screen_buffer &buffer, screen::coord cursor,
-                            const screen::console_state *state = nullptr, bool include_cursor_visibility = true,
-                            bool move_cursor = true)
+                            const corehost::console::console_state *state = nullptr,
+                            bool include_cursor_visibility = true, bool move_cursor = true, bool clear_screen = true)
 {
     const auto origin = buffer.viewport_origin();
     const auto size = buffer.viewport_size();
     const auto buffer_width = buffer.width();
     const auto buffer_height = buffer.height();
-    append_clear_screen(output);
+    if (clear_screen)
+        append_clear_screen(output);
 
     auto current_hyperlink = screen::no_cell_hyperlink;
     screen::cell_style current_style = static_cast<screen::cell_style>(-1);
     unsigned current_rendition = 0;
 
-    for (std::int32_t row = 0; row < size.y; ++row)
+    for (std::int32_t row = 0; row < size.rows; ++row)
     {
         const auto y = static_cast<std::size_t>(origin.y + row);
         if (y >= buffer_height)
@@ -204,7 +208,7 @@ inline void render_viewport(byte_buffer &output, const screen::screen_buffer &bu
 
         const auto cells = buffer.row_cells(y);
         const auto origin_x = static_cast<std::size_t>(origin.x);
-        const auto columns = std::min<std::size_t>(static_cast<std::size_t>(size.x),
+        const auto columns = std::min<std::size_t>(static_cast<std::size_t>(size.columns),
                                                    buffer_width > origin_x ? buffer_width - origin_x : 0);
         for (std::size_t column = 0; column < columns; ++column)
         {
@@ -239,7 +243,7 @@ inline void render_viewport(byte_buffer &output, const screen::screen_buffer &bu
 
             if (value.has_cluster())
             {
-                const auto cluster = buffer.cluster_of(value);
+                const auto cluster = buffer.cluster_of(static_cast<std::size_t>(y), value);
                 append_utf16(output, std::u16string_view{cluster.data(), cluster.size()});
             }
             else

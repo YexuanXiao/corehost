@@ -92,9 +92,10 @@ int main()
         return EXIT_FAILURE;
     }
 
-    corehost::screen::screen_buffer screen{10, 2};
-    corehost::screen::coord cursor{0, 0};
-    (void)screen.write_text_row(cursor, u"AB", {}, corehost::screen::cell_style{}, true);
+    corehost::screen::screen_buffer screen{corehost::interop::cell_extent{10, 2}};
+    screen.set_cursor_position(0, 0);
+    (void)screen.write_text_row_for(corehost::config::text_measurement::console, false, u"AB", {},
+                                    corehost::screen::cell_style{}, true);
     std::fprintf(stderr, "before render\n");
     std::fflush(stderr);
     buffer.clear();
@@ -155,7 +156,7 @@ int main()
 
     buffer.clear();
     append_cursor_visibility(buffer, false);
-    append_cursor_shape(buffer, 2, true);
+    append_cursor_shape(buffer, corehost::config::cursor_style::beam, true);
     const std::u8string cursor_output{buffer.bytes().begin(), buffer.bytes().end()};
     if (cursor_output != u8"\x1b[?25l\x1b[5 q")
     {
@@ -164,7 +165,7 @@ int main()
     }
 
     buffer.clear();
-    append_cursor_shape(buffer, static_cast<unsigned>(corehost::screen::cursor_style::block), true, true);
+    append_cursor_shape(buffer, corehost::config::cursor_style::block, true, true);
     const std::u8string default_cursor_output{buffer.bytes().begin(), buffer.bytes().end()};
     if (default_cursor_output != u8"\x1b[0 q")
     {
@@ -172,9 +173,9 @@ int main()
         return EXIT_FAILURE;
     }
 
-    corehost::screen::console_state cursor_state{10, 2};
+    corehost::console::console_state cursor_state{10, 2};
     cursor_state.cursor().visible = false;
-    cursor_state.cursor().style = corehost::screen::cursor_style::bar;
+    cursor_state.cursor().style = corehost::config::cursor_style::beam;
     buffer.clear();
     render_damage(buffer, screen, corehost::screen::coord{2, 0}, &cursor_state);
     const std::u8string cursor_state_output{buffer.bytes().begin(), buffer.bytes().end()};

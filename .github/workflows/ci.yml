@@ -4,20 +4,55 @@ on:
   pull_request:
     paths-ignore:
       - '**.md'
-      - '**.txt'
       - 'LICENSE'
   push:
     paths-ignore:
       - '**.md'
-      - '**.txt'
       - 'LICENSE'
     branches:
       - master
       - main
 
 jobs:
+  quality:
+    name: Format and spelling
+    runs-on: windows-2025-vs2026
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          & "C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
+          cmake -S . -B build-quality -G Ninja `
+            -DCMAKE_C_COMPILER=cl `
+            -DCMAKE_CXX_COMPILER=cl `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_TESTS=OFF `
+            -DCOREHOST_ENABLE_CHECK_FORMAT=ON
+
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          & "C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
+          cmake --build build-quality --target check-format
+
+      - name: Check spelling
+        shell: pwsh
+        run: |
+          & "C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
+          cmake --build build-quality --target check-spelling
+
   windows:
     name: ${{ matrix.compiler.name }} ${{ matrix.build_type }}
+    needs: quality
     runs-on: windows-2025-vs2026
     strategy:
       fail-fast: false
@@ -27,12 +62,13 @@ jobs:
           - name: MSVC
             c: cl
             cxx: cl
-          - name: clang-cl
-            c: clang-cl
-            cxx: clang-cl
-          - name: clang
-            c: clang
-            cxx: clang++
+          # https://github.com/actions/runner-images/issues/15367
+          # - name: clang-cl
+          #   c: clang-cl
+          #   cxx: clang-cl
+          # - name: clang
+          #   c: clang
+          #   cxx: clang++
 
     steps:
       - name: Checkout
@@ -81,8 +117,32 @@ jobs:
 
           ctest --test-dir build-${{ matrix.compiler.name }}-x64-${{ matrix.build_type }} --output-on-failure
 
+      - name: Package MSIX
+        if: matrix.build_type == 'Release'
+        shell: pwsh
+        run: |
+          & "C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
+          $build = "build-${{ matrix.compiler.name }}-x64-${{ matrix.build_type }}"
+          cmake --build $build --target msix
+
+          $package = Join-Path $build "Release/msix/CoreHost.msix"
+          if (!(Test-Path $package)) {
+            echo "::error::MSIX package was not produced: $package"
+            exit 1
+          }
+
+      - name: Upload MSIX artifact
+        if: matrix.build_type == 'Release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: CoreHost-msix-${{ matrix.compiler.name }}-${{ matrix.build_type }}
+          path: build-${{ matrix.compiler.name }}-x64-${{ matrix.build_type }}/Release/msix/CoreHost.msix
+          if-no-files-found: error
+
   windows-arm64:
     name: ${{ matrix.compiler.name }} ARM64 ${{ matrix.build_type }}
+    needs: quality
     runs-on: windows-2025-vs2026
     strategy:
       fail-fast: false
@@ -93,14 +153,15 @@ jobs:
             c: cl
             cxx: cl
             target: ''
-          - name: clang-cl
-            c: clang-cl
-            cxx: clang-cl
-            target: arm64-pc-windows-msvc
-          - name: clang
-            c: clang
-            cxx: clang++
-            target: arm64-pc-windows-msvc
+          # https://github.com/actions/runner-images/issues/15367
+          # - name: clang-cl
+          #   c: clang-cl
+          #   cxx: clang-cl
+          #   target: arm64-pc-windows-msvc
+          # - name: clang
+          #   c: clang
+          #   cxx: clang++
+          #   target: arm64-pc-windows-msvc
 
     steps:
       - name: Checkout

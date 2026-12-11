@@ -1,9 +1,10 @@
 #pragma once
 
 #include "buffer.hpp"
+#include "utility/numeric.hpp"
 #include "text.hpp"
+#include "libconfig/config.hpp"
 
-#include <charconv>
 #include <cstdint>
 #include <string_view>
 
@@ -41,11 +42,9 @@ inline void append_cup(byte_buffer &output, unsigned row, unsigned column)
     auto *first = sequence;
     *first++ = static_cast<char>(0x1B);
     *first++ = '[';
-    auto result = std::to_chars(first, sequence + sizeof(sequence), row + 1);
-    first = result.ptr;
+    first = utility::write_integer(first, sequence + sizeof(sequence), row + 1);
     *first++ = ';';
-    result = std::to_chars(first, sequence + sizeof(sequence), column + 1);
-    first = result.ptr;
+    first = utility::write_integer(first, sequence + sizeof(sequence), column + 1);
     *first++ = 'H';
     output.append(std::span<const char8_t>{reinterpret_cast<const char8_t *>(sequence),
                                            static_cast<std::size_t>(first - sequence)});
@@ -59,8 +58,7 @@ inline void append_scroll_up(byte_buffer &output, unsigned lines)
     auto *first = sequence;
     *first++ = static_cast<char>(0x1B);
     *first++ = '[';
-    const auto result = std::to_chars(first, sequence + sizeof(sequence), lines);
-    first = result.ptr;
+    first = utility::write_integer(first, sequence + sizeof(sequence), lines);
     *first++ = 'S';
     output.append(std::span<const char8_t>{reinterpret_cast<const char8_t *>(sequence),
                                            static_cast<std::size_t>(first - sequence)});
@@ -80,20 +78,37 @@ inline void append_cursor_visibility(byte_buffer &output, bool visible)
     output.append_text(visible ? u8"\x1b[?25h" : u8"\x1b[?25l");
 }
 
-inline void append_cursor_shape(byte_buffer &output, unsigned style, bool blinking, bool is_default = false)
+inline void append_cursor_shape(byte_buffer &output, corehost::config::cursor_style style, bool blinking,
+                                bool is_default = false)
 {
     if (is_default)
     {
         output.append_text(u8"\x1b[0 q");
         return;
     }
-    const unsigned code = style * 2 + (blinking ? 1u : 2u);
+    // DECSCUSR 只区分 block/underline/bar 三种形状；形状索引 * 2 + (1 闪 / 2 稳)
+    // 就是 DECSCUSR 编码。形状解析统一走 config::resolve_cursor_shape()，
+    // 这里只做"三类形状 → DECSCUSR 索引"的映射。
+    unsigned shape = 2;
+    switch (corehost::config::resolve_cursor_shape(style, corehost::config::cursor_shape::beam))
+    {
+    case corehost::config::cursor_shape::block:
+        shape = 0;
+        break;
+    case corehost::config::cursor_shape::underline:
+        shape = 1;
+        break;
+    case corehost::config::cursor_shape::beam:
+    default:
+        shape = 2;
+        break;
+    }
+    const unsigned code = shape * 2 + (blinking ? 1u : 2u);
     char sequence[8];
     auto *first = sequence;
     *first++ = static_cast<char>(0x1B);
     *first++ = '[';
-    auto result = std::to_chars(first, sequence + sizeof(sequence), code);
-    first = result.ptr;
+    first = utility::write_integer(first, sequence + sizeof(sequence), code);
     *first++ = ' ';
     *first++ = 'q';
     output.append(std::span<const char8_t>{reinterpret_cast<const char8_t *>(sequence),
@@ -128,9 +143,43 @@ inline void append_clear_screen(byte_buffer &output)
 
 inline void append_window_title(byte_buffer &output, std::u16string_view title)
 {
+    // 标题来自控制台应用：C0 控制字符（尤其 BEL/ESC）会提前终止 OSC 或注入
+    // 转义序列，这里一律过滤。DEL 同属不可见控制字符。
     output.append_text(u8"\x1b]0;");
-    append_utf16(output, title);
+    for (const auto ch : title)
+    {
+        if (ch >= 0x20 && ch != 0x7F)
+        {
+            append_utf16_unit(output, ch);
+        }
+    }
     output.push_back(static_cast<char8_t>(0x07));
+}
+template <typename String>
+inline void append_mouse_sgr(String &output, int button, int x, int y, bool release)
+{
+    output.append(u"\x1b[<");
+    utility::append_integer(output, button);
+    output.push_back(u';');
+    utility::append_integer(output, x + 1);
+    output.push_back(u';');
+    utility::append_integer(output, y + 1);
+    output.push_back(release ? u'm' : u'M');
+}
+template <typename String>
+inline void append_cursor_position_response(String &output, unsigned row, unsigned column)
+{
+    output.append(u"\x1b[");
+    utility::append_integer(output, row + 1);
+    output.push_back(u';');
+    utility::append_integer(output, column + 1);
+    output.push_back(u'R');
+}
+
+template <typename String>
+inline void append_device_attributes_response(String &output)
+{
+    output.append(u"\x1b[?1;2c");
 }
 inline void append_request_cursor_position(byte_buffer &output)
 {

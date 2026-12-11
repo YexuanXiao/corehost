@@ -1,0 +1,58 @@
+import "Windows.Foundation.idl";
+
+namespace WindowsUdk.UI.Themes
+{
+    [contractversion(1.0)]
+    apicontract ThemesContract
+    {
+    }
+
+    [contract(WindowsUdk.UI.Themes.ThemesContract, 1.0)]
+    enum VisualTheme
+    {
+        Dark = 0,
+        Light = 1
+    };
+
+    [contract(WindowsUdk.UI.Themes.ThemesContract, 1.0)]
+    [uuid(8B48DF3A-4B2C-560E-AD21-5F061E72BA2B)]
+    delegate void VisualThemeChangedHandler(VisualTheme theme);
+
+    [contract(WindowsUdk.UI.Themes.ThemesContract, 1.0)]
+    [exclusiveto(WindowsUdk.UI.Themes.AppVisualTheme)]
+    [uuid(A7143FE9-4001-5568-8786-F44EB9594665)]
+    interface IAppVisualThemeStatics
+    {
+        [propget] HRESULT Current([out, retval] WindowsUdk.UI.Themes.VisualTheme* value);
+        [eventadd] HRESULT Changed([in] WindowsUdk.UI.Themes.VisualThemeChangedHandler* handler,
+                                   [out, retval] EventRegistrationToken* token);
+        [eventremove] HRESULT Changed([in] EventRegistrationToken token);
+    }
+
+    [contract(WindowsUdk.UI.Themes.ThemesContract, 1.0)]
+    [exclusiveto(WindowsUdk.UI.Themes.SystemVisualTheme)]
+    [uuid(8F0A6C35-72CA-5F4A-A5FB-1A731EC8B514)]
+    interface ISystemVisualThemeStatics
+    {
+        [propget] HRESULT Current([out, retval] WindowsUdk.UI.Themes.VisualTheme* value);
+        [eventadd] HRESULT Changed([in] WindowsUdk.UI.Themes.VisualThemeChangedHandler* handler,
+                                   [out, retval] EventRegistrationToken* token);
+        [eventremove] HRESULT Changed([in] EventRegistrationToken token);
+    }
+
+    [contract(WindowsUdk.UI.Themes.ThemesContract, 1.0)]
+    [marshaling_behavior(agile)]
+    [static(WindowsUdk.UI.Themes.ISystemVisualThemeStatics, WindowsUdk.UI.Themes.ThemesContract, 1.0)]
+    [threading(both)]
+    runtimeclass SystemVisualTheme
+    {
+    }
+
+    [contract(WindowsUdk.UI.Themes.ThemesContract, 1.0)]
+    [marshaling_behavior(agile)]
+    [static(WindowsUdk.UI.Themes.IAppVisualThemeStatics, WindowsUdk.UI.Themes.ThemesContract, 1.0)]
+    [threading(both)]
+    runtimeclass AppVisualTheme
+    {
+    }
+}

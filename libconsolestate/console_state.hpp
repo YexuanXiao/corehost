@@ -1,0 +1,744 @@
+#pragma once
+
+#include "libscreen/cell.hpp"
+#include "libinterop/cell_geometry.hpp"
+#include "libinterop/text_geometry.hpp"
+#include "libinterop/virtual_geometry.hpp"
+#include "deque.hpp"
+#include "utility/raw_buffer.hpp"
+#include "utility/numeric.hpp"
+#include "libconfig/config.hpp"
+#include "output_state.hpp"
+#include "libscreen/screen_buffer.hpp"
+
+#include <Windows.h>
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace corehost::console
+{
+
+// The default console code page is UTF-8 when the build opts into it,
+// otherwise the system OEM code page.
+[[nodiscard]] inline std::uint32_t initial_console_code_page()
+{
+#ifdef COREHOST_DEFAULT_UTF8
+    return CP_UTF8;
+#elif defined(COREHOST_RUN_AS_UTF8)
+    wchar_t buffer[6]{};
+    DWORD size = sizeof(buffer);
+    const auto result = ::RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage",
+                                       L"OEMCP", RRF_RT_REG_SZ, nullptr, buffer, &size);
+    if (result != ERROR_SUCCESS || size < 2 || size > sizeof(buffer))
+    {
+        return CP_UTF8;
+    }
+    char narrow[6]{};
+    const auto length = size / sizeof(wchar_t) - 1;
+    for (std::size_t index = 0; index < length; ++index)
+    {
+        if (buffer[index] > 0xFF)
+        {
+            return CP_UTF8;
+        }
+        narrow[index] = static_cast<char>(buffer[index]);
+    }
+    const auto code_page = corehost::utility::parse_integer<UINT>(std::string_view{narrow, length});
+    return code_page.value_or(CP_UTF8);
+#else
+    return ::GetOEMCP();
+#endif
+}
+
+struct cursor_state
+{
+    std::uint32_t size{25};
+    // 光标形状与 profile 共用同一枚举（libconfig），避免两套枚举互相映射。
+    config::cursor_style style{config::cursor_style::beam};
+    bool visible{true};
+    bool blinking{true};
+    // DECSCUSR 0 表示“恢复终端 profile 的默认光标”，不能折叠成 block/bar。
+    bool default_shape{};
+};
+
+static_assert(sizeof(cursor_state) == 8);
+
+class tab_stop_table
+{
+  public:
+    void assign(interop::column_count columns, bool value);
+    void resize(interop::column_count columns, bool value);
+    [[nodiscard]] interop::column_count size() const noexcept;
+    [[nodiscard]] bool operator[](interop::column_count column) const noexcept;
+    void set(interop::column_count column, bool value) noexcept;
+    void clear() noexcept;
+
+  private:
+    utility::raw_byte_vector<std::uint8_t> values_;
+};
+
+enum class selection_mode : std::uint8_t
+{
+    block = 0,
+    line = 1,
+    text = 2,
+};
+
+struct selection_range
+{
+    bool active{};
+    selection_mode mode{selection_mode::block};
+    interop::column_count anchor_x{};
+    interop::virtual_row_index anchor_y{};
+    interop::column_count caret_x{};
+    interop::virtual_row_index caret_y{};
+
+    [[nodiscard]] bool contains(interop::column_count x, interop::virtual_row_index y) const noexcept;
+};
+
+static_assert(sizeof(selection_range) == 16);
+
+// DEC private modes are sparse but the valid range is 0..2047. This small
+// fixed bitset keeps the same range while avoiding std bitset's checked
+// narrow API on the per-input mouse_tracking() path.
+class private_mode_set
+{
+  public:
+    static constexpr std::size_t capacity = 2048;
+    static constexpr std::size_t word_bits = 64;
+    static constexpr std::size_t word_count = capacity / word_bits;
+
+    [[nodiscard]] bool test(std::size_t mode) const noexcept
+    {
+        assert(mode < capacity);
+        const auto mask = std::uint64_t{1} << (mode % word_bits);
+        return (words_[mode / word_bits] & mask) != 0;
+    }
+
+    // Returns true when the bit changed.
+    bool set(std::size_t mode, bool enabled) noexcept
+    {
+        assert(mode < capacity);
+        const auto mask = std::uint64_t{1} << (mode % word_bits);
+        auto &word = words_[mode / word_bits];
+        const auto previous = word;
+        if (enabled)
+            word |= mask;
+        else
+            word &= ~mask;
+        return ((previous & mask) != 0) != enabled;
+    }
+
+    // 1000/1002/1003 are all in the same bitmap word. Check them with one load
+    // on the input hot path instead of three independent test() calls.
+    [[nodiscard]] bool mouse_tracking() const noexcept
+    {
+        constexpr auto word_index = std::size_t{1000} / word_bits;
+        static_assert(std::size_t{1002} / word_bits == word_index);
+        static_assert(std::size_t{1003} / word_bits == word_index);
+        constexpr auto mask = (std::uint64_t{1} << (1000 % word_bits)) | (std::uint64_t{1} << (1002 % word_bits)) |
+                              (std::uint64_t{1} << (1003 % word_bits));
+        return (words_[word_index] & mask) != 0;
+    }
+
+  private:
+    std::array<std::uint64_t, word_count> words_{};
+};
+
+// Console-level state shared by VT and Console API paths. This deliberately
+// remains separate from page/cell storage: cursor, tabs, margins, selection and
+// search matches are screen state, not persistent cell content.
+class console_state
+{
+  public:
+    console_state(interop::column_count width, interop::row_count height);
+
+    void resize(interop::column_count width, interop::row_count height);
+
+    [[nodiscard]] cursor_state &cursor() noexcept
+    {
+        return cursor_;
+    }
+
+    [[nodiscard]] const cursor_state &cursor() const noexcept
+    {
+        return cursor_;
+    }
+
+    // DECSC/DECRC 需要同时保存光标位置与外观；位置由 screen_buffer 持有，
+    // 因此调用方把屏幕一起传进来。
+    void save_cursor(screen::screen_buffer &screen) noexcept;
+    [[nodiscard]] bool restore_cursor(screen::screen_buffer &screen) noexcept;
+    void save_alt_cursor(screen::screen_buffer &screen) noexcept;
+    [[nodiscard]] bool restore_alt_cursor(screen::screen_buffer &screen) noexcept;
+
+    bool wrap_at_eol{true};
+    bool insert_mode{false};
+    bool origin_mode{false};
+    bool dec_line_drawing_mode{false};
+    screen::cell_style default_style{screen::default_cell_style};
+    screen::cell_style plain_style{screen::default_cell_style};
+    screen::cell_hyperlink default_hyperlink{screen::no_cell_hyperlink};
+    std::uint16_t default_attributes{0x07};
+    std::uint16_t popup_attributes{0x07};
+
+    // Console-mode state kept platform-neutral; libinterop converts to WORD/DWORD.
+    std::uint32_t input_mode{};
+    std::uint32_t output_mode{};
+    std::uint32_t input_private_mode{};
+    std::uint32_t input_code_page{};
+    std::uint16_t language_id{0x0409};
+    std::uint32_t history_buffer_size{50};
+    std::uint32_t history_buffers{4};
+    std::uint32_t history_flags{};
+    struct alias_entry
+    {
+        utility::raw_u16string source;
+        utility::raw_u16string target;
+        utility::raw_u16string executable;
+    };
+    std::vector<alias_entry> aliases;
+    bizwen::deque<utility::raw_u16string> command_history;
+    std::size_t history_browse_index{no_history_selection};
+    utility::raw_u16string history_saved_input;
+    std::size_t command_history_limit{50};
+    std::uint32_t display_mode{};
+    bool line_drawing_charset{};
+    bool keypad_application{};
+    // 输出侧一次性增量（光标/标题/历史/私有模式…），由当前载体一帧一次取走。
+    output_state output;
+    bool has_read_input{};
+    // 最近一次上报给客户端的窗口尺寸；用于抑制重复的 window-buffer-size 事件。
+    interop::cell_extent last_window_size{};
+
+    bool win32_input_mode{true};
+    bool win32_input_changed{};
+    bool echo_line_feed{};
+    private_mode_set private_modes;
+    std::uint32_t output_code_page{};
+    std::uint32_t font_index{};
+    interop::font_extent font_size{8, 12};
+    std::uint32_t font_family{};
+    std::uint32_t font_weight{400};
+    utility::raw_u16string face_name{u"Consolas"};
+    std::array<std::uint32_t, 16> color_table{};
+    std::uint64_t bell_count{};
+    utility::raw_u16string title;
+    utility::raw_u16string original_title;
+    utility::raw_u16string selected_text_scratch_;
+    utility::raw_u16string selected_text_line_;
+    config::text_measurement measurement{config::text_measurement::console};
+    bool ambiguous_is_wide{false};
+    // sixel 图像 id 的分配计数器（S）；两个 applier 共用同一个，避免 id 冲突。
+    std::uint32_t next_sixel_image_id{1};
+
+    struct saved_cursor_state
+    {
+        screen::cell_style style{screen::default_cell_style};
+        bool valid{};
+    };
+
+    saved_cursor_state saved_cursor;
+    saved_cursor_state alt_saved_cursor;
+
+    [[nodiscard]] interop::row_count scroll_top() const noexcept
+    {
+        return scroll_top_;
+    }
+
+    [[nodiscard]] interop::row_count scroll_bottom() const noexcept
+    {
+        return scroll_bottom_;
+    }
+
+    // 尺寸来自 screen_buffer，这里只在设置滚动区时按需传入。
+    void set_scroll_region(interop::row_count top, interop::row_count bottom, interop::row_count height);
+    void reset_scroll_region(interop::row_count height) noexcept;
+    [[nodiscard]] bool in_scroll_region(interop::row_count y) const noexcept;
+
+    [[nodiscard]] tab_stop_table &tabs() noexcept
+    {
+        return tabs_;
+    }
+
+    [[nodiscard]] const tab_stop_table &tabs() const noexcept
+    {
+        return tabs_;
+    }
+
+    void reset_tab_stops(interop::column_count width);
+    [[nodiscard]] interop::column_count next_tab_stop(interop::column_count column) const noexcept;
+    [[nodiscard]] interop::column_count previous_tab_stop(interop::column_count column) const noexcept;
+
+    [[nodiscard]] const selection_range &selection() const noexcept
+    {
+        return selection_;
+    }
+
+    void set_selection(interop::column_count anchor_x, interop::virtual_row_index anchor_y,
+                       interop::column_count caret_x, interop::virtual_row_index caret_y, interop::column_count width,
+                       interop::row_count height) noexcept;
+    void set_selection(interop::column_count anchor_x, interop::virtual_row_index anchor_y,
+                       interop::column_count caret_x, interop::virtual_row_index caret_y, interop::column_count width,
+                       interop::row_count height, console::selection_mode mode) noexcept;
+    template <typename String>
+    void selected_text_into(const screen::screen_buffer &buffer, String &result);
+    void set_keypad_application(bool value) noexcept
+    {
+        if (keypad_application == value)
+        {
+            return;
+        }
+        keypad_application = value;
+    }
+
+    [[nodiscard]] bool mouse_tracking() const noexcept
+    {
+        return private_modes.mouse_tracking();
+    }
+
+    void set_private_mode(std::uint16_t mode, bool enabled)
+    {
+        if (mode >= private_mode_set::capacity)
+        {
+            return;
+        }
+        if (!private_modes.set(mode, enabled))
+        {
+            return;
+        }
+        output.private_modes_changed = true;
+    }
+
+    static constexpr std::size_t no_history_selection = static_cast<std::size_t>(-1);
+    void add_command(std::u16string_view command);
+    void reset_history_browse() noexcept
+    {
+        history_browse_index = no_history_selection;
+        history_saved_input.clear();
+    }
+
+    void break_history_browse() noexcept
+    {
+        if (history_browse_index != no_history_selection)
+        {
+            reset_history_browse();
+        }
+    }
+
+    template <typename String>
+    [[nodiscard]] bool browse_history_up(std::u16string_view current_input, String &selected)
+    {
+        if (command_history.empty())
+        {
+            return false;
+        }
+        if (history_browse_index == no_history_selection)
+        {
+            history_saved_input.assign(current_input);
+            history_browse_index = command_history.size() - 1;
+        }
+        else if (history_browse_index != 0)
+        {
+            --history_browse_index;
+        }
+        selected.assign(command_history[history_browse_index]);
+        return true;
+    }
+
+    template <typename String>
+    [[nodiscard]] bool browse_history_down(String &selected)
+    {
+        if (history_browse_index == no_history_selection)
+        {
+            return false;
+        }
+        if (history_browse_index + 1 < command_history.size())
+        {
+            ++history_browse_index;
+            selected.assign(command_history[history_browse_index]);
+        }
+        else
+        {
+            selected.assign(history_saved_input);
+            reset_history_browse();
+        }
+        return true;
+    }
+    void expunge_commands() noexcept
+    {
+        command_history.clear();
+    }
+
+    void set_command_limit(std::size_t limit)
+    {
+        command_history_limit = limit;
+        while (command_history.size() > limit)
+        {
+            command_history.pop_front();
+        }
+    }
+
+    void clear_selection() noexcept;
+    [[nodiscard]] bool has_selection() const noexcept;
+    [[nodiscard]] bool is_selected(interop::column_count x, interop::virtual_row_index y) const noexcept;
+
+  private:
+    cursor_state cursor_;
+    interop::row_count scroll_top_{};
+    interop::row_count scroll_bottom_{};
+    tab_stop_table tabs_;
+    selection_range selection_;
+};
+
+inline void tab_stop_table::assign(interop::column_count columns, bool value)
+{
+    values_.assign(columns, static_cast<std::uint8_t>(value ? 1 : 0));
+}
+
+inline void tab_stop_table::resize(interop::column_count columns, bool value)
+{
+    values_.resize(columns, static_cast<std::uint8_t>(value ? 1 : 0));
+}
+
+inline interop::column_count tab_stop_table::size() const noexcept
+{
+    return interop::to_column_count(values_.size());
+}
+
+inline bool tab_stop_table::operator[](interop::column_count column) const noexcept
+{
+    assert(column < values_.size());
+    return values_[column] != 0;
+}
+
+inline void tab_stop_table::set(interop::column_count column, bool value) noexcept
+{
+    assert(column < values_.size());
+    values_[column] = static_cast<std::uint8_t>(value ? 1 : 0);
+}
+
+inline void tab_stop_table::clear() noexcept
+{
+    std::fill(values_.begin(), values_.end(), std::uint8_t{0});
+}
+
+inline bool selection_range::contains(interop::column_count x, interop::virtual_row_index y) const noexcept
+{
+    if (!active)
+    {
+        return false;
+    }
+
+    const auto left = std::min(anchor_x, caret_x);
+    const auto right = std::max(anchor_x, caret_x);
+    const auto top = std::min(anchor_y, caret_y);
+    const auto bottom = std::max(anchor_y, caret_y);
+    if (mode == selection_mode::line)
+    {
+        return y >= top && y <= bottom;
+    }
+    if (mode == selection_mode::text)
+    {
+        const bool forward = anchor_y < caret_y || (anchor_y == caret_y && anchor_x <= caret_x);
+        const auto start_x = forward ? anchor_x : caret_x;
+        const auto end_x = forward ? caret_x : anchor_x;
+        if (top == bottom)
+        {
+            return y == top && x >= left && x <= right;
+        }
+        if (y == top)
+        {
+            return x >= start_x;
+        }
+        if (y == bottom)
+        {
+            return x <= end_x;
+        }
+        return y > top && y < bottom;
+    }
+    return x >= left && x <= right && y >= top && y <= bottom;
+}
+
+inline console_state::console_state(interop::column_count width, interop::row_count height)
+{
+    assert(width != 0 && height != 0);
+
+    input_code_page = initial_console_code_page();
+    output_code_page = input_code_page;
+    scroll_bottom_ = interop::to_row_count(height - 1);
+    input_mode = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0040;
+    input_private_mode = 0x0020 | 0x0040 | 0x0100;
+    output_mode = 0x0001 | 0x0002;
+    reset_tab_stops(width);
+}
+
+inline void console_state::resize(interop::column_count width, interop::row_count height)
+{
+    assert(width != 0 && height != 0);
+
+    tabs_.resize(width, false);
+    reset_scroll_region(height);
+    clear_selection();
+}
+
+inline void console_state::save_cursor(screen::screen_buffer &screen) noexcept
+{
+    saved_cursor.valid = true;
+    saved_cursor.style = default_style;
+    screen.save_cursor();
+}
+
+inline bool console_state::restore_cursor(screen::screen_buffer &screen) noexcept
+{
+    if (!saved_cursor.valid || !screen.restore_cursor())
+    {
+        return false;
+    }
+    output.cursor_changed = true;
+    default_style = saved_cursor.style;
+    return true;
+}
+inline void console_state::save_alt_cursor(screen::screen_buffer &screen) noexcept
+{
+    alt_saved_cursor.valid = true;
+    alt_saved_cursor.style = default_style;
+    screen.save_alternate_cursor();
+}
+
+inline bool console_state::restore_alt_cursor(screen::screen_buffer &screen) noexcept
+{
+    if (!alt_saved_cursor.valid)
+    {
+        return false;
+    }
+    const bool keep_default_shape = cursor_.default_shape;
+    if (!screen.restore_alternate_cursor())
+    {
+        return false;
+    }
+    output.cursor_changed = true;
+    default_style = alt_saved_cursor.style;
+    if (keep_default_shape)
+    {
+        // DECSCUSR 0 restores the host terminal's profile cursor. It is a
+        // global terminal state and must survive the alternate-buffer switch
+        // that edit.exe performs after emitting "0 q".
+        cursor_.default_shape = true;
+        output.cursor_attributes_changed = true;
+        output.cursor_changed = true;
+    }
+    return true;
+}
+
+inline void console_state::set_scroll_region(interop::row_count top, interop::row_count bottom,
+                                             interop::row_count height)
+{
+    assert(top < height && bottom < height && top <= bottom);
+
+    scroll_top_ = top;
+    scroll_bottom_ = bottom;
+}
+
+inline void console_state::reset_scroll_region(interop::row_count height) noexcept
+{
+    assert(height != 0);
+    scroll_top_ = 0;
+    scroll_bottom_ = interop::to_row_count(height - 1);
+}
+
+inline bool console_state::in_scroll_region(interop::row_count y) const noexcept
+{
+    return y >= scroll_top_ && y <= scroll_bottom_;
+}
+
+inline void console_state::reset_tab_stops(interop::column_count width)
+{
+    tabs_.assign(width, false);
+    for (std::size_t column = 0; column < width; column += 8)
+    {
+        tabs_.set(interop::to_column_count(column), true);
+    }
+}
+
+inline interop::column_count console_state::next_tab_stop(interop::column_count column) const noexcept
+{
+    for (auto next = static_cast<std::size_t>(column) + 1; next < tabs_.size(); ++next)
+    {
+        if (tabs_[interop::to_column_count(next)])
+        {
+            return interop::to_column_count(next);
+        }
+    }
+    return column;
+}
+
+inline interop::column_count console_state::previous_tab_stop(interop::column_count column) const noexcept
+{
+    for (auto next = std::min<std::size_t>(column, tabs_.size()); next > 0; --next)
+    {
+        if (tabs_[interop::to_column_count(next - 1)])
+        {
+            return interop::to_column_count(next - 1);
+        }
+    }
+    return 0;
+}
+
+inline void console_state::set_selection(interop::column_count anchor_x, interop::virtual_row_index anchor_y,
+                                         interop::column_count caret_x, interop::virtual_row_index caret_y,
+                                         interop::column_count width, interop::row_count height) noexcept
+{
+    set_selection(anchor_x, anchor_y, caret_x, caret_y, width, height, selection_mode::block);
+}
+
+inline void console_state::set_selection(interop::column_count anchor_x, interop::virtual_row_index anchor_y,
+                                         interop::column_count caret_x, interop::virtual_row_index caret_y,
+                                         interop::column_count width, interop::row_count height,
+                                         selection_mode mode) noexcept
+{
+    selection_.active = true;
+    selection_.mode = mode;
+    selection_.anchor_x = std::min<interop::column_count>(anchor_x, width - 1);
+    selection_.anchor_y = std::min<interop::virtual_row_index>(anchor_y, height - 1);
+    selection_.caret_x = std::min<interop::column_count>(caret_x, width - 1);
+    selection_.caret_y = std::min<interop::virtual_row_index>(caret_y, height - 1);
+}
+
+template <typename String>
+inline void selection_text_into(const screen::screen_buffer &buffer, const selection_range &range, String &result)
+{
+    result.clear();
+    if (!range.active)
+    {
+        return;
+    }
+
+    const auto left = std::min(range.anchor_x, range.caret_x);
+    const auto right = std::max(range.anchor_x, range.caret_x);
+    const auto top = std::min(range.anchor_y, range.caret_y);
+    const auto bottom = std::max(range.anchor_y, range.caret_y);
+    const bool forward =
+        range.anchor_y < range.caret_y || (range.anchor_y == range.caret_y && range.anchor_x <= range.caret_x);
+    const auto start_x = forward ? range.anchor_x : range.caret_x;
+    const auto end_x = forward ? range.caret_x : range.anchor_x;
+
+    String scratch;
+    String line;
+    for (auto y = top; y <= bottom; ++y)
+    {
+        if (y >= buffer.virtual_height())
+        {
+            break;
+        }
+        if (range.mode == selection_mode::line)
+        {
+            buffer.virtual_line_text_into(y, scratch);
+        }
+        else if (range.mode == selection_mode::text)
+        {
+            auto begin = std::size_t{0};
+            auto end = buffer.width();
+            if (top == bottom)
+            {
+                begin = left;
+                end = std::min<std::size_t>(static_cast<std::size_t>(right) + 1, buffer.width());
+            }
+            else if (y == top)
+            {
+                begin = std::min<std::size_t>(start_x, buffer.width());
+            }
+            else if (y == bottom)
+            {
+                end = std::min<std::size_t>(static_cast<std::size_t>(end_x) + 1, buffer.width());
+            }
+
+            line.clear();
+            for (auto x = begin; x < end; ++x)
+            {
+                if (!buffer.virtual_is_trailing(x, y))
+                {
+                    buffer.virtual_glyph_at_into(x, y, scratch);
+                    line.append(scratch);
+                }
+            }
+            scratch = std::move(line);
+        }
+        else
+        {
+            for (auto x = left; x <= right && x < buffer.width(); ++x)
+            {
+                if (!buffer.virtual_is_trailing(x, y))
+                {
+                    buffer.virtual_glyph_at_into(x, y, scratch);
+                    result.append(scratch);
+                }
+            }
+            if (y != bottom)
+            {
+                result.push_back(u'\n');
+            }
+            continue;
+        }
+        while (!scratch.empty() && scratch.back() == u' ')
+        {
+            scratch.pop_back();
+        }
+        result.append(scratch);
+        if (y != bottom)
+        {
+            result.push_back(u'\n');
+        }
+    }
+}
+
+template <typename String>
+inline void console_state::selected_text_into(const screen::screen_buffer &buffer, String &result)
+{
+    // console_state 的 selection_ 是可见行坐标；虚拟选区从历史行 0 起算。
+    auto range = selection_;
+    const auto history = static_cast<interop::virtual_row_index>(buffer.history_size());
+    range.anchor_y += history;
+    range.caret_y += history;
+    selection_text_into(buffer, range, result);
+}
+
+inline void console_state::add_command(std::u16string_view command)
+{
+    if (command.empty())
+    {
+        return;
+    }
+    command_history.emplace_back(command);
+    if (command_history.size() > command_history_limit)
+    {
+        command_history.pop_front();
+    }
+}
+
+inline void console_state::clear_selection() noexcept
+{
+    selection_ = {};
+}
+
+inline bool console_state::has_selection() const noexcept
+{
+    return selection_.active;
+}
+
+inline bool console_state::is_selected(interop::column_count x, interop::virtual_row_index y) const noexcept
+{
+    return selection_.contains(x, y);
+}
+
+} // namespace corehost::console

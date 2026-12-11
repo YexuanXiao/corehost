@@ -129,7 +129,7 @@ class pty_reader
 class conpty_session
 {
   public:
-    explicit conpty_session(std::wstring child_command = L"cmd.exe /d /q")
+    explicit conpty_session(std::u16string child_command = u"cmd.exe /d /q")
     {
         SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
 
@@ -163,7 +163,7 @@ class conpty_session
 
     ~conpty_session()
     {
-        stop();
+        stop_and_join();
     }
 
     void write(std::string_view bytes)
@@ -244,7 +244,7 @@ class conpty_session
         return _reader->wait_for_after(marker, minimum_offset, timeout);
     }
 
-    void stop()
+    void stop_and_join()
     {
         if (_stopped)
             return;
@@ -280,13 +280,9 @@ class conpty_session
     }
 
   private:
-    void start_child(std::wstring command)
+    void start_child(std::u16string command)
     {
-        console::proc_thread_attribute_list attributes;
-        if (const HRESULT hr = attributes.initialize(1); FAILED(hr))
-        {
-            print_and_abort("InitializeProcThreadAttributeList failed: 0x%08lx\n", static_cast<unsigned long>(hr));
-        }
+        win32::proc_thread_attribute_list<1> attributes;
         if (!::UpdateProcThreadAttribute(attributes.get(), 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, _hpc, sizeof(_hpc),
                                          nullptr, nullptr))
         {
@@ -299,7 +295,7 @@ class conpty_session
         startup.lpAttributeList = attributes.get();
 
         PROCESS_INFORMATION pi{};
-        if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE,
+        if (!::CreateProcessW(nullptr, reinterpret_cast<wchar_t *>(command.data()), nullptr, nullptr, FALSE,
                               EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr,
                               &startup.StartupInfo, &pi))
         {

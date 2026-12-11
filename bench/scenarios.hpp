@@ -89,9 +89,9 @@ inline std::vector<scenario_result> run_worker_bench(std::string host_label, std
 
         if (should_run_scenario(scenario_filter, "long-line-three-vt-output"))
         {
-            append_worker_sample(results,
-                                 run_long_line_three_vt_output(host_label, "long-line-three-vt-output",
-                                                               16ull * 1024ull * 1024ull, std::chrono::seconds{10}));
+            append_worker_sample(results, run_long_line_three_vt_output(host_label, "long-line-three-vt-output",
+                                                                        16ull * 1024ull * 1024ull,
+                                                                        scenario_timeout(std::chrono::seconds{120})));
         }
 
         if (should_run_scenario(scenario_filter, "powershell-type-realistic-build-output"))

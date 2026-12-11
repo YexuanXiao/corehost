@@ -108,7 +108,7 @@ namespace corehost::defterm
     return true;
 }
 
-[[nodiscard]] inline std::wstring query_process_command_line(DWORD pid) noexcept
+[[nodiscard]] inline std::u16string query_process_command_line(DWORD pid) noexcept
 {
     // pid 来自 ConDrv 的 CONNECT 描述符。查询失败时返回空字符串，
     // 通知仍可显示 UAC 阻止原因，不把进程查询失败升级为会话错误。

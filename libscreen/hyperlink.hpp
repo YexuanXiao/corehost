@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cell.hpp"
-#include "raw_buffer.hpp"
+#include "utility/raw_buffer.hpp"
 
 #include <cassert>
 #include <cstddef>
@@ -17,13 +17,13 @@
 namespace corehost::screen
 {
 
-struct hyperlink final
+struct hyperlink
 {
-    vtparser::raw_u16string uri;
-    vtparser::raw_u16string id;
+    utility::raw_u16string uri;
+    utility::raw_u16string id;
 };
 
-class hyperlink_table final
+class hyperlink_table
 {
   public:
     [[nodiscard]] cell_hyperlink intern(std::u16string_view uri, std::u16string_view id = {})
@@ -46,7 +46,7 @@ class hyperlink_table final
         assert(links_.size() <= max_id);
 
         const auto value = static_cast<cell_hyperlink>(links_.size());
-        links_.push_back(hyperlink{vtparser::raw_u16string{uri}, vtparser::raw_u16string{id}});
+        links_.push_back(hyperlink{utility::raw_u16string{uri}, utility::raw_u16string{id}});
         ids_.emplace(key_scratch_, value);
         return value;
     }
@@ -65,8 +65,8 @@ class hyperlink_table final
 
   private:
     std::vector<hyperlink> links_{{}};
-    std::flat_map<vtparser::raw_u16string, cell_hyperlink> ids_;
-    vtparser::raw_u16string key_scratch_;
+    std::flat_map<utility::raw_u16string, cell_hyperlink> ids_;
+    utility::raw_u16string key_scratch_;
 };
 
 } // namespace corehost::screen

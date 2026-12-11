@@ -21,6 +21,8 @@ endif()
 
 corehost_configure_compiler()
 
+option(BUILD_TESTS "Build test targets" ON)
+
 add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 
 option(COREHOST_DISABLE_LOG "Disable CoreHost logging" ON)
@@ -38,7 +40,6 @@ add_compile_definitions($<$<BOOL:${COREHOST_ANSI_OPT}>:COREHOST_ANSI_OPT>)
 option(COREHOST_DEFAULT_UTF8 "Make UTF-8 the default console code page and make UTF-8 as corehost's active code page" ON)
 option(COREHOST_RUN_AS_UTF8 "Make UTF-8 as corehost's active code page" ON)
 
-# ── 版本 ──────────────────────────────────────────────────
 # COREHOST_VERSION 决定 corehost/version.h 中的宏，version.h 又决定
 # corehost.rc 的资源版本。格式为点分隔的数字（如 1.2.3.4）；不足四段
 # 时缺失段按 0 处理。
@@ -53,63 +54,44 @@ list(GET _version_parts 2 COREHOST_VERSION_PATCH)
 list(GET _version_parts 3 COREHOST_VERSION_BUILD)
 unset(_version_parts)
 
-# ── 统一输出目录：所有目标输出到 build/$<CONFIG>/ ──
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/$<CONFIG>)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY  ${CMAKE_BINARY_DIR}/$<CONFIG>)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY  ${CMAKE_BINARY_DIR}/$<CONFIG>)
 
-# ═══════════════════════════════════════════════════════════════
-# 子项目 — 按依赖顺序
-# ═══════════════════════════════════════════════════════════════
+include(Maintenance)
 
-# ── libunicode (UTF 转换 + Unicode 属性) ─────────────
+# Project-local cross-directory includes are written with their source-tree
+# prefix (for example "libconfig/config.hpp"), never as an ambiguous basename.
+include_directories(${CMAKE_SOURCE_DIR})
+
 add_subdirectory(third_parties/libunicode)
-
-# ── proxy (conhost_proxy.dll + 头文件) ───────────────
 add_subdirectory(proxy)
-
-# ── common (核心基础设施: os/ntapi/win32/com/utility) ──
 add_subdirectory(common)
-
-# ── libinterop (ABI-compatible Win32 console types) ───
 add_subdirectory(libinterop)
-
-# ── libcoreio (ConDrv IO primitives) ──────────────────
 add_subdirectory(libcoreio)
-
-# ── libvtparser (platform-neutral VT parser) ─────────
 add_subdirectory(libvtparser)
-
-# ── libscreen (16-byte cell 屏幕缓冲区参考实现) ────────
 add_subdirectory(libscreen)
 add_subdirectory(libscreen/bench)
-
-# ── libconsole (console state, input queues, API operations) ─
-add_subdirectory(libconsole)
-
-# ── libvtstate (parser messages -> libscreen state + serializer) ──
+add_subdirectory(libconfig)
+add_subdirectory(libconsolestate)
+add_subdirectory(libuisixel)
 add_subdirectory(libvtstate)
-
-# ── libpseudowindow (shared hidden console window) ─────
+add_subdirectory(libconsole)
 add_subdirectory(libpseudowindow)
-
-# ── libcorepty (new modular host assembly) ───────────
+add_subdirectory(libd3d12ui)
+add_subdirectory(libcoreui)
+add_subdirectory(libime)
+add_subdirectory(libscrollbar)
+add_subdirectory(libcorewindow)
+add_subdirectory(libuitext)
 add_subdirectory(libcorepty)
-
-# ── corehost (sole host executable, includes defterm) ─
 add_subdirectory(corehost)
-
-# ── libconpty (ConPTY 静态库 + DLL) ──────────────────
+add_subdirectory(msix)
 add_subdirectory(libconpty)
-
-# ── bench (ConPTY 性能测试工具) ───────────────────────
 add_subdirectory(bench)
+add_subdirectory(tools)
 
-# Current corepty tests only; legacy corehost/libcorepty1 tests were removed.
-enable_testing()
-add_subdirectory(libcorepty/tests)
-add_subdirectory(libconsole/tests)
-add_subdirectory(libcoreio/tests)
-add_subdirectory(libscreen/tests)
-add_subdirectory(libvtparser/tests)
-add_subdirectory(libvtstate/tests)
+if(BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

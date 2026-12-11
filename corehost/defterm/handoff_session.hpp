@@ -10,8 +10,10 @@
 
 #include <IConsoleHandoff.h>
 
+#include <cassert>
+
 #include "signal.hpp"
-#include "condrv_io.hpp"
+#include "libcoreio/condrv_io.hpp"
 #include "utility/log.hpp"
 #include "win32/error.hpp"
 #include "win32/event.hpp"
@@ -22,9 +24,7 @@
 namespace corehost::defterm
 {
 
-namespace condrv_io = corehost::coreio;
-
-[[nodiscard]] inline CONSOLE_PORTABLE_ATTACH_MSG make_portable_attach_msg(const condrv_io::io_msg &msg) noexcept
+[[nodiscard]] inline CONSOLE_PORTABLE_ATTACH_MSG make_portable_attach_msg(const coreio::io_msg &msg) noexcept
 {
     // CONSOLE_PORTABLE_ATTACH_MSG 是默认终端 COM 协议可跨进程传输的
     // CD_IO_DESCRIPTOR 子集。它不包含 CONNECT body，因此标题/showWindow
@@ -53,7 +53,7 @@ namespace condrv_io = corehost::coreio;
     auto corehost_process = win32::duplicate_self();
 
     // terminal_process 由 COM 调用返回；有效时等待终端进程退出。
-    win32::event terminal_process;
+    win32::handle terminal_process;
 
     LOG("calling EstablishHandoff server=%p event=%p signalWrite=%p self=%p id=%08lx:%08lx pid=%lu", server.get(),
         input_event.get(), signal_write.get(), corehost_process.get(), portable_msg.IdHighPart, portable_msg.IdLowPart,
@@ -65,17 +65,20 @@ namespace condrv_io = corehost::coreio;
     if (win32::failed(static_cast<win32::hresult>(hr)))
         return false;
 
+    // A successful EstablishHandoff must return the terminal process handle.
+    assert(terminal_process.valid());
+
     signal_write.clear();
     corehost_process.clear();
 
     // Ctrl+C/Break/Close 由信号线程阻塞读取并转发到 CSRSS；管道断开时置位
-    // signals_closed。主线程只在 {终端进程, signals_closed} 上无限等待。
-    win32::event signals_closed{win32::create_tag, /*manual_reset=*/true, /*initial=*/false};
-    console_control_thread signal_thread{signal_read.view(), signals_closed.view()};
+    // signals_closed_event。主线程只在 {终端进程, signals_closed_event} 上无限等待。
+    win32::event signals_closed_event{win32::create_tag, /*manual_reset=*/true, /*initial=*/false};
+    console_control_thread signal_thread{signal_read.view(), signals_closed_event.view()};
     LOG("signal pipe bound to handoff signal thread pipe=%p", signal_read.get());
     signal_thread.start();
 
-    const auto wait = win32::wait_any(terminal_process, signals_closed, INFINITE);
+    const auto wait = win32::wait_any(terminal_process, signals_closed_event, INFINITE);
     if (wait.abandoned())
         LOG("terminal handoff wait abandoned");
     else if (wait.index == 0)

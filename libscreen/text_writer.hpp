@@ -4,6 +4,7 @@
 #include <libunicode/codepoint_properties.h>
 #include <libunicode/grapheme_segmenter.h>
 #include <libunicode/width.h>
+#include <text_measurement.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -19,55 +20,6 @@
 
 namespace corehost::screen
 {
-
-// True when every UTF-16 unit is printable ASCII. One word covers four units;
-// the caller can skip grapheme segmentation for ordinary text.
-[[nodiscard]] inline bool all_printable_ascii(std::u16string_view text) noexcept
-{
-    constexpr std::uint64_t high = 0x8000800080008000ull;
-    constexpr std::uint64_t low = 0x0020002000200020ull;
-    constexpr std::uint64_t del = 0x007F007F007F007Full;
-    constexpr std::uint64_t one = 0x0001000100010001ull;
-    constexpr std::uint64_t non_ascii = 0xFF80FF80FF80FF80ull;
-
-    const auto text_size = text.size();
-    std::size_t offset = 0;
-    while (offset + 4 <= text_size)
-    {
-        std::uint64_t word = 0;
-        std::memcpy(&word, text.data() + offset, sizeof(word));
-
-        const auto below_low = ~(((word | high) - low)) & high;
-        const auto is_del = word ^ del;
-        const auto at_del = ~((is_del | high) - one) & ~is_del & high;
-        const auto invalid = below_low | at_del | (word & non_ascii);
-        if (invalid != 0)
-        {
-            return false;
-        }
-        offset += 4;
-    }
-
-    while (offset < text_size)
-    {
-        const auto ch = text[offset];
-        if (ch < 0x20 || ch >= 0x7F)
-        {
-            return false;
-        }
-        ++offset;
-    }
-    return true;
-}
-
-// Matches corehost::conpty::text_measurement_mode.
-enum class text_measurement
-{
-    console = 0,
-    graphemes,
-    wcswidth,
-};
-
 [[nodiscard]] constexpr int console_width(char32_t value) noexcept
 {
     if (value < 0x20 || value == 0x7F || value == 0x00AD)
@@ -135,34 +87,34 @@ enum class text_measurement
     return unicode_width(value, ambiguous_is_wide);
 }
 
-[[nodiscard]] inline int codepoint_width_for(text_measurement measurement, char32_t value,
+[[nodiscard]] inline int codepoint_width_for(config::text_measurement measurement, char32_t value,
                                              bool ambiguous_is_wide = false) noexcept
 {
     switch (measurement)
     {
-    case text_measurement::console:
+    case config::text_measurement::console:
         return console_codepoint_width(value);
-    case text_measurement::graphemes:
+    case config::text_measurement::graphemes:
         return grapheme_codepoint_width(value, ambiguous_is_wide);
-    case text_measurement::wcswidth:
+    case config::text_measurement::wcswidth:
         return wcswidth_codepoint_width(value, ambiguous_is_wide);
     }
     return 0;
 }
 
-template <text_measurement Mode, bool AmbiguousIsWide = false>
+template <config::text_measurement Mode, bool AmbiguousIsWide = false>
 [[nodiscard]] inline int codepoint_width(char32_t value) noexcept
 {
     return codepoint_width_for(Mode, value, AmbiguousIsWide);
 }
 
-template <text_measurement Mode, bool AmbiguousIsWide = false>
+template <config::text_measurement Mode, bool AmbiguousIsWide = false>
 [[nodiscard]] inline int char_width_for_mode(char32_t value) noexcept
 {
     return codepoint_width<Mode, AmbiguousIsWide>(value);
 }
 
-struct codepoint_result final
+struct codepoint_result
 {
     char32_t value{};
     std::size_t units{};
@@ -185,7 +137,13 @@ template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel>
         {
             return codepoint_result{U'\uFFFD', 1};
         }
-        buffer[1] = *iterator++;
+        const auto second = static_cast<std::uint32_t>(*iterator);
+        if (second < 0xDC00 || second > 0xDFFF)
+        {
+            return codepoint_result{U'\uFFFD', 1};
+        }
+        buffer[1] = static_cast<char16_t>(second);
+        ++iterator;
         units = 2;
     }
     else if (first >= 0xDC00 && first <= 0xDFFF)
@@ -214,40 +172,14 @@ template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel>
     return codepoint_result{decoded.value, static_cast<std::size_t>(iterator - start)};
 }
 
-template <std::output_iterator<char16_t> Output>
-[[nodiscard]] Output to_u16(char32_t codepoint, Output output)
-{
-    return unicode::encoder<char16_t>{}(codepoint, output);
-}
-
-template <std::ranges::input_range Range, std::output_iterator<char32_t> Output>
-    requires std::same_as<std::remove_cvref_t<std::ranges::range_value_t<Range>>, char16_t>
-[[nodiscard]] Output to_u32(Range &&text, Output output)
-{
-    auto iterator = std::ranges::begin(text);
-    const auto end = std::ranges::end(text);
-    while (iterator != end)
-    {
-        const auto decoded = next_codepoint(iterator, end);
-        *output++ = decoded.value;
-    }
-    return output;
-}
-
-template <std::output_iterator<char32_t> Output>
-[[nodiscard]] Output to_u32(std::u32string_view text, Output output)
-{
-    return std::copy(text.begin(), text.end(), output);
-}
-
-struct grapheme_cluster final
+struct grapheme_cluster
 {
     std::span<const char16_t> text;
     int width{};
 };
 
-template <text_measurement Mode, bool AmbiguousIsWide = false>
-class grapheme_iterator final
+template <config::text_measurement Mode, bool AmbiguousIsWide = false>
+class grapheme_iterator
 {
   public:
     using iterator_concept = std::forward_iterator_tag;
@@ -288,7 +220,7 @@ class grapheme_iterator final
     }
 
   private:
-    struct scan_result final
+    struct scan_result
     {
         std::size_t end{};
         int width{};
@@ -305,10 +237,30 @@ class grapheme_iterator final
         const auto first = next_codepoint(text_, cursor);
         const auto text_size = text_.size();
         cursor += first.units;
+        auto width = first.value == 0xFE0F ? 2 : codepoint_width<Mode, AmbiguousIsWide>(first.value);
+
+        // GCB=Other 的码点不会和另一个 GCB=Other/非扩展象形文字的码点组合。
+        // 这是绝大多数正文（拉丁、CJK、标点、空格）的形态，直接判定为单码点
+        // cluster，跳过 grapheme state machine；组合符/emoji/ZWJ 仍走通用路径。
+        const auto first_properties = unicode::codepoint_properties::get(first.value);
+        if (first_properties.grapheme_cluster_break == unicode::Grapheme_Cluster_Break::Other &&
+            !first_properties.is_extended_pictographic())
+        {
+            if (cursor >= text_size)
+            {
+                return scan_result{cursor, width > 2 ? 2 : width};
+            }
+            const auto next = next_codepoint(text_, cursor);
+            const auto next_properties = unicode::codepoint_properties::get(next.value);
+            if (next_properties.grapheme_cluster_break == unicode::Grapheme_Cluster_Break::Other &&
+                !next_properties.is_extended_pictographic())
+            {
+                return scan_result{cursor, width > 2 ? 2 : width};
+            }
+        }
 
         unicode::grapheme_segmenter_state state{};
         unicode::grapheme_process_init(first.value, state);
-        auto width = first.value == 0xFE0F ? 2 : codepoint_width<Mode, AmbiguousIsWide>(first.value);
 
         while (cursor < text_size)
         {
@@ -328,8 +280,8 @@ class grapheme_iterator final
     std::size_t offset_{};
 };
 
-template <text_measurement Mode, bool AmbiguousIsWide = false>
-class grapheme_range final
+template <config::text_measurement Mode, bool AmbiguousIsWide = false>
+class grapheme_range
 {
   public:
     explicit grapheme_range(std::u16string_view text) noexcept : text_{text}
@@ -353,7 +305,7 @@ class grapheme_range final
 [[nodiscard]] inline int console_glyph_width(std::u16string_view glyph) noexcept
 {
     int width = 0;
-    for (const auto cluster : grapheme_range<text_measurement::console>{glyph})
+    for (const auto cluster : grapheme_range<config::text_measurement::console>{glyph})
         width += cluster.width;
     return width;
 }
@@ -363,12 +315,12 @@ class grapheme_range final
     int total = 0;
     if (ambiguous_is_wide)
     {
-        for (const auto cluster : grapheme_range<text_measurement::graphemes, true>{glyph})
+        for (const auto cluster : grapheme_range<config::text_measurement::graphemes, true>{glyph})
             total += cluster.width;
     }
     else
     {
-        for (const auto cluster : grapheme_range<text_measurement::graphemes, false>{glyph})
+        for (const auto cluster : grapheme_range<config::text_measurement::graphemes, false>{glyph})
             total += cluster.width;
     }
     return total;
@@ -388,12 +340,12 @@ class grapheme_range final
     return width;
 }
 
-template <text_measurement Mode, bool AmbiguousIsWide = false>
+template <config::text_measurement Mode, bool AmbiguousIsWide = false>
 [[nodiscard]] inline int glyph_width(std::u16string_view glyph) noexcept
 {
-    if constexpr (Mode == text_measurement::console)
+    if constexpr (Mode == config::text_measurement::console)
         return console_glyph_width(glyph);
-    else if constexpr (Mode == text_measurement::graphemes)
+    else if constexpr (Mode == config::text_measurement::graphemes)
         return grapheme_glyph_width(glyph, AmbiguousIsWide);
     else
         return wcswidth_glyph_width(glyph, AmbiguousIsWide);
@@ -406,7 +358,7 @@ template <std::ranges::contiguous_range Range>
 {
     const std::u16string_view view{std::ranges::data(text), std::ranges::size(text)};
     int total = 0;
-    for (const auto cluster : grapheme_range<text_measurement::console>{view})
+    for (const auto cluster : grapheme_range<config::text_measurement::console>{view})
         total += cluster.width;
     return total;
 }
@@ -465,34 +417,34 @@ template <std::ranges::input_range Range>
     return total;
 }
 
-[[nodiscard]] inline int text_width_for(text_measurement measurement, std::u16string_view text,
+[[nodiscard]] inline int text_width_for(config::text_measurement measurement, std::u16string_view text,
                                         bool ambiguous_is_wide = false) noexcept
 {
     switch (measurement)
     {
-    case text_measurement::console:
+    case config::text_measurement::console:
         return console_text_width(text);
-    case text_measurement::graphemes:
+    case config::text_measurement::graphemes:
         return grapheme_text_width(text, ambiguous_is_wide);
-    case text_measurement::wcswidth:
+    case config::text_measurement::wcswidth:
         return wcswidth_text_width(text, ambiguous_is_wide);
     }
     return 0;
 }
 
-template <text_measurement Mode, bool AmbiguousIsWide = false, std::ranges::input_range Range>
+template <config::text_measurement Mode, bool AmbiguousIsWide = false, std::ranges::input_range Range>
     requires std::same_as<std::remove_cvref_t<std::ranges::range_value_t<Range>>, char16_t>
 [[nodiscard]] inline int text_width(Range &&text) noexcept
 {
-    if constexpr (Mode == text_measurement::console)
+    if constexpr (Mode == config::text_measurement::console)
         return console_text_width(text);
-    else if constexpr (Mode == text_measurement::graphemes)
+    else if constexpr (Mode == config::text_measurement::graphemes)
         return grapheme_text_width(text, AmbiguousIsWide);
     else
         return wcswidth_text_width(text, AmbiguousIsWide);
 }
 
-template <text_measurement Mode, bool AmbiguousIsWide = false>
+template <config::text_measurement Mode, bool AmbiguousIsWide = false>
 [[nodiscard]] inline int text_width(std::u16string_view text) noexcept
 {
     return text_width<Mode, AmbiguousIsWide>(std::views::all(text));

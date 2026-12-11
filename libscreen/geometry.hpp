@@ -1,30 +1,21 @@
 #pragma once
 
-#include "win32_types.hpp"
+#include "libinterop/cell_geometry.hpp"
+#include "libinterop/win32_types.hpp"
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 
 namespace corehost::screen
 {
 
-struct coord final
+struct coord
 {
     std::int32_t x{};
     std::int32_t y{};
 
     friend constexpr bool operator==(const coord &, const coord &) noexcept = default;
-};
-
-// Inclusive buffer coordinates, matching Win32 SMALL_RECT semantics.
-struct rect final
-{
-    std::int32_t left{};
-    std::int32_t top{};
-    std::int32_t right{};
-    std::int32_t bottom{};
-
-    friend constexpr bool operator==(const rect &, const rect &) noexcept = default;
 };
 
 [[nodiscard]] inline coord from_win32(interop::win32::coord value) noexcept
@@ -37,141 +28,135 @@ struct rect final
     return interop::win32::coord{static_cast<std::int16_t>(value.x), static_cast<std::int16_t>(value.y)};
 }
 
-[[nodiscard]] inline rect from_win32(interop::win32::small_rect value) noexcept
+[[nodiscard]] inline interop::cell_rect from_win32(interop::win32::small_rect value) noexcept
 {
-    return rect{value.left, value.top, value.right, value.bottom};
+    return interop::from_console_rect(value);
 }
 
-[[nodiscard]] inline interop::win32::small_rect to_win32(rect value) noexcept
+[[nodiscard]] inline interop::win32::small_rect to_win32(interop::cell_rect value) noexcept
 {
-    return interop::win32::small_rect{
-        static_cast<std::int16_t>(value.left),
-        static_cast<std::int16_t>(value.top),
-        static_cast<std::int16_t>(value.right),
-        static_cast<std::int16_t>(value.bottom),
-    };
+    return interop::to_console_rect(value);
 }
-
-class viewport final
+class viewport
 {
   public:
     viewport() noexcept
     {
-        reset_to_buffer(coord{1, 1});
+        reset_to_buffer(interop::cell_extent{1, 1});
     }
 
-    explicit viewport(coord buffer_size) noexcept
+    explicit viewport(interop::cell_extent buffer_size) noexcept
     {
         reset_to_buffer(buffer_size);
     }
 
-    [[nodiscard]] rect bounds() const noexcept
+    [[nodiscard]] interop::cell_rect bounds() const noexcept
     {
         return bounds_;
     }
 
     [[nodiscard]] coord origin() const noexcept
     {
-        return coord{bounds_.left, bounds_.top};
+        return coord{bounds_.x, bounds_.y};
     }
 
-    [[nodiscard]] coord size() const noexcept
+    [[nodiscard]] interop::cell_extent size() const noexcept
     {
-        return coord{bounds_.right - bounds_.left + 1, bounds_.bottom - bounds_.top + 1};
+        return {bounds_.width, bounds_.height};
     }
 
     [[nodiscard]] bool contains(coord value) const noexcept
     {
-        return value.x >= bounds_.left && value.x <= bounds_.right && value.y >= bounds_.top &&
-               value.y <= bounds_.bottom;
+        return value.x >= bounds_.x && value.x < static_cast<std::int32_t>(bounds_.x) + bounds_.width &&
+               value.y >= bounds_.y && value.y < static_cast<std::int32_t>(bounds_.y) + bounds_.height;
     }
 
     [[nodiscard]] coord relative(coord buffer_position) const noexcept
     {
-        return coord{buffer_position.x - bounds_.left, buffer_position.y - bounds_.top};
+        return coord{buffer_position.x - bounds_.x, buffer_position.y - bounds_.y};
     }
 
     [[nodiscard]] coord absolute(coord relative_position) const noexcept
     {
-        return coord{bounds_.left + relative_position.x, bounds_.top + relative_position.y};
+        return coord{bounds_.x + relative_position.x, bounds_.y + relative_position.y};
     }
 
-    [[nodiscard]] rect relative_rect(rect buffer_rect) const noexcept
-    {
-        return rect{buffer_rect.left - bounds_.left, buffer_rect.top - bounds_.top, buffer_rect.right - bounds_.left,
-                    buffer_rect.bottom - bounds_.top};
-    }
-
-    [[nodiscard]] bool set_rect(rect requested, coord buffer_size) noexcept
+    [[nodiscard]] bool set_rect(interop::cell_rect requested, interop::cell_extent buffer_size) noexcept
     {
         const auto old = bounds_;
-        const auto buffer_width = dimension(buffer_size.x);
-        const auto buffer_height = dimension(buffer_size.y);
-        const auto width = std::clamp<std::int32_t>(requested.right - requested.left + 1, 1, buffer_width);
-        const auto height = std::clamp<std::int32_t>(requested.bottom - requested.top + 1, 1, buffer_height);
-        const auto left = std::clamp<std::int32_t>(requested.left, 0, buffer_width - width);
-        const auto top = std::clamp<std::int32_t>(requested.top, 0, buffer_height - height);
-        bounds_ = rect{left, top, left + width - 1, top + height - 1};
+        const auto buffer_width = dimension(buffer_size.columns);
+        const auto buffer_height = dimension(buffer_size.rows);
+        const auto width = std::clamp<std::int32_t>(requested.width, 1, buffer_width);
+        const auto height = std::clamp<std::int32_t>(requested.height, 1, buffer_height);
+        const auto left = std::clamp<std::int32_t>(requested.x, 0, buffer_width - width);
+        const auto top = std::clamp<std::int32_t>(requested.y, 0, buffer_height - height);
+        bounds_ =
+            interop::cell_rect{static_cast<interop::column_count>(left), static_cast<interop::row_count>(top),
+                               static_cast<interop::column_count>(width), static_cast<interop::row_count>(height)};
         return old != bounds_;
     }
 
-    [[nodiscard]] bool set_origin(coord requested, coord buffer_size) noexcept
+    [[nodiscard]] bool set_origin(coord requested, interop::cell_extent buffer_size) noexcept
     {
         const auto current = size();
-        return set_rect(rect{requested.x, requested.y, requested.x + current.x - 1, requested.y + current.y - 1},
+        const auto x = std::clamp<std::int32_t>(requested.x, 0, std::numeric_limits<interop::column_count>::max());
+        const auto y = std::clamp<std::int32_t>(requested.y, 0, std::numeric_limits<interop::row_count>::max());
+        return set_rect(interop::make_cell_rect(static_cast<std::size_t>(x), static_cast<std::size_t>(y),
+                                                current.columns, current.rows),
                         buffer_size);
     }
 
-    [[nodiscard]] bool set_size(coord requested, coord buffer_size) noexcept
+    [[nodiscard]] bool set_size(interop::cell_extent requested, interop::cell_extent buffer_size) noexcept
     {
-        return set_rect(rect{bounds_.left, bounds_.top, bounds_.left + std::max<std::int32_t>(requested.x, 1) - 1,
-                             bounds_.top + std::max<std::int32_t>(requested.y, 1) - 1},
-                        buffer_size);
+        return set_rect(interop::cell_rect{bounds_.x, bounds_.y, requested.columns, requested.rows}, buffer_size);
     }
 
-    [[nodiscard]] bool clamp_to_buffer(coord buffer_size) noexcept
+    [[nodiscard]] bool clamp_to_buffer(interop::cell_extent buffer_size) noexcept
     {
         return set_rect(bounds_, buffer_size);
     }
 
-    [[nodiscard]] bool snap_to_cursor(coord cursor, coord buffer_size) noexcept
+    [[nodiscard]] bool snap_to_cursor(coord cursor, interop::cell_extent buffer_size) noexcept
     {
         auto next = origin();
-        if (cursor.x < bounds_.left)
+        const auto right = static_cast<std::int32_t>(bounds_.x) + bounds_.width - 1;
+        const auto bottom = static_cast<std::int32_t>(bounds_.y) + bounds_.height - 1;
+        if (cursor.x < bounds_.x)
         {
             next.x = cursor.x;
         }
-        else if (cursor.x > bounds_.right)
+        else if (cursor.x > right)
         {
-            next.x += cursor.x - bounds_.right;
+            next.x += cursor.x - right;
         }
 
-        if (cursor.y < bounds_.top)
+        if (cursor.y < bounds_.y)
         {
             next.y = cursor.y;
         }
-        else if (cursor.y > bounds_.bottom)
+        else if (cursor.y > bottom)
         {
-            next.y += cursor.y - bounds_.bottom;
+            next.y += cursor.y - bottom;
         }
 
         return set_origin(next, buffer_size);
     }
 
-    void reset_to_buffer(coord buffer_size) noexcept
+    void reset_to_buffer(interop::cell_extent buffer_size) noexcept
     {
-        const auto width = dimension(buffer_size.x);
-        const auto height = dimension(buffer_size.y);
-        bounds_ = rect{0, 0, width - 1, height - 1};
+        const auto width = dimension(buffer_size.columns);
+        const auto height = dimension(buffer_size.rows);
+        bounds_ = interop::cell_rect{0, 0, static_cast<interop::column_count>(width),
+                                     static_cast<interop::row_count>(height)};
     }
 
   private:
-    static constexpr std::int32_t dimension(std::int32_t value) noexcept
+    static constexpr std::int32_t dimension(std::uint16_t value) noexcept
     {
         return std::max<std::int32_t>(value, 1);
     }
 
-    rect bounds_{0, 0, 0, 0};
+    interop::cell_rect bounds_{};
 };
 
 } // namespace corehost::screen

@@ -18,7 +18,7 @@ BEGIN
     BEGIN
         BLOCK "000004b0"
         BEGIN
-            VALUE "FileDescription", "corehost (Core Console Host)"
+            VALUE "FileDescription", "Core Console Host"
             VALUE "FileVersion", COREHOST_VERSION
             VALUE "InternalName", "corehost"
             VALUE "OriginalFilename", "corehost.exe"

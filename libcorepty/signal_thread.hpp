@@ -19,7 +19,7 @@ namespace corehost::conptyio
 // Blocking PtySignal reader thread:
 // a cancellable blocking read, an explicit stop request, and an infinite join.
 template <typename Consumer>
-class pty_signal_thread final
+class pty_signal_thread
 {
   public:
     pty_signal_thread(win32::handle_view pipe, Consumer &consumer) : consumer_{consumer}, reader_{pipe}
@@ -31,7 +31,8 @@ class pty_signal_thread final
 
     void start()
     {
-        thread_ = win32::basic_thread{&pty_signal_thread::thread_entry, this, {.name = L"corehost-pty-signal"}};
+        assert(!thread_.valid());
+        thread_ = win32::basic_thread{&pty_signal_thread::thread_entry, this, {.name = u"corehost-pty-signal"}};
     }
 
     [[nodiscard]] win32::handle_view view() const noexcept
@@ -49,10 +50,7 @@ class pty_signal_thread final
 
     void stop_and_join()
     {
-        if (!thread_.valid())
-        {
-            return;
-        }
+        assert(thread_.valid());
         reader_.request_stop();
         reader_.wait_for_exit(thread_);
         thread_.join();

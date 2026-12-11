@@ -49,7 +49,9 @@ target_sources(common
                 utility/log.hpp
                 utility/simd_support.hpp
                 utility/notification.hpp
+                utility/abi_string.hpp
                 utility/raw_byte_allocator.hpp
+                utility/raw_buffer.hpp
                 utility/temp_path.hpp
                 utility/utf.hpp
                 utility/wil.hpp
@@ -65,6 +67,7 @@ target_sources(common
                 win32/hcon.hpp
                 win32/hresult.hpp
                 win32/io.hpp
+                win32/overlapped_wait.hpp
                 win32/process.hpp
                 win32/process_information.hpp
                 win32/registry_key.hpp

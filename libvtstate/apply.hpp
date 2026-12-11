@@ -8,21 +8,29 @@ namespace corehost::vtstate
 // Applies the parser messages implemented so far. Returns false when the
 // message is not a screen/console state change handled by this module.
 [[nodiscard]] inline bool apply(vtparser::vt_message_id id, const vtparser::vt_message &message,
-                                screen::screen_buffer &buffer, screen::console_state &state, state_applier &applier)
+                                screen::screen_buffer &buffer, console::console_state &state, state_applier &applier)
 {
     switch (id)
     {
     case vtparser::vt_message_id::continue_text:
-    case vtparser::vt_message_id::text:
-        applier.apply_text(message, buffer, state);
+    case vtparser::vt_message_id::text_ascii:
+        // The parser never emits an empty text message, so the applier can rely
+        // on a non-empty run instead of re-checking it on the hot path. The id
+        // says whether the block is pure ASCII, so it is passed down instead of
+        // a separate flag.
+        assert(!message.payload.text.empty());
+        applier.apply_text(message, buffer, state, id);
         return true;
     case vtparser::vt_message_id::cursor_position:
-        applier.apply_cursor_position(message, state);
+        applier.apply_cursor_position(message, buffer, state);
+        return true;
+    case vtparser::vt_message_id::bell:
+        ++state.bell_count;
         return true;
     case vtparser::vt_message_id::char_backspace:
-        if (state.cursor().x > 0)
+        if (buffer.cursor_x() > 0)
         {
-            state.set_cursor(state.cursor().x - 1, state.cursor().y);
+            buffer.set_cursor_position(buffer.cursor_x() - 1, buffer.cursor_y());
         }
         return true;
     case vtparser::vt_message_id::next_line:
@@ -47,51 +55,72 @@ namespace corehost::vtstate
         applier.apply_alternate_buffer(false, buffer, state);
         return true;
     case vtparser::vt_message_id::cursor_horiz_absolute:
-        applier.apply_cursor_horizontal_absolute(message, state);
+        applier.apply_cursor_horizontal_absolute(message, buffer, state);
         return true;
     case vtparser::vt_message_id::cursor_vert_absolute:
-        applier.apply_cursor_vertical_absolute(message, state);
+        applier.apply_cursor_vertical_absolute(message, buffer, state);
         return true;
     case vtparser::vt_message_id::cpr_response:
-        applier.apply_cpr(message, state);
+        applier.apply_cpr(message, buffer, state);
         return true;
     case vtparser::vt_message_id::cursor_up:
-        applier.apply_cursor_relative(message, state, 0, -1);
+        applier.apply_cursor_relative(message, buffer, state, 0, -1);
         return true;
     case vtparser::vt_message_id::cursor_down:
-        applier.apply_cursor_relative(message, state, 0, 1);
+        applier.apply_cursor_relative(message, buffer, state, 0, 1);
         return true;
     case vtparser::vt_message_id::cursor_forward:
-        applier.apply_cursor_relative(message, state, 1, 0);
+        applier.apply_cursor_relative(message, buffer, state, 1, 0);
         return true;
     case vtparser::vt_message_id::cursor_backward:
-        applier.apply_cursor_relative(message, state, -1, 0);
+        applier.apply_cursor_relative(message, buffer, state, -1, 0);
         return true;
     case vtparser::vt_message_id::cursor_next_line:
-        applier.apply_cursor_relative(message, state, 0, 1);
-        state.set_cursor(0, state.cursor().y);
+        applier.apply_cursor_relative(message, buffer, state, 0, 1);
+        buffer.set_cursor_position(std::size_t{0}, buffer.cursor_y());
         return true;
     case vtparser::vt_message_id::cursor_prev_line:
-        applier.apply_cursor_relative(message, state, 0, -1);
-        state.set_cursor(0, state.cursor().y);
+        applier.apply_cursor_relative(message, buffer, state, 0, -1);
+        buffer.set_cursor_position(std::size_t{0}, buffer.cursor_y());
         return true;
     case vtparser::vt_message_id::carriage_return:
-        state.set_cursor(0, state.cursor().y);
+        buffer.set_cursor_position(std::size_t{0}, buffer.cursor_y());
         return true;
-    case vtparser::vt_message_id::cursor_backward_tab:
-        state.set_cursor(state.previous_tab_stop(state.cursor().x), state.cursor().y);
+    case vtparser::vt_message_id::cursor_backward_tab: {
+        auto column = buffer.cursor_x();
+        const auto stops = static_cast<std::size_t>(message.payload.count.value > 0 ? message.payload.count.value : 1);
+        for (std::size_t i = 0; i < stops; ++i)
+        {
+            column = state.previous_tab_stop(column);
+        }
+        buffer.set_cursor_position(column, buffer.cursor_y());
         return true;
-    case vtparser::vt_message_id::cursor_forward_tab:
-        state.set_cursor(state.next_tab_stop(state.cursor().x), state.cursor().y);
+    }
+    case vtparser::vt_message_id::cursor_forward_tab: {
+        auto column = buffer.cursor_x();
+        const auto stops = static_cast<std::size_t>(message.payload.count.value > 0 ? message.payload.count.value : 1);
+        for (std::size_t i = 0; i < stops; ++i)
+        {
+            column = state.next_tab_stop(column);
+        }
+        buffer.set_cursor_position(column, buffer.cursor_y());
+        return true;
+    }
+    // `CSI I` 无参数：输出方向按 CHT 1 处理（输入方向在 ingress 里是焦点进入）。
+    case vtparser::vt_message_id::focus_in:
+        buffer.set_cursor_position(state.next_tab_stop(buffer.cursor_x()), buffer.cursor_y());
+        return true;
+    // `CSI O` 无参数：输出方向没有动作（输入方向是焦点离开）。
+    case vtparser::vt_message_id::focus_out:
         return true;
     case vtparser::vt_message_id::horizontal_tab_set:
-        applier.apply_tab_stop(0, state);
+        applier.apply_tab_stop(0, buffer, state);
         return true;
     case vtparser::vt_message_id::tab_clear_current:
-        applier.apply_tab_stop(1, state);
+        applier.apply_tab_stop(1, buffer, state);
         return true;
     case vtparser::vt_message_id::tab_clear_all:
-        applier.apply_tab_stop(2, state);
+        applier.apply_tab_stop(2, buffer, state);
         return true;
     case vtparser::vt_message_id::designate_charset_line_drawing:
         applier.apply_charset(true, state);
@@ -126,6 +155,12 @@ namespace corehost::vtstate
     case vtparser::vt_message_id::set_private_mode:
         applier.apply_private_mode(message, buffer, state);
         return true;
+    case vtparser::vt_message_id::soft_reset:
+        applier.apply_soft_reset(buffer, state);
+        return true;
+    case vtparser::vt_message_id::full_reset:
+        applier.apply_hard_reset(buffer, state);
+        return true;
     case vtparser::vt_message_id::set_columns_80:
     case vtparser::vt_message_id::set_columns_132:
         applier.apply_columns(message, buffer, state);
@@ -144,17 +179,17 @@ namespace corehost::vtstate
         return true;
     case vtparser::vt_message_id::save_cursor:
     case vtparser::vt_message_id::ansi_save_cursor:
-        applier.apply_save_cursor(state);
+        applier.apply_save_cursor(buffer, state);
         return true;
     case vtparser::vt_message_id::restore_cursor:
     case vtparser::vt_message_id::ansi_restore_cursor:
-        applier.apply_restore_cursor(state);
+        applier.apply_restore_cursor(buffer, state);
         return true;
     case vtparser::vt_message_id::set_palette_color:
         applier.apply_palette_color(message, state);
         return true;
     case vtparser::vt_message_id::set_scrolling_region:
-        applier.apply_scroll_region(message, state);
+        applier.apply_scroll_region(message, buffer, state);
         return true;
     case vtparser::vt_message_id::scroll_up:
         applier.apply_scroll(message, buffer, state, true);

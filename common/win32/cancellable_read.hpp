@@ -64,7 +64,7 @@ class cancellable_read
     // Creating the "in read" event can fail; that is fatal, so the
     // constructor is intentionally not noexcept.
     explicit cancellable_read(win32::handle_view pipe)
-        : _pipe{pipe}, _in_read{win32::create_tag, /*manual_reset=*/true, /*initial=*/false}
+        : _pipe{pipe}, in_read_event_{win32::create_tag, /*manual_reset=*/true, /*initial=*/false}
     {
     }
 
@@ -80,10 +80,10 @@ class cancellable_read
         assert(!destination.empty());
         read_bytes = 0;
 
-        _in_read.set();
+        in_read_event_.set();
         const BOOL ok =
             ::ReadFile(_pipe.get(), destination.data(), static_cast<DWORD>(destination.size()), &read_bytes, nullptr);
-        _in_read.reset();
+        in_read_event_.reset();
 
         if (ok != FALSE)
             return read_bytes == 0 ? status::closed : status::data;
@@ -170,7 +170,7 @@ class cancellable_read
     {
         for (;;)
         {
-            const auto wait = win32::wait_any(reader_thread.view(), _in_read.view(), INFINITE);
+            const auto wait = win32::wait_any(reader_thread.view(), in_read_event_.view(), INFINITE);
             if (wait.abandoned())
                 win32::throw_last_error(win32::error::invalid_state);
 
@@ -192,7 +192,7 @@ class cancellable_read
     // Manual-reset: signaled while this thread is inside ReadFile. A waiter
     // must not consume the notification before CancelSynchronousIo observes it;
     // the reader resets it when ReadFile returns.
-    win32::event _in_read;
+    win32::event in_read_event_;
 
     // Set by request_stop(); distinguishes "cancelled" from "aborted by
     // somebody else", which is fatal.

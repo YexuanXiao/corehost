@@ -11,3 +11,34 @@ add_executable(test_vtserializer
 target_link_libraries(test_vtserializer PRIVATE libvtstate)
 add_test(NAME VtSerializer.Reference COMMAND test_vtserializer)
 set_tests_properties(VtSerializer.Reference PROPERTIES LABELS "vtserializer" TIMEOUT 30)
+
+add_executable(test_applier_state
+    test_applier_state.cpp
+)
+target_link_libraries(test_applier_state PRIVATE libvtstate)
+add_test(NAME VtState.ApplierState COMMAND test_applier_state)
+set_tests_properties(VtState.ApplierState PROPERTIES LABELS "vtstate" TIMEOUT 30)
+add_executable(test_soft_reset
+    test_soft_reset.cpp
+)
+target_link_libraries(test_soft_reset PRIVATE libvtstate)
+add_test(NAME VtState.SoftReset COMMAND test_soft_reset)
+set_tests_properties(VtState.SoftReset PROPERTIES LABELS "vtstate" TIMEOUT 30)
+add_executable(test_hard_reset
+    test_hard_reset.cpp
+)
+target_link_libraries(test_hard_reset PRIVATE libvtstate)
+add_test(NAME VtState.HardReset COMMAND test_hard_reset)
+set_tests_properties(VtState.HardReset PROPERTIES LABELS "vtstate" TIMEOUT 30)
+add_executable(test_terminal_progress
+    test_terminal_progress.cpp
+)
+target_link_libraries(test_terminal_progress PRIVATE libvtstate)
+add_test(NAME VtSerializer.TerminalProgress COMMAND test_terminal_progress)
+set_tests_properties(VtSerializer.TerminalProgress PROPERTIES LABELS "vtserializer" TIMEOUT 30)
+add_executable(test_tab_focus_output
+    test_tab_focus_output.cpp
+)
+target_link_libraries(test_tab_focus_output PRIVATE libvtstate)
+add_test(NAME VtState.TabFocusOutput COMMAND test_tab_focus_output)
+set_tests_properties(VtState.TabFocusOutput PROPERTIES LABELS "vtstate" TIMEOUT 30)

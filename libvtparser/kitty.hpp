@@ -1,5 +1,8 @@
 #pragma once
 
+#include "libinterop/image_geometry.hpp"
+#include "utility/numeric.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -7,13 +10,13 @@
 namespace corehost::vtparser
 {
 
-struct kitty_graphics final
+struct kitty_graphics
 {
     char16_t action{};
     std::uint32_t image_id{};
     std::uint32_t format{};
-    std::uint32_t width{};
-    std::uint32_t height{};
+    interop::image_dimension width{};
+    interop::image_dimension height{};
     std::uint32_t columns{};
     std::uint32_t rows{};
     std::uint32_t placement_id{};
@@ -24,18 +27,6 @@ struct kitty_graphics final
 namespace detail
 {
 
-inline std::uint32_t parse_decimal(std::u16string_view text, std::size_t &position) noexcept
-{
-    const auto text_size = text.size();
-    std::uint32_t value = 0;
-    while (position < text_size && text[position] >= u'0' && text[position] <= u'9')
-    {
-        value = value * 10 + static_cast<std::uint32_t>(text[position] - u'0');
-        ++position;
-    }
-    return value;
-}
-
 inline std::optional<std::uint32_t> field_value(std::u16string_view control, char16_t key) noexcept
 {
     const auto control_size = control.size();
@@ -45,7 +36,7 @@ inline std::optional<std::uint32_t> field_value(std::u16string_view control, cha
         if (control[position] == key && position + 1 < control.size() && control[position + 1] == u'=')
         {
             position += 2;
-            return parse_decimal(control, position);
+            return corehost::utility::parse_integer_prefix<std::uint32_t>(control, position).value_or(0);
         }
         const auto comma = control.find(u',', position);
         if (comma == std::u16string_view::npos)

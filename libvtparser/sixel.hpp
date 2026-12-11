@@ -1,5 +1,7 @@
 #pragma once
 
+#include "libinterop/image_geometry.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -7,12 +9,12 @@
 namespace corehost::vtparser
 {
 
-struct sixel_graphics final
+struct sixel_graphics
 {
     std::u16string_view parameters;
     std::u16string_view data;
-    std::uint32_t width{};
-    std::uint32_t height{};
+    interop::image_dimension width{};
+    interop::image_dimension height{};
 };
 
 namespace detail
