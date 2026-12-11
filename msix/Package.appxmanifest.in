@@ -92,9 +92,25 @@
             <desktop:ExecutionAlias Alias="corehost.exe" />
           </uap3:AppExecutionAlias>
         </uap3:Extension>
-
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.console.host" Id="CoreHost" DisplayName="CoreHost" Description="CoreHost" PublicFolder="Public">
+            <uap3:Properties>
+              <Clsid>{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}</Clsid>
+            </uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.terminal.host" Id="CoreHost" DisplayName="CoreHost" Description="CoreHost" PublicFolder="Public">
+            <uap3:Properties>
+              <Clsid>{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}</Clsid>
+            </uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
+            <com:ExeServer DisplayName="CoreHost" Executable="corehostw.exe" Arguments="--window">
+              <com:Class Id="47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B" />
+            </com:ExeServer>
             <com:SurrogateServer DisplayName="CoreHost shell context menu">
               <com:Class Id="2E957831-B4D2-4B78-99D5-66A77C9DA5BE"
                          Path="CoreHostShellExt.dll"
