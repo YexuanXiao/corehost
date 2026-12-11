@@ -3,8 +3,8 @@
 #include "win32/handle.hpp"
 #include "win32/io.hpp"
 
-#include "raw_buffer.hpp"
-#include "utf8.hpp"
+#include "utility/raw_buffer.hpp"
+#include "libvtparser/utf8.hpp"
 
 #include <array>
 #include <span>
@@ -14,7 +14,7 @@ namespace corehost::conptyio
 
 // Batched vt_in reader. Bytes are read into a reusable buffer, decoded into a
 // reusable UTF-16 buffer, and incomplete UTF-8 tails are retained across reads.
-class terminal_reader final
+class terminal_reader
 {
   public:
     explicit terminal_reader(win32::handle_view input) noexcept : input_{input}
@@ -50,7 +50,7 @@ class terminal_reader final
     win32::handle_view input_;
     std::array<char8_t, 4096> bytes_{};
     vtparser::utf8_decoder decoder_;
-    vtparser::raw_u16buffer codepoints_;
+    utility::raw_u16buffer codepoints_;
 };
 
 } // namespace corehost::conptyio

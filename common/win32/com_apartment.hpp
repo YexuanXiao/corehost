@@ -12,8 +12,7 @@
 #pragma once
 #include <windows.h>
 #include <objbase.h>
-#include <utility>
-#include "hresult.hpp"
+#include <winrt/base.h>
 
 namespace win32
 {
@@ -21,10 +20,9 @@ namespace win32
 class com_apartment
 {
   public:
-    // 调用 CoInitializeEx，失败时抛出 win32::hresult
     explicit com_apartment(DWORD coinit_flags)
     {
-        auto hr = ::CoInitializeEx(nullptr, coinit_flags);
+        winrt::check_hresult(::CoInitializeEx(nullptr, coinit_flags));
     }
 
     ~com_apartment()

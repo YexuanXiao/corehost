@@ -5,6 +5,7 @@
 // prints single-host or two-host comparison tables.
 
 #include "scenarios.hpp"
+#include "utility/numeric.hpp"
 #include "cjk_terminal_input_worker.hpp"
 #include "large_mixed_vt_cjk_output_worker.hpp"
 #include "long_line_three_vt_output_worker.hpp"
@@ -13,7 +14,6 @@
 #include "win32/wait.hpp"
 
 #include <array>
-#include <charconv>
 
 namespace bench
 {
@@ -36,24 +36,22 @@ namespace bench
 
 inline size_t parse_size_field(std::string_view value, const char *field_name)
 {
-    size_t result = 0;
-    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
-    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+    const auto result = corehost::utility::parse_integer<size_t>(value);
+    if (!result)
     {
         print_and_abort("invalid RESULT %s: %.*s\n", field_name, static_cast<int>(value.size()), value.data());
     }
-    return result;
+    return *result;
 }
 
 inline double parse_double_field(std::string_view value, const char *field_name)
 {
-    double result = 0;
-    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
-    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+    const auto result = corehost::utility::parse_floating<double>(value);
+    if (!result)
     {
         print_and_abort("invalid RESULT %s: %.*s\n", field_name, static_cast<int>(value.size()), value.data());
     }
-    return result;
+    return *result;
 }
 
 // Extract scenario_result values from worker stdout. Non-RESULT text is ignored
@@ -91,9 +89,9 @@ inline double parse_double_field(std::string_view value, const char *field_name)
 // for corehost.exe next to the worker executable, so each host needs isolation.
 [[nodiscard]] inline std::filesystem::path make_worker_dir(size_t index)
 {
-    std::wstring temp;
+    std::u16string temp;
     temp.resize(MAX_PATH);
-    const DWORD length = ::GetTempPathW(static_cast<DWORD>(temp.size()), temp.data());
+    const DWORD length = ::GetTempPathW(static_cast<DWORD>(temp.size()), reinterpret_cast<wchar_t *>(temp.data()));
     if (length == 0 || length > temp.size())
     {
         print_and_abort("GetTempPathW failed: %lu\n", ::GetLastError());
@@ -101,7 +99,8 @@ inline double parse_double_field(std::string_view value, const char *field_name)
     temp.resize(length);
 
     auto dir = std::filesystem::path{temp} /
-               (L"corehost-conpty-bench-" + std::to_wstring(::GetCurrentProcessId()) + L"-" + std::to_wstring(index));
+               std::filesystem::path{u"corehost-conpty-bench-" + to_u16_string(::GetCurrentProcessId()) + u"-" +
+                                     to_u16_string(index)};
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     if (ec)
@@ -166,9 +165,9 @@ inline void copy_host_tree(const std::filesystem::path &host_path, const std::fi
     }
 
     const auto wide_label = widen(label);
-    auto command = quote(worker_exe.wstring()) + L" --worker " + quote(wide_label);
+    auto command = quote(as_u16(worker_exe.native())) + u" --worker " + quote(wide_label);
     if (!scenario_filter.empty())
-        command += L" " + quote(widen(scenario_filter));
+        command += u" " + quote(widen(scenario_filter));
 
     STARTUPINFOW startup{sizeof(startup)};
     startup.dwFlags = STARTF_USESTDHANDLES;
@@ -177,8 +176,8 @@ inline void copy_host_tree(const std::filesystem::path &host_path, const std::fi
     startup.hStdError = write_pipe.get();
 
     PROCESS_INFORMATION pi{};
-    if (!::CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT, nullptr,
-                          worker_dir.c_str(), &startup, &pi))
+    if (!::CreateProcessW(nullptr, reinterpret_cast<wchar_t *>(command.data()), nullptr, nullptr, TRUE,
+                          CREATE_UNICODE_ENVIRONMENT, nullptr, worker_dir.c_str(), &startup, &pi))
     {
         print_and_abort("CreateProcessW(worker) failed: %lu\n", ::GetLastError());
     }

@@ -1,19 +1,19 @@
 #pragma once
 
-#include "raw_buffer.hpp"
+#include "utility/numeric.hpp"
+#include "utility/raw_buffer.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
-#include <charconv>
 
 namespace corehost::vtserializer
 {
 
 // Reusable serializer output buffer. clear() keeps capacity so callers can
 // serialize batch after batch without reallocating.
-class byte_buffer final
+class byte_buffer
 {
   public:
     void reserve(std::size_t capacity)
@@ -69,9 +69,8 @@ class byte_buffer final
     void append_number(int value)
     {
         char buffer[16];
-        const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
-        append_text(std::u8string_view{reinterpret_cast<const char8_t *>(buffer),
-                                       static_cast<std::size_t>(result.ptr - buffer)});
+        const auto length = utility::format_integer(buffer, buffer + sizeof(buffer), value);
+        append_text(std::u8string_view{reinterpret_cast<const char8_t *>(buffer), length});
     }
 
     void push_back(char8_t value)
@@ -80,7 +79,7 @@ class byte_buffer final
     }
 
   private:
-    vtparser::raw_byte_vector<char8_t> bytes_;
+    utility::raw_byte_vector<char8_t> bytes_;
 };
 
 } // namespace corehost::vtserializer

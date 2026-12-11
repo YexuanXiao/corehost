@@ -1,0 +1,136 @@
+// 输入方向的方向相关序列：解析器给出 focus_in / focus_out / esc_character 后，
+// ingress 直接按 id 转成焦点事件或 Alt+键，不再比较 raw_sequence 的字节。
+//   CSI I   → FOCUS_EVENT(focused=true)
+//   CSI O   → FOCUS_EVENT(focused=false)
+//   ESC a   → Alt+a（ENABLE_VIRTUAL_TERMINAL_INPUT 关闭时）
+//   ESC C0  → Alt+Ctrl+控制字符
+//   CSI 5 I → 不是焦点（带参数时是 CHT）
+
+#include "console_kernel_ingress.hpp"
+#include "testing/console_kernel.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <span>
+
+namespace
+{
+int failures = 0;
+
+void check(bool condition, const char *what)
+{
+    if (!condition)
+    {
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        ++failures;
+    }
+}
+
+struct harness
+{
+    corehost::coreio::input_payload_reader payload{win32::handle_view{}};
+    win32::event input_event{win32::create_tag, true, false};
+    corehost::coreio::process_registry processes;
+    corehost::coreio::condrv_objects objects;
+    corehost::coreio::window_endpoint window;
+    corehost::console::console_kernel kernel{
+        corehost::interop::cell_extent{20, 5}, processes, objects, window, payload, input_event.view()};
+    corehost::console::console_kernel_ingress ingress{kernel.context(), kernel.api()};
+
+    std::size_t read(corehost::consoleinput::input_event *events, std::size_t count)
+    {
+        return kernel.input().read(std::span{events, count});
+    }
+
+    void feed(std::u16string_view text)
+    {
+        ingress.feed_input(text);
+    }
+};
+} // namespace
+
+int main()
+{
+    using corehost::consoleinput::input_event;
+    using corehost::consoleinput::input_event_type;
+    using corehost::vtparser::vt_message_id;
+
+    // 1) 焦点进入/离开。
+    {
+        harness h;
+        h.feed(u"\x1b[I");
+        input_event events[4]{};
+        const auto count = h.read(events, 4);
+        check(count == 1, "CSI I must produce exactly one event");
+        check(events[0].type() == input_event_type::focus, "CSI I must be a focus event");
+        check(events[0].focus().focused, "CSI I must set focus");
+
+        h.feed(u"\x1b[O");
+        check(h.read(events, 4) == 1, "CSI O must produce exactly one event");
+        check(events[0].type() == input_event_type::focus, "CSI O must be a focus event");
+        check(!events[0].focus().focused, "CSI O must clear focus");
+    }
+
+    // 2) ESC + 字符 = Alt+字符。
+    {
+        harness h;
+        h.feed(u"\x1b"
+               u"a");
+        input_event events[4]{};
+        check(h.read(events, 4) == 1, "ESC a must produce one event");
+        check(events[0].type() == input_event_type::key, "ESC a must be a key event");
+        check(events[0].key().character == u'a', "ESC a must carry 'a'");
+        check(events[0].key().control_state == 0x0002, "ESC a must set Alt only");
+        check(events[0].key().key_down, "ESC a must be key-down");
+    }
+
+    // 3) ESC + C0 = Alt+Ctrl+控制字符。
+    {
+        harness h;
+        h.feed(u"\x1b\x01");
+        input_event events[4]{};
+        check(h.read(events, 4) == 1, "ESC C0 must produce one event");
+        check(events[0].type() == input_event_type::key, "ESC C0 must be a key event");
+        check(events[0].key().character == 0x01, "ESC C0 must carry the control byte");
+        check(events[0].key().control_state == 0x000A, "ESC C0 must set Alt and Ctrl");
+    }
+
+    // 4) ENABLE_VIRTUAL_TERMINAL_INPUT 打开时按原文交回：
+    //    text 事件在 read() 边界展开成逐单元的 down/up 对。
+    {
+        harness h;
+        h.kernel.state().input_mode |= 0x0200;
+        h.feed(u"\x1b"
+               u"a");
+        input_event events[8]{};
+        const auto count = h.read(events, 8);
+        check(count == 4, "VT input ESC a must expand to two down/up pairs");
+        check(events[0].type() == input_event_type::key && events[0].key().key_down,
+              "VT input must deliver the ESC unit as key-down");
+        check(events[0].key().character == 0x1b, "VT input must keep the ESC unit");
+        check(events[1].type() == input_event_type::key && !events[1].key().key_down,
+              "VT input must follow with the matching key-up");
+        check(events[2].key().character == u'a', "VT input must keep the following character");
+    }
+
+    // 5) 带参数的 CSI I 不是焦点。
+    {
+        harness h;
+        h.feed(u"\x1b[5I");
+        input_event events[4]{};
+        const auto count = h.read(events, 4);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            check(events[i].type() != input_event_type::focus, "CSI 5 I must not be a focus event");
+        }
+    }
+
+    if (failures != 0)
+    {
+        std::fprintf(stderr, "input focus/alt test failed: %d\n", failures);
+        return EXIT_FAILURE;
+    }
+
+    std::printf("input focus/alt test passed\n");
+    return EXIT_SUCCESS;
+}

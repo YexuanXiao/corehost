@@ -1,8 +1,8 @@
 #pragma once
 
-#include "console_state.hpp"
-#include "pseudo_window.hpp"
-#include "screen_buffer.hpp"
+#include "libconsolestate/console_state.hpp"
+#include "libpseudowindow/pseudo_window_source.hpp"
+#include "libscreen/screen_buffer.hpp"
 
 #include <cassert>
 #include <cstddef>
@@ -40,7 +40,7 @@ enum class pty_signal : std::uint16_t
 // Applies one complete PtySignal payload. No globals, no Windows handles; the
 // session pump owns reading and synchronization.
 inline void apply_signal(std::uint16_t id, std::span<const std::byte> payload, screen::screen_buffer &buffer,
-                         screen::console_state &state, pseudo_window &window)
+                         console::console_state &state, pseudo_window_source &window)
 {
     assert(payload.size() == payload_size_for(id));
 
@@ -48,7 +48,7 @@ inline void apply_signal(std::uint16_t id, std::span<const std::byte> payload, s
     {
     case pty_signal::clear_buffer:
         buffer.clear(state.default_style);
-        state.set_cursor(0, 0);
+        buffer.set_cursor_position(std::size_t{0}, std::size_t{0});
         break;
     case pty_signal::resize_window: {
         std::uint32_t packed = 0;
@@ -57,15 +57,16 @@ inline void apply_signal(std::uint16_t id, std::span<const std::byte> payload, s
         const auto height = static_cast<std::uint16_t>(packed >> 16);
         if (width != 0 && height != 0)
         {
-            const auto old_height = state.height();
-            const auto old_cursor = state.cursor();
+            const auto old_height = buffer.height();
+            const auto old_position = buffer.cursor_position();
             state.resize(width, height);
-            buffer.resize(width, height, state.default_style, true);
-            buffer.set_viewport(screen::rect{0, 0, width - 1, height - 1});
-            const auto y = height > old_height                  ? old_cursor.y + (height - old_height)
-                           : old_cursor.y > old_height - height ? old_cursor.y - (old_height - height)
-                                                                : 0;
-            state.set_cursor(old_cursor.x, y);
+            buffer.resize(interop::cell_extent{width, height}, state.default_style);
+            buffer.set_viewport(interop::cell_rect{0, 0, width, height});
+            const auto y = height > old_height ? old_position.y + (height - old_height)
+                           : static_cast<std::size_t>(old_position.y) > old_height - height
+                               ? static_cast<std::size_t>(old_position.y) - (old_height - height)
+                               : 0;
+            buffer.set_cursor_position(old_position.x, y);
         }
         break;
     }

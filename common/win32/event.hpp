@@ -22,8 +22,45 @@
 
 #include <Windows.h>
 
+#include <cassert>
+
 namespace win32
 {
+
+// Non-owning event handle. Same relationship to event as handle_view is to handle.
+class event_view : public handle_view
+{
+  public:
+    constexpr event_view() noexcept = default;
+
+    explicit constexpr event_view(HANDLE value) noexcept : handle_view(value)
+    {
+    }
+
+    constexpr event_view(const handle_view &other) noexcept : handle_view(other)
+    {
+    }
+
+    // Signal the event. Failure is an internal contract violation: the caller
+    // only holds a view after the owner created a valid event.
+    void set() const noexcept
+    {
+        [[maybe_unused]] const BOOL ok = ::SetEvent(get());
+        assert(ok != FALSE);
+    }
+
+    void reset() const noexcept
+    {
+        [[maybe_unused]] const BOOL ok = ::ResetEvent(get());
+        assert(ok != FALSE);
+    }
+
+    void wait() const
+    {
+        [[maybe_unused]] const auto result = win32::wait_one(*this, INFINITE);
+        assert(result.signaled());
+    }
+};
 
 // ── Event RAII wrapper ─────────────────────────────────────────
 //
@@ -41,19 +78,20 @@ class event
 {
   public:
     // ── Create new event ────────────────────────────────────
-    event(create_tag_t /*tag*/, bool manual_reset, bool initial_state, win32::wcstring_view name = {})
+    event(create_tag_t /*tag*/, bool manual_reset, bool initial_state, win32::u16cstring_view name = {})
     {
-        HANDLE raw = ::CreateEventW(nullptr, manual_reset ? TRUE : FALSE, initial_state ? TRUE : FALSE, name.c_str());
+        HANDLE raw = ::CreateEventW(nullptr, manual_reset ? TRUE : FALSE, initial_state ? TRUE : FALSE,
+                                    win32::as_wide_view(name).c_str());
         if (raw == nullptr)
             win32::throw_last_error();
         _handle = win32::handle{raw};
     }
 
     // ── Open existing named event ───────────────────────────
-    event(open_tag_t /*tag*/, win32::wcstring_view name, DWORD desired_access = EVENT_ALL_ACCESS,
+    event(open_tag_t /*tag*/, win32::u16cstring_view name, DWORD desired_access = EVENT_ALL_ACCESS,
           bool inherit_handle = false)
     {
-        HANDLE raw = ::OpenEventW(desired_access, inherit_handle ? TRUE : FALSE, name.c_str());
+        HANDLE raw = ::OpenEventW(desired_access, inherit_handle ? TRUE : FALSE, win32::as_wide_view(name).c_str());
         if (raw == nullptr)
         {
             win32::throw_last_error();
@@ -86,9 +124,9 @@ class event
         return _handle.valid();
     }
 
-    [[nodiscard]] win32::handle_view view() const noexcept
+    [[nodiscard]] win32::event_view view() const noexcept
     {
-        return _handle.view();
+        return win32::event_view{_handle.get()};
     }
 
     [[nodiscard]] HANDLE get() const noexcept
@@ -103,30 +141,26 @@ class event
 
     // ── Operations ───────────────────────────────────────────
 
-    // Signal the event (SetEvent).
-    void set()
+    // Signal the event (SetEvent). A valid owned event cannot fail; failure is
+    // an internal contract violation, so assert instead of throwing.
+    void set() noexcept
     {
-        if (::SetEvent(_handle.get()) == FALSE)
-        {
-            win32::throw_last_error();
-        }
+        [[maybe_unused]] const BOOL ok = ::SetEvent(_handle.get());
+        assert(ok != FALSE);
     }
 
     // Unsignal the event (ResetEvent).
-    void reset()
+    void reset() noexcept
     {
-        if (::ResetEvent(_handle.get()) == FALSE)
-        {
-            win32::throw_last_error();
-        }
+        [[maybe_unused]] const BOOL ok = ::ResetEvent(_handle.get());
+        assert(ok != FALSE);
     }
 
     // Wait until this event is signaled.
     void wait() const
     {
-        const auto result = win32::wait_one(*this, INFINITE);
-        if (result.abandoned())
-            win32::throw_last_error(win32::error::invalid_state);
+        [[maybe_unused]] const auto result = win32::wait_one(*this, INFINITE);
+        assert(result.signaled());
     }
 
     void lock()

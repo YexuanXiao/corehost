@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!--
+  CoreHost MSIX manifest template.
+
+  Identity values are generated from CMake:
+  COREHOST_MSIX_IDENTITY_NAME, COREHOST_MSIX_PUBLISHER, and
+  COREHOST_MSIX_IDENTITY_VERSION. Keep Publisher in sync with the signing
+  certificate. makeappx only creates the unsigned .msix payload.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 desktop desktop4 desktop5 com rescap">
+
+  <Identity
+    Name="@IDENTITY_NAME@"
+    Publisher="@PUBLISHER@"
+    Version="@IDENTITY_VERSION@"
+    ProcessorArchitecture="@PROCESSOR_ARCHITECTURE@" />
+
+  <Properties>
+    <DisplayName>CoreHost</DisplayName>
+    <PublisherDisplayName>CoreHost</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.28200.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="zh-CN" />
+    <Resource Language="zh-HK" />
+    <Resource Language="zh-MO" />
+    <Resource Language="en-US" />
+    <Resource Language="zh-TW" />
+    <Resource Language="ja-JP" />
+    <Resource Language="ko-KR" />
+    <Resource Language="de-DE" />
+    <Resource Language="fr-FR" />
+    <Resource Language="es-ES" />
+    <Resource Language="it-IT" />
+    <Resource Language="pt-PT" />
+    <Resource Language="pt-BR" />
+    <Resource Language="ru-RU" />
+    <Resource Language="pl-PL" />
+    <Resource Language="tr-TR" />
+    <Resource Language="nl-NL" />
+    <Resource Language="hi-IN" />
+    <Resource Language="bn-BD" />
+    <Resource Language="ar-SA" />
+    <Resource Language="ur-PK" />
+    <Resource Language="id-ID" />
+    <Resource Language="vi-VN" />
+    <Resource Language="mr-IN" />
+    <Resource Language="te-IN" />
+    <Resource Language="ta-IN" />
+    <Resource Language="gu-IN" />
+    <Resource Language="pa-IN" />
+    <Resource Language="fa-IR" />
+    <Resource Language="ps-AF" />
+    <Resource Language="ha-NG" />
+    <Resource Language="sw-KE" />
+    <Resource Language="th-TH" />
+    <Resource Language="ms-MY" />
+    <Resource Language="fil-PH" />
+  </Resources>
+
+  <Applications>
+    <Application Id="CoreHost" Executable="corehostw.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="CoreHost"
+        Description="Core Console Host"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+
+      <Extensions>
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="corehostw.exe"
+                          EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="corehostw.exe" />
+            <desktop:ExecutionAlias Alias="corehost.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="CoreHost shell context menu">
+              <com:Class Id="2E957831-B4D2-4B78-99D5-66A77C9DA5BE"
+                         Path="CoreHostShellExt.dll"
+                         ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="OpenCoreHostHere" Clsid="2E957831-B4D2-4B78-99D5-66A77C9DA5BE" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory\Background">
+              <desktop5:Verb Id="OpenCoreHostHere" Clsid="2E957831-B4D2-4B78-99D5-66A77C9DA5BE" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

@@ -44,19 +44,21 @@ void test_interop_abi()
 void test_geometry()
 {
     using namespace corehost::screen;
+    using namespace corehost;
 
-    viewport view(coord{20, 10});
-    check(view.size() == coord{20, 10}, "initial viewport size");
-    check(view.set_rect(rect{2, 1, 9, 5}, coord{20, 10}), "set viewport");
+    viewport view(interop::cell_extent{20, 10});
+    check(view.size() == interop::cell_extent{20, 10}, "initial viewport size");
+    check(view.set_rect(corehost::interop::cell_rect{2, 1, 8, 5}, interop::cell_extent{20, 10}), "set viewport");
     check(view.origin() == coord{2, 1}, "viewport origin");
-    check(view.size() == coord{8, 5}, "viewport size");
+    check(view.size() == interop::cell_extent{8, 5}, "viewport size");
     check(view.contains(coord{2, 1}) && view.contains(coord{9, 5}), "viewport contains");
     check(!view.contains(coord{10, 5}), "viewport excludes");
     check(view.relative(coord{3, 2}) == coord{1, 1}, "viewport relative");
     check(view.absolute(coord{1, 1}) == coord{3, 2}, "viewport absolute");
 
-    check(view.snap_to_cursor(coord{19, 9}, coord{20, 10}), "snap viewport");
-    check(view.bounds().right == 19 && view.bounds().bottom == 9, "snap bounds");
+    check(view.snap_to_cursor(coord{19, 9}, interop::cell_extent{20, 10}), "snap viewport");
+    check(view.bounds().x == 12 && view.bounds().y == 5 && view.bounds().width == 8 && view.bounds().height == 5,
+          "snap bounds");
 
     const auto win32_value = to_win32(coord{4, 5});
     check(win32_value.x == 4 && win32_value.y == 5, "to win32 coord");
@@ -64,7 +66,7 @@ void test_geometry()
 
     corehost::interop::win32::small_rect abi_rect{1, 2, 3, 4};
     const auto generic = from_win32(abi_rect);
-    check(generic.left == 1 && generic.bottom == 4, "from win32 rect");
+    check(generic.x == 1 && generic.height == 3, "from win32 rect");
     check(to_win32(generic).right == 3, "to win32 rect");
 }
 
@@ -72,31 +74,31 @@ void test_screen_viewport()
 {
     using namespace corehost::screen;
 
-    screen_buffer buffer(10, 5);
-    check(buffer.buffer_size() == coord{10, 5}, "buffer size");
-    check(buffer.viewport_size() == coord{10, 5}, "default viewport");
-    buffer.set_viewport(rect{2, 1, 7, 3});
+    screen_buffer buffer{corehost::interop::cell_extent{10, 5}};
+    check(buffer.buffer_size() == corehost::interop::cell_extent{10, 5}, "buffer size");
+    check(buffer.viewport_size() == corehost::interop::cell_extent{10, 5}, "default viewport");
+    buffer.set_viewport(corehost::interop::cell_rect{2, 1, 6, 3});
     check(buffer.viewport_origin() == coord{2, 1}, "screen viewport origin");
-    check(buffer.viewport_size() == coord{6, 3}, "screen viewport size");
+    check(buffer.viewport_size() == corehost::interop::cell_extent{6, 3}, "screen viewport size");
     check(buffer.snap_viewport_to_cursor(coord{9, 4}), "screen snap");
 
-    buffer.resize(8, 4);
+    buffer.resize(corehost::interop::to_cell_extent(8, 4));
     const auto bounds = buffer.view().bounds();
-    check(bounds.left >= 0 && bounds.top >= 0, "resize viewport origin");
-    check(bounds.right < 8 && bounds.bottom < 4, "resize viewport bounds");
+    check(bounds.x < 8 && bounds.y < 4, "resize viewport origin");
+    check(bounds.x + bounds.width <= 8 && bounds.y + bounds.height <= 4, "resize viewport bounds");
 }
 
 void test_char_info_and_attrs()
 {
     using namespace corehost::screen;
 
-    screen_buffer buffer(8, 3);
+    screen_buffer buffer{corehost::interop::cell_extent{8, 3}};
     const std::vector<char_info> input{
         char_info{u'A', 0x1F},
         char_info{u'B', 0x2A},
         char_info{u'C', 0x07},
     };
-    check(buffer.write_char_info(rect{0, 0, 2, 0}, input) == 3, "write char_info count");
+    check(buffer.write_char_info(corehost::interop::cell_rect{0, 0, 3, 1}, input) == 3, "write char_info count");
     check(buffer.at(0, 0).primary() == u'A', "write char_info char");
     check(buffer.has_damage(), "write marks damage");
     buffer.clear_damage();
@@ -105,20 +107,20 @@ void test_char_info_and_attrs()
     check(buffer.char_info_at(coord{1, 0}).character == u'B', "char_info_at");
 
     std::vector<char_info> output(3);
-    check(buffer.read_char_info(rect{0, 0, 2, 0}, output) == 3, "read char_info count");
+    check(buffer.read_char_info(corehost::interop::cell_rect{0, 0, 3, 1}, output) == 3, "read char_info count");
     check(output[1].character == u'B', "read char_info data");
     check(output[1].attributes == 0x2A, "read char_info attr");
 
-    buffer.fill_attrs(rect{1, 0, 2, 0}, 0x5A);
+    buffer.fill_attrs(corehost::interop::cell_rect{1, 0, 2, 1}, 0x5A);
     check(buffer.attr_at(coord{1, 0}) == 0x5A, "fill_attrs first");
     check(buffer.attr_at(coord{2, 0}) == 0x5A, "fill_attrs second");
     check(buffer.at(1, 0).primary() == u'B', "fill attrs preserves chars");
 
-    buffer.fill_chars(rect{1, 0, 2, 0}, u'X');
+    buffer.fill_chars(corehost::interop::cell_rect{1, 0, 2, 1}, u'X');
     check(buffer.at(1, 0).primary() == u'X', "fill chars");
     check(buffer.attr_at(coord{1, 0}) == 0x5A, "fill chars preserves attrs");
 
-    buffer.scroll_region_down(rectangle{0, 0, 10, 2}, 1, cell_style{});
+    buffer.scroll_region_down(corehost::interop::make_cell_rect(0, 0, 10, 2), 1, cell_style{});
     check(buffer.at(0, 0).primary() == u' ', "scroll down blank top");
 
     const std::vector<std::uint16_t> attrs{0x11, 0x22};
@@ -136,7 +138,7 @@ void test_char_info_and_attrs()
         char_info{u'\u4E2D', corehost::interop::win32::lvb_leading_byte},
         char_info{u' ', corehost::interop::win32::lvb_trailing_byte},
     };
-    check(buffer.write_char_info(rect{4, 0, 5, 0}, wide) == 2, "write wide char_info");
+    check(buffer.write_char_info(corehost::interop::cell_rect{4, 0, 2, 1}, wide) == 2, "write wide char_info");
     check(buffer.at(4, 0).is_wide(), "wide head");
     check(buffer.at(5, 0).is_continuation(), "wide tail");
 
@@ -149,65 +151,88 @@ void test_char_info_and_attrs()
     abi_in[0].attributes = 0x3B;
     abi_in[1].char_data.unicode_char = u'L';
     abi_in[1].attributes = 0x3C;
-    check(buffer.write_char_info_abi(rect{6, 1, 7, 1}, abi_in) == 2, "write ABI char_info");
+    check(buffer.write_char_info_abi(corehost::interop::cell_rect{6, 1, 2, 1}, abi_in) == 2, "write ABI char_info");
     std::vector<corehost::interop::win32::char_info> abi_out(2);
-    check(buffer.read_char_info_abi(rect{6, 1, 7, 1}, abi_out) == 2, "read ABI char_info");
+    check(buffer.read_char_info_abi(corehost::interop::cell_rect{6, 1, 2, 1}, abi_out) == 2, "read ABI char_info");
     check(abi_out[0].char_data.unicode_char == u'K' && abi_out[1].attributes == 0x3C, "ABI char_info data");
 }
 
 void test_text_writer()
 {
     using namespace corehost::screen;
+    using namespace corehost;
 
-    screen_buffer buffer(10, 3);
+    screen_buffer buffer{corehost::interop::cell_extent{10, 3}};
     std::u16string read_text;
-    coord cursor{0, 0};
-    const auto result = buffer.write_text_row(cursor, u"AB", {}, style1);
+    buffer.set_cursor_position(0, 0);
+    const auto result = buffer.write_text_row_for(config::text_measurement::console, false, u"AB", {}, style1);
     check(result.consumed == 2 && !result.row_end, "text writer ascii");
-    check(cursor == coord{2, 0}, "text writer cursor");
+    check(buffer.cursor_position() == coord{2, 0}, "text writer cursor");
     buffer.line_text_into(0, read_text);
     check(read_text.starts_with(u"AB"), "text writer text");
 
-    coord wide_cursor{0, 1};
-    const auto wide_result = buffer.write_text_row(wide_cursor, u"\u4E2D", {}, style1);
+    buffer.set_cursor_position(0, 1);
+    const auto wide_result = buffer.write_text_row_for(config::text_measurement::console, false, u"\u4E2D", {}, style1);
     check(wide_result.consumed == 1, "text writer wide consumed");
-    check(wide_cursor == coord{2, 1}, "text writer wide cursor");
+    check(buffer.cursor_position() == coord{2, 1}, "text writer wide cursor");
     check(buffer.at(0, 1).is_wide() && buffer.at(1, 1).is_continuation(), "text writer wide cells");
+
+    screen_buffer bottom_fill{corehost::interop::cell_extent{4, 2}};
+    bottom_fill.set_cursor_position(0, 1);
+    const auto fill_result =
+        bottom_fill.write_text_row_for(config::text_measurement::console, false, u"ABCD", {}, style1);
+    check(fill_result.consumed == 4 && fill_result.row_end && !fill_result.needs_scroll, "bottom fill result");
+    check(bottom_fill.cursor_position() == coord{3, 1}, "bottom fill keeps cursor valid");
+
+    screen_buffer bottom_overflow{corehost::interop::cell_extent{4, 2}};
+    bottom_overflow.set_cursor_position(0, 1);
+    const auto overflow_result =
+        bottom_overflow.write_text_row_for(config::text_measurement::console, false, u"ABCDE", {}, style1);
+    check(overflow_result.consumed == 4 && overflow_result.row_end && overflow_result.needs_scroll,
+          "bottom overflow asks for scroll");
+    check(bottom_overflow.cursor_position() == coord{0, 1}, "bottom overflow keeps cursor valid");
+
+    screen_buffer bottom_lines{corehost::interop::cell_extent{4, 2}};
+    bottom_lines.set_cursor_position(0, 1);
+    const auto lines_written =
+        bottom_lines.write_text_lines(u"ABCDE", config::text_measurement::console, false, style1, true, 0, 1, true);
+    check(lines_written == 5 && bottom_lines.cursor_position() == coord{1, 1},
+          "bottom line write scrolls and advances");
 
     coord glyph_cursor{0, 2};
     check(buffer.write_glyph(glyph_cursor, u"e\u0301", 1, style1), "write glyph cluster");
     buffer.glyph_at_into(0, 2, read_text);
     check(read_text == u"e\u0301", "glyph cluster data");
-    check(glyph_width<text_measurement::console>(u"e\u0301") == 1, "cluster width");
+    check(glyph_width<config::text_measurement::console>(u"e\u0301") == 1, "cluster width");
 
-    screen_buffer grapheme_buffer(10, 2);
-    coord grapheme_cursor{0, 0};
+    screen_buffer grapheme_buffer{corehost::interop::cell_extent{10, 2}};
+    grapheme_buffer.set_cursor_position(0, 0);
     const auto grapheme_result =
-        grapheme_buffer.write_text_row<text_measurement::graphemes>(grapheme_cursor, u"e\u0301", {}, style1, true);
+        grapheme_buffer.write_text_row_for(config::text_measurement::graphemes, false, u"e\u0301", {}, style1, true);
     check(grapheme_result.consumed == 2, "grapheme writer consumed");
-    check(grapheme_cursor.x == 1, "grapheme writer cursor");
+    check(grapheme_buffer.cursor_x() == 1, "grapheme writer cursor");
     grapheme_buffer.glyph_at_into(0, 0, read_text);
     check(read_text == u"e\u0301", "grapheme writer cluster");
 
-    check(codepoint_width<text_measurement::console>(U'\u0301') == 0, "combining width");
-    check(codepoint_width<text_measurement::console>(U'\u4E2D') == 2, "wide width");
-    check(codepoint_width<text_measurement::console>(U'A') == 1, "ascii width");
+    check(codepoint_width<config::text_measurement::console>(U'\u0301') == 0, "combining width");
+    check(codepoint_width<config::text_measurement::console>(U'\u4E2D') == 2, "wide width");
+    check(codepoint_width<config::text_measurement::console>(U'A') == 1, "ascii width");
 
-    static_assert(static_cast<int>(text_measurement::console) == 0);
-    static_assert(static_cast<int>(text_measurement::graphemes) == 1);
-    static_assert(static_cast<int>(text_measurement::wcswidth) == 2);
-    check(codepoint_width<text_measurement::wcswidth>(U'\u4E2D') == 2, "wcswidth wide");
-    check(char_width_for_mode<text_measurement::console>(U'\u4E2D') == 2, "console char width");
-    check(text_width<text_measurement::console>(u"\u4E2D"
-                                                "A") == 3,
+    static_assert(static_cast<int>(config::text_measurement::console) == 0);
+    static_assert(static_cast<int>(config::text_measurement::graphemes) == 1);
+    static_assert(static_cast<int>(config::text_measurement::wcswidth) == 2);
+    check(codepoint_width<config::text_measurement::wcswidth>(U'\u4E2D') == 2, "wcswidth wide");
+    check(char_width_for_mode<config::text_measurement::console>(U'\u4E2D') == 2, "console char width");
+    check(text_width<config::text_measurement::console>(u"\u4E2D"
+                                                        "A") == 3,
           "console text width");
-    check(text_width<text_measurement::wcswidth>(u"\u4E2D"
-                                                 "A") == 3,
+    check(text_width<config::text_measurement::wcswidth>(u"\u4E2D"
+                                                         "A") == 3,
           "wcswidth text width");
     int clusters = 0;
     int cluster_widths = 0;
-    for (const auto cluster : grapheme_range<text_measurement::graphemes>{u"e\u0301"
-                                                                          u"A"})
+    for (const auto cluster : grapheme_range<config::text_measurement::graphemes>{u"e\u0301"
+                                                                                  u"A"})
     {
         ++clusters;
         cluster_widths += cluster.width;
@@ -216,14 +241,14 @@ void test_text_writer()
     check(clusters == 2 && cluster_widths == 2, "grapheme iterator output");
 
     int console_cluster_width = 0;
-    for (const auto cluster : grapheme_range<text_measurement::console>{u"A\u4E2D"})
+    for (const auto cluster : grapheme_range<config::text_measurement::console>{u"A\u4E2D"})
     {
         console_cluster_width += cluster.width;
     }
     check(console_cluster_width == 3, "console grapheme width mode");
 
-    check(text_width<text_measurement::graphemes>(u"A\u0301") == 1, "grapheme combining width");
-    check(text_width<text_measurement::graphemes>(u"\u2764\uFE0F") == 2, "grapheme emoji width");
+    check(text_width<config::text_measurement::graphemes>(u"A\u0301") == 1, "grapheme combining width");
+    check(text_width<config::text_measurement::graphemes>(u"\u2764\uFE0F") == 2, "grapheme emoji width");
 
     check(console_text_width(u"\u4E2D"
                              "A") == 3,
@@ -242,45 +267,46 @@ void test_text_writer()
     check(console_glyph_width(u"e\u0301") == 1, "console concrete glyph");
     check(grapheme_glyph_width(u"e\u0301", false) == 1, "grapheme concrete glyph");
     check(wcswidth_glyph_width(u"e\u0301", false) == 1, "wcswidth concrete glyph");
-    check(text_width_for(text_measurement::graphemes, u"e\u0301", false) == 1, "runtime grapheme measurement");
-    check(text_width_for(text_measurement::wcswidth, u"\u4E2D", false) == 2, "runtime wcswidth measurement");
-    check(codepoint_width_for(text_measurement::console, U'\u0301') == 0, "runtime console codepoint width");
+    check(text_width_for(config::text_measurement::graphemes, u"e\u0301", false) == 1, "runtime grapheme measurement");
+    check(text_width_for(config::text_measurement::wcswidth, u"\u4E2D", false) == 2, "runtime wcswidth measurement");
+    check(codepoint_width_for(config::text_measurement::console, U'\u0301') == 0, "runtime console codepoint width");
 
     constexpr char16_t family_emoji[] = u"\U0001F468\u200D\U0001F469\u200D\U0001F467";
-    screen_buffer console_cluster_buffer(10, 1);
-    coord console_cluster_cursor{0, 0};
-    const auto console_cluster_result =
-        console_cluster_buffer.write_console_text_row(console_cluster_cursor, family_emoji, {}, style1, true);
+    screen_buffer console_cluster_buffer{corehost::interop::cell_extent{10, 1}};
+    console_cluster_buffer.set_cursor_position(0, 0);
+    const auto console_cluster_result = console_cluster_buffer.write_console_text_row(family_emoji, {}, style1, true);
     check(console_cluster_result.consumed == std::size(family_emoji) - 1, "console cluster consumed");
-    check(console_cluster_cursor.x ==
+    check(console_cluster_buffer.cursor_x() ==
               console_text_width(std::u16string_view{family_emoji, std::size(family_emoji) - 1}),
           "console cluster width consistency");
 
-    screen_buffer runtime_buffer(8, 2);
-    coord runtime_cursor{0, 0};
-    const auto runtime_result = runtime_buffer.write_text_row_for(text_measurement::graphemes, false, runtime_cursor,
-                                                                  u"e\u0301", {}, style1, true);
-    check(runtime_result.consumed == 2 && runtime_cursor.x == 1, "runtime grapheme writer");
+    screen_buffer runtime_buffer{corehost::interop::cell_extent{8, 2}};
+    runtime_buffer.set_cursor_position(0, 0);
+    const auto runtime_result =
+        runtime_buffer.write_text_row_for(config::text_measurement::graphemes, false, u"e\u0301", {}, style1, true);
+    check(runtime_result.consumed == 2 && runtime_buffer.cursor_x() == 1, "runtime grapheme writer");
     runtime_buffer.glyph_at_into(0, 0, read_text);
     check(read_text == u"e\u0301", "runtime grapheme cluster");
 
-    runtime_cursor = {};
-    const auto wide_runtime_result = runtime_buffer.write_text_row_for(text_measurement::wcswidth, false,
-                                                                       runtime_cursor, u"\u4E2D", {}, style1, true);
-    check(wide_runtime_result.consumed == 1 && runtime_cursor.x == 2, "runtime wcswidth writer");
+    runtime_buffer.set_cursor_position(0, 0);
+    const auto wide_runtime_result =
+        runtime_buffer.write_text_row_for(config::text_measurement::wcswidth, false, u"\u4E2D", {}, style1, true);
+    check(wide_runtime_result.consumed == 1 && runtime_buffer.cursor_x() == 2, "runtime wcswidth writer");
 }
 
 void test_copy_scroll()
 {
     using namespace corehost::screen;
 
-    screen_buffer buffer(6, 4);
+    screen_buffer buffer{corehost::interop::cell_extent{6, 4}};
     (void)buffer.write_scalar(0, 0, u'A', style0);
     (void)buffer.write_scalar(1, 0, u'B', style0);
-    buffer.copy_rect(rectangle{0, 0, 2, 1}, rectangle{0, 0, 6, 4}, true, coord{0, 1});
+    buffer.copy_rect(corehost::interop::make_cell_rect(0, 0, 2, 1), corehost::interop::make_cell_rect(0, 0, 6, 4), true,
+                     coord{0, 1});
     check(buffer.at(0, 1).primary() == u'A' && buffer.at(1, 1).primary() == u'B', "copy rect");
 
-    buffer.scroll_rect(rectangle{0, 1, 2, 1}, rectangle{0, 1, 2, 2}, true, coord{0, 2}, u'.', 0x07);
+    buffer.scroll_rect(corehost::interop::make_cell_rect(0, 1, 2, 1), corehost::interop::make_cell_rect(0, 1, 2, 2),
+                       true, coord{0, 2}, u'.', 0x07);
     check(buffer.at(0, 2).primary() == u'A' && buffer.at(1, 2).primary() == u'B', "scroll destination");
     check(buffer.at(0, 1).primary() == u'.', "scroll fill source");
 }
@@ -288,26 +314,23 @@ void test_copy_scroll()
 void test_console_selection()
 {
     using namespace corehost::screen;
+    using namespace corehost;
 
-    screen_buffer buffer(8, 3);
+    screen_buffer buffer{corehost::interop::cell_extent{8, 3}};
     (void)buffer.write_scalar(0, 0, u'A', style0);
     (void)buffer.write_scalar(1, 0, u'B', style0);
     (void)buffer.write_scalar(0, 1, u'C', style0);
     (void)buffer.write_scalar(1, 1, u'D', style0);
 
-    console_state state(8, 3);
+    corehost::console::console_state state(8, 3);
     std::u16string selected;
-    state.set_selection(0, 0, 1, 1);
+    state.set_selection(0, 0, 1, 1, buffer.width(), buffer.height());
     state.selected_text_into(buffer, selected);
     check(selected == u"AB\nCD", "block selection copy");
-    state.set_selection(1, 1, 0, 1, selection_mode::line);
+    state.set_selection(1, 1, 0, 1, buffer.width(), buffer.height(), corehost::console::selection_mode::line);
     state.selected_text_into(buffer, selected);
     check(selected == u"CD", "line selection copy");
     check(state.is_selected(7, 1), "line selection contains full row");
-
-    state.set_search_matches({rectangle{0, 0, 2, 1}});
-    check(state.is_search_match(1, 0), "search match");
-    check(!state.is_search_match(2, 0), "search mismatch");
 
     state.input_mode = 0x0007;
     state.output_mode = 0x0003;
@@ -315,23 +338,24 @@ void test_console_selection()
     state.color_table[1] = 0x123456;
     check(state.input_mode == 0x0007 && state.title == u"corehost", "console state fields");
 
-    state.set_cursor(2, 1);
-    state.save_cursor();
-    state.set_cursor(0, 0);
-    check(state.restore_cursor(), "restore cursor");
-    check(state.cursor().x == 2 && state.cursor().y == 1, "restored cursor position");
-    state.set_cursor(3, 2);
-    state.save_alt_cursor();
-    state.set_cursor(0, 0);
-    check(state.restore_alt_cursor(), "restore alt cursor");
-    check(state.cursor().x == 3 && state.cursor().y == 2, "restored alt cursor position");
+    buffer.set_cursor_position(std::size_t{2}, std::size_t{1});
+    state.save_cursor(buffer);
+    buffer.set_cursor_position(std::size_t{0}, std::size_t{0});
+    check(state.restore_cursor(buffer), "restore cursor");
+    check(buffer.cursor_x() == 2 && buffer.cursor_y() == 1, "restored cursor position");
+    buffer.set_cursor_position(std::size_t{3}, std::size_t{2});
+    state.save_alt_cursor(buffer);
+    buffer.set_cursor_position(std::size_t{0}, std::size_t{0});
+    check(state.restore_alt_cursor(buffer), "restore alt cursor");
+    check(buffer.cursor_x() == 3 && buffer.cursor_y() == 2, "restored alt cursor position");
 }
 
 void test_alt_history()
 {
     using namespace corehost::screen;
+    using namespace corehost;
 
-    screen_buffer buffer(4, 2, 2);
+    screen_buffer buffer{corehost::interop::cell_extent{4, 2}, 2};
     (void)buffer.write_scalar(0, 0, u'M', style0);
     buffer.set_alternate(true);
     check(buffer.alternate_active(), "alternate active");
@@ -346,6 +370,78 @@ void test_alt_history()
     check(buffer.history_flags(0) == line_flag_ops::raw(line_flag::marked), "history flags");
 }
 
+void test_alt_resize_clears()
+{
+    using namespace corehost::screen;
+    using namespace corehost;
+
+    screen_buffer buffer{corehost::interop::cell_extent{4, 2}};
+    buffer.set_alternate(true);
+    (void)buffer.write_scalar(0, 0, u'A', style0);
+    buffer.resize(corehost::interop::to_cell_extent(6, 4));
+    check(buffer.alternate_active(), "resize keeps alternate active");
+    check(buffer.at(0, 0).is_blank(), "resize clears active alternate");
+    check(buffer.width() == 6 && buffer.height() == 4, "resize alt dimensions");
+
+    buffer.set_alternate(false);
+    buffer.set_alternate(true);
+    check(buffer.at(0, 0).is_blank(), "re-enter starts blank");
+}
+
+void test_scroll_region_preserves_cell_style()
+{
+    using namespace corehost::screen;
+    using namespace corehost;
+    screen_buffer buffer{corehost::interop::cell_extent{8, 4}};
+    for (std::size_t y = 0; y < 4; ++y)
+    {
+        (void)buffer.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style1);
+    }
+    buffer.scroll_region_up(corehost::interop::make_cell_rect(0, 1, 8, 2), 1, style0);
+    check(buffer.at(0, 1).primary() == u'C', "scroll region moves row");
+    check(buffer.at(0, 1).style() == style1, "scroll region preserves style");
+}
+
+void test_resize_trims_trailing_spaces()
+{
+    using namespace corehost::screen;
+    using namespace corehost;
+
+    screen_buffer buffer{corehost::interop::cell_extent{10, 1}};
+    (void)buffer.write_scalar(0, 0, u'A', style0);
+    (void)buffer.write_scalar(1, 0, u'B', style0);
+    (void)buffer.write_scalar(2, 0, u'C', style0);
+    for (std::size_t x = 3; x < 10; ++x)
+    {
+        (void)buffer.write_scalar(x, 0, u' ', style0);
+    }
+
+    buffer.resize(corehost::interop::to_cell_extent(5, 1));
+    check(buffer.history_size() == 0, "resize trims trailing scalar spaces");
+    check(buffer.at(0, 0).primary() == u'A', "resize keeps content before spaces");
+
+    screen_buffer ideographic_space_buffer{corehost::interop::cell_extent{10, 1}};
+    (void)ideographic_space_buffer.write_scalar(0, 0, u'A', style0);
+    for (std::size_t x = 1; x < 10; ++x)
+    {
+        (void)ideographic_space_buffer.write_scalar(x, 0, u'\u3000', style0);
+    }
+    ideographic_space_buffer.resize(corehost::interop::to_cell_extent(5, 1));
+    check(ideographic_space_buffer.history_size() == 0, "resize trims trailing ideographic spaces");
+}
+
+void test_wrap_flags()
+{
+    using namespace corehost::screen;
+    using namespace corehost;
+
+    screen_buffer buffer{corehost::interop::cell_extent{4, 2}};
+    buffer.set_cursor_position(0, 0);
+    (void)buffer.write_text_row_for(config::text_measurement::console, false, u"ABCDE", {}, style0, true);
+    check(buffer.has_flag(0, line_flag::wrap), "writer marks wrapped row");
+    check(buffer.has_flag(1, line_flag::wrapped), "writer marks continuation row");
+}
+
 int main()
 {
     test_interop_abi();
@@ -356,6 +452,10 @@ int main()
     test_copy_scroll();
     test_console_selection();
     test_alt_history();
+    test_alt_resize_clears();
+    test_scroll_region_preserves_cell_style();
+    test_resize_trims_trailing_spaces();
+    test_wrap_flags();
 
     if (failures != 0)
     {

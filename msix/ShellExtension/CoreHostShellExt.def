@@ -1,0 +1,5 @@
+LIBRARY CoreHostShellExt
+
+EXPORTS
+    DllGetClassObject
+    DllCanUnloadNow

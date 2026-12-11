@@ -27,14 +27,17 @@
 #include <windows.h>
 #include <winioctl.h>
 #include <winternl.h>
+#include "utility/log.hpp"
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <type_traits>
 #include "win32/handle.hpp"
 #include "win32/error.hpp"
 #include "win32/io.hpp"
 #include "win32/string.hpp"
 #include "os/Console/condrv.h"
+#include "os/Console/conmsgl1.h"
 #include "ntapi/condrv.hpp"
 #include "utility/log.hpp"
 
@@ -92,16 +95,21 @@ struct io_msg
 //   CD_IO_SERVER_INFORMATION ServerInformation;
 //   ServerInformation.InputAvailableEvent = g.hInputEvent.get();
 //   g.pDeviceComm->SetServerInformation(&ServerInformation);
-inline void set_server_info(win32::handle_view server, win32::handle_view event) noexcept
+// 同一个服务器只接受一次登记；重复登记在驱动侧会失败。
+//
+// 失败即抛 win32::error：登记不上 InputAvailableEvent，驱动就不会在消息就绪时
+// SetEvent，server 的非阻塞等待永远唤不醒——后面没法正常工作，所以这里不能吞掉。
+inline void set_server_info(win32::handle_view server, win32::handle_view event)
 {
     CD_IO_SERVER_INFORMATION info{};
     info.InputAvailableEvent = event.get();
     DWORD r = 0;
     if (!::DeviceIoControl(server.get(), IOCTL_SET_SERVER, &info, sizeof(info), nullptr, 0, &r, nullptr))
     {
-        // 忽略错误: COM marshal 句柄可能不支持 IOCTL_SET_SERVER (err=22)
-        // 或收件箱已注册 (err=183)。均不致命——调用方使用外部传入的已注册事件。
+        LOG2("set_server_info failed event=%p error=%u", reinterpret_cast<void *>(event.get()), ::GetLastError());
+        win32::throw_last_error();
     }
+    LOG2("set_server_info event=%p", reinterpret_cast<void *>(event.get()));
 }
 
 inline read_io_result read_io_try(win32::handle_view server, CD_IO_COMPLETE *prev, io_msg &msg)
@@ -116,7 +124,7 @@ inline read_io_result read_io_try(win32::handle_view server, CD_IO_COMPLETE *pre
     auto err = win32::get_last_error();
     if (err == win32::error::io_pending)
         return read_io_result::no_message;
-    // READ_IO 在没有消息时会阻塞；关闭会话时窗口线程用 CancelSynchronousIo
+    // READ_IO 在没有消息时会阻塞；停止时由 transport.cancel() 的 CancelIoEx
     // 打断它。ERROR_OPERATION_ABORTED 表示"本次等待被取消"，等价于本轮没有
     // 消息，调用方会回到事件等待并重新评估会话状态（见 design/0001 4.10）。
     if (err == win32::error::operation_aborted)
@@ -140,6 +148,14 @@ inline void complete_io(win32::handle_view server, CD_IO_COMPLETE &comp)
     DWORD r = 0;
     if (!::DeviceIoControl(server.get(), IOCTL_COMPLETE_IO, &comp, sizeof(comp), nullptr, 0, &r, nullptr))
         win32::throw_last_error();
+}
+
+// 返回下一次 READ_IO 应携带的 completion：
+// - CREATE_OBJECT 在 handler 内同步 complete_io，不能再 piggyback，否则重复完成；
+// - 其它请求仍未完成，把当前 completion 作为下一次 READ_IO 的输入。
+[[nodiscard]] inline CD_IO_COMPLETE *next_read_completion(io_msg &msg) noexcept
+{
+    return msg.descriptor.Function == CONSOLE_IO_CREATE_OBJECT ? nullptr : &msg.complete;
 }
 
 inline void read_input(win32::handle_view server, LUID identifier, ULONG offset, std::span<BYTE> destination)
@@ -184,11 +200,155 @@ inline void prepare_completion(io_msg &msg, LONG status, ULONG_PTR info, PVOID d
     msg.complete.Write.Offset = 0;
 }
 
+// 消息保存的是 [CONSOLE_MSG_HEADER][ApiMsg]，并且 ApiMsg 必须完整。
+template <typename ApiMsg>
+[[nodiscard]] inline bool has_in(const io_msg &message) noexcept
+{
+    static_assert(std::is_trivially_copyable_v<ApiMsg>);
+    return message.descriptor.InputSize >= sizeof(CONSOLE_MSG_HEADER) + sizeof(ApiMsg);
+}
+
+// 调用方在 InputSize 中为 ApiMsg 之后的变长数据预留的字节数。调用前应先
+// 用 has_in<ApiMsg>() 校验。
+template <typename ApiMsg>
+[[nodiscard]] inline std::size_t extra_in(const io_msg &message) noexcept
+{
+    static_assert(std::is_trivially_copyable_v<ApiMsg>);
+    const auto fixed = static_cast<std::size_t>(sizeof(CONSOLE_MSG_HEADER) + sizeof(ApiMsg));
+    return static_cast<std::size_t>(message.descriptor.InputSize) > fixed
+               ? static_cast<std::size_t>(message.descriptor.InputSize) - fixed
+               : 0;
+}
+
+// 调用方在 OutputSize 中为 ApiMsg 之后的变长数据预留的字节数。
+//
+// ConDrv 的 OutputSize 从 ApiMsg 起算、**不含 CONSOLE_MSG_HEADER**：
+// 客户端把 ApiMsg 与载荷算进缓冲区，header 由驱动自己处理。实测
+// PowerShell 的 ReadConsoleInput(1 条) 发来的 OutputSize = 28 = 8 + 1*20，
+// 4096 条时是 81928 = 8 + 4096*20。因此这里只能减 sizeof(ApiMsg)；
+// 之前按 header+ApiMsg 扣减会把 28 误算成 12 字节，容量变成 0 条记录，
+// 客户端永远读不到输入。
+template <typename ApiMsg>
+[[nodiscard]] inline std::size_t extra_out(const io_msg &message) noexcept
+{
+    const auto fixed = static_cast<std::size_t>(sizeof(ApiMsg));
+    return static_cast<std::size_t>(message.descriptor.OutputSize) > fixed
+               ? static_cast<std::size_t>(message.descriptor.OutputSize) - fixed
+               : 0;
+}
+
+// 输出缓冲区是否至少能放下 ApiMsg 本身。
+template <typename ApiMsg>
+[[nodiscard]] inline bool has_out(const io_msg &message) noexcept
+{
+    static_assert(std::is_trivially_copyable_v<ApiMsg>);
+    return message.descriptor.OutputSize >= sizeof(ApiMsg);
+}
+
+// body 中的 [CONSOLE_MSG_HEADER][ApiMsg] 描述符。
+template <typename ApiMsg>
+[[nodiscard]] inline ApiMsg *api_in(io_msg &message) noexcept
+{
+    static_assert(std::is_trivially_copyable_v<ApiMsg>);
+    return reinterpret_cast<ApiMsg *>(message.body + sizeof(CONSOLE_MSG_HEADER));
+}
+
+// body 中 API 消息之后的返回数据区。
+template <typename ApiMsg>
+[[nodiscard]] inline BYTE *api_out(io_msg &message) noexcept
+{
+    static_assert(std::is_trivially_copyable_v<ApiMsg>);
+    return message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(ApiMsg);
+}
+
+// body 里能放下的返回数据上限，再与 extra_out 取小使用。
+template <typename ApiMsg>
+[[nodiscard]] inline std::size_t api_out_capacity() noexcept
+{
+    static_assert(std::is_trivially_copyable_v<ApiMsg>);
+    return sizeof(io_msg::body) - sizeof(CONSOLE_MSG_HEADER) - sizeof(ApiMsg);
+}
+
+// prepare_completion 的返回数据起点：CONSOLE_MSG_HEADER 之后。
+[[nodiscard]] inline BYTE *api_body(io_msg &message) noexcept
+{
+    return message.body + sizeof(CONSOLE_MSG_HEADER);
+}
+
 // 无输出载荷的完成：Write 清零，失败分支据此不会回写客户端缓冲区，
 // 与 conhost 只在 SUCCEEDED_NTSTATUS 时 WriteOutput 的行为一致。
 inline void prepare_completion(io_msg &msg, LONG status = 0, ULONG_PTR info = 0) noexcept
 {
     prepare_completion(msg, status, info, nullptr, 0);
+}
+
+// 返回体固定为 ApiMsg 时的完成：Information 与 Size 都取 sizeof(ApiMsg)。
+template <typename ApiMsg>
+inline void prepare_completion(io_msg &msg, LONG status) noexcept
+{
+    constexpr auto descriptor_size = sizeof(ApiMsg);
+    prepare_completion(msg, status, descriptor_size, api_body(msg), descriptor_size);
+}
+
+// 返回体为 [ApiMsg][变长数据] 时的完成：Information 只报告变长数据的长度，
+// Size 报告描述符加变长数据的总长度。
+template <typename ApiMsg>
+inline void prepare_completion(io_msg &msg, LONG status, ULONG_PTR extra_bytes) noexcept
+{
+    constexpr auto descriptor_size = sizeof(ApiMsg);
+    prepare_completion(msg, status, extra_bytes, api_body(msg), descriptor_size + static_cast<ULONG>(extra_bytes));
+}
+
+// 返回体只有变长数据、没有可读回的描述符时的完成：Information 与 Size
+// 都只报告变长数据的长度。
+template <typename ApiMsg>
+inline void prepare_completion_payload(io_msg &msg, LONG status, ULONG_PTR extra_bytes) noexcept
+{
+    prepare_completion(msg, status, extra_bytes, api_body(msg), extra_bytes);
+}
+
+// 以指定状态直接完成。
+inline void reject(io_msg &message, LONG status) noexcept
+{
+    prepare_completion(message, status);
+}
+
+// 同 api_in，但描述符缺失时以非法参数完成并返回 nullptr；调用方习惯写作
+// if (!request) { return true; }。
+template <typename ApiMsg>
+[[nodiscard]] inline ApiMsg *try_api_in(io_msg &message) noexcept
+{
+    static_assert(std::is_trivially_copyable_v<ApiMsg>);
+    if (!has_in<ApiMsg>(message))
+    {
+        reject(message, error::status_invalid_parameter);
+        return nullptr;
+    }
+    return api_in<ApiMsg>(message);
+}
+
+// 请求描述符缺失时直接以非法参数完成。
+template <typename ApiMsg>
+[[nodiscard]] inline bool require_in(io_msg &message) noexcept
+{
+    if (has_in<ApiMsg>(message))
+    {
+        return false;
+    }
+    reject(message, error::status_invalid_parameter);
+    return true;
+}
+
+// 返回缓冲区放不下描述符时直接以非法参数完成。
+template <typename ApiMsg>
+[[nodiscard]] inline bool require_out(io_msg &message) noexcept
+{
+    if (has_out<ApiMsg>(message))
+    {
+        return false;
+    }
+    reject(message, error::status_invalid_parameter);
+    return true;
 }
 
 // ── completion 自检 ────────────────────────────────────────
@@ -247,8 +407,8 @@ inline void prepare_connection_completion(io_msg &msg, win32::handle_view input,
 
 inline void accept_connection(win32::handle_view server, io_msg &msg, win32::handle &input, win32::handle &output)
 {
-    input = condrv::create_client_handle(server, L"\\Input");
-    output = condrv::create_client_handle(server, L"\\Output");
+    input = condrv::create_client_handle(server, u"\\Input");
+    output = condrv::create_client_handle(server, u"\\Output");
     prepare_connection_completion(msg, input.view(), output.view(), msg.descriptor.Process);
 }
 

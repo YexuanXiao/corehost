@@ -53,10 +53,11 @@ class registry_key
     }
 
     // ── Open existing key (from predefined_key) ────────────────
-    registry_key(open_tag_t /*tag*/, predefined_key parent, win32::wcstring_view sub_key,
+    registry_key(open_tag_t /*tag*/, predefined_key parent, win32::u16cstring_view sub_key,
                  REGSAM desired_access = KEY_READ, DWORD options = 0)
     {
-        auto result = ::RegOpenKeyExW(to_hkey(parent), sub_key.c_str(), options, desired_access, &value_);
+        auto result =
+            ::RegOpenKeyExW(to_hkey(parent), win32::as_wide_view(sub_key).c_str(), options, desired_access, &value_);
         if (result != ERROR_SUCCESS)
         {
             throw static_cast<win32::error>(result);
@@ -64,52 +65,83 @@ class registry_key
     }
 
     // ── Open existing key (from registry_key const&) ───────────
-    registry_key(open_tag_t /*tag*/, registry_key const &parent, win32::wcstring_view sub_key,
+    registry_key(open_tag_t /*tag*/, registry_key const &parent, win32::u16cstring_view sub_key,
                  REGSAM desired_access = KEY_READ, DWORD options = 0)
     {
-        auto result = ::RegOpenKeyExW(parent.get(), sub_key.c_str(), options, desired_access, &value_);
+        auto result =
+            ::RegOpenKeyExW(parent.get(), win32::as_wide_view(sub_key).c_str(), options, desired_access, &value_);
         if (result != ERROR_SUCCESS)
         {
             throw static_cast<win32::error>(result);
         }
     }
 
-    // ── Create/open key (from predefined_key) ──────────────────
-    registry_key(create_tag_t /*tag*/, predefined_key parent, win32::wcstring_view sub_key,
+    // ── Create key, throw if it already exists (from predefined_key) ──
+    registry_key(create_tag_t /*tag*/, predefined_key parent, win32::u16cstring_view sub_key,
                  REGSAM desired_access = KEY_ALL_ACCESS, DWORD options = REG_OPTION_NON_VOLATILE,
                  const wchar_t *class_name = nullptr, LPSECURITY_ATTRIBUTES security_attributes = nullptr,
                  LPDWORD disposition = nullptr)
     {
-        DWORD disp{};
-        auto result = ::RegCreateKeyExW(to_hkey(parent), sub_key.c_str(), 0, const_cast<wchar_t *>(class_name), options,
-                                        desired_access, security_attributes, &value_, &disp);
-        if (result != ERROR_SUCCESS)
-        {
-            throw static_cast<win32::error>(result);
-        }
-        if (disposition != nullptr)
-        {
-            *disposition = disp;
-        }
+        value_ = create_key(to_hkey(parent), sub_key, desired_access, options, class_name, security_attributes,
+                            disposition, false);
     }
 
-    // ── Create/open key (from registry_key const&) ────────────
-    registry_key(create_tag_t /*tag*/, registry_key const &parent, win32::wcstring_view sub_key,
+    // ── Create key, throw if it already exists (from registry_key const&) ──
+    registry_key(create_tag_t /*tag*/, registry_key const &parent, win32::u16cstring_view sub_key,
                  REGSAM desired_access = KEY_ALL_ACCESS, DWORD options = REG_OPTION_NON_VOLATILE,
                  const wchar_t *class_name = nullptr, LPSECURITY_ATTRIBUTES security_attributes = nullptr,
                  LPDWORD disposition = nullptr)
     {
-        DWORD disp{};
-        auto result = ::RegCreateKeyExW(parent.get(), sub_key.c_str(), 0, const_cast<wchar_t *>(class_name), options,
-                                        desired_access, security_attributes, &value_, &disp);
-        if (result != ERROR_SUCCESS)
-        {
-            throw static_cast<win32::error>(result);
-        }
-        if (disposition != nullptr)
-        {
-            *disposition = disp;
-        }
+        value_ = create_key(parent.get(), sub_key, desired_access, options, class_name, security_attributes,
+                            disposition, false);
+    }
+
+    // ── Create or open an existing key (from predefined_key) ──
+    registry_key(create_allow_exist_tag_t /*tag*/, predefined_key parent, win32::u16cstring_view sub_key,
+                 REGSAM desired_access = KEY_ALL_ACCESS, DWORD options = REG_OPTION_NON_VOLATILE,
+                 const wchar_t *class_name = nullptr, LPSECURITY_ATTRIBUTES security_attributes = nullptr,
+                 LPDWORD disposition = nullptr)
+    {
+        value_ = create_key(to_hkey(parent), sub_key, desired_access, options, class_name, security_attributes,
+                            disposition, true);
+    }
+
+    // ── Create or open an existing key (from registry_key const&) ──
+    registry_key(create_allow_exist_tag_t /*tag*/, registry_key const &parent, win32::u16cstring_view sub_key,
+                 REGSAM desired_access = KEY_ALL_ACCESS, DWORD options = REG_OPTION_NON_VOLATILE,
+                 const wchar_t *class_name = nullptr, LPSECURITY_ATTRIBUTES security_attributes = nullptr,
+                 LPDWORD disposition = nullptr)
+    {
+        value_ = create_key(parent.get(), sub_key, desired_access, options, class_name, security_attributes,
+                            disposition, true);
+    }
+
+    // ── Create or open an existing key without throwing (from predefined_key) ──
+    registry_key(create_noexcept_tag_t /*tag*/, predefined_key parent, win32::u16cstring_view sub_key,
+                 REGSAM desired_access = KEY_ALL_ACCESS, DWORD options = REG_OPTION_NON_VOLATILE) noexcept
+    {
+        value_ = create_key_noexcept(to_hkey(parent), sub_key, desired_access, options);
+    }
+
+    // ── Create or open an existing key without throwing (from registry_key const&) ──
+    registry_key(create_noexcept_tag_t /*tag*/, registry_key const &parent, win32::u16cstring_view sub_key,
+                 REGSAM desired_access = KEY_ALL_ACCESS, DWORD options = REG_OPTION_NON_VOLATILE) noexcept
+    {
+        value_ = create_key_noexcept(parent.get(), sub_key, desired_access, options);
+    }
+
+    // ── Open existing key without throwing (from predefined_key) ──
+    registry_key(open_noexcept_tag_t /*tag*/, predefined_key parent, win32::u16cstring_view sub_key,
+                 REGSAM desired_access = KEY_READ, DWORD options = 0) noexcept
+    {
+        (void)::RegOpenKeyExW(to_hkey(parent), win32::as_wide_view(sub_key).c_str(), options, desired_access, &value_);
+    }
+
+    // ── Open existing key without throwing (from registry_key const&) ──
+    registry_key(open_noexcept_tag_t /*tag*/, registry_key const &parent, win32::u16cstring_view sub_key,
+                 REGSAM desired_access = KEY_READ, DWORD options = 0) noexcept
+    {
+        (void)::RegOpenKeyExW(parent.get(), win32::as_wide_view(sub_key).c_str(), options, desired_access, &value_);
     }
 
     ~registry_key() noexcept
@@ -170,6 +202,41 @@ class registry_key
     }
 
   private:
+    static HKEY create_key_noexcept(HKEY parent, win32::u16cstring_view sub_key, REGSAM desired_access,
+                                    DWORD options) noexcept
+    {
+        HKEY value = nullptr;
+        DWORD disposition = 0;
+        (void)::RegCreateKeyExW(parent, win32::as_wide_view(sub_key).c_str(), 0, nullptr, options, desired_access,
+                                nullptr, &value, &disposition);
+        return value;
+    }
+
+    static HKEY create_key(HKEY parent, win32::u16cstring_view sub_key, REGSAM desired_access, DWORD options,
+                           const wchar_t *class_name, LPSECURITY_ATTRIBUTES security_attributes, LPDWORD disposition,
+                           bool allow_existing)
+    {
+        HKEY value = nullptr;
+        DWORD disp{};
+        const auto result =
+            ::RegCreateKeyExW(parent, win32::as_wide_view(sub_key).c_str(), 0, const_cast<wchar_t *>(class_name),
+                              options, desired_access, security_attributes, &value, &disp);
+        if (result != ERROR_SUCCESS)
+        {
+            throw static_cast<win32::error>(result);
+        }
+        if (!allow_existing && disp == REG_OPENED_EXISTING_KEY)
+        {
+            (void)::RegCloseKey(value);
+            throw win32::error::already_exists;
+        }
+        if (disposition != nullptr)
+        {
+            *disposition = disp;
+        }
+        return value;
+    }
+
     HKEY value_{nullptr};
 };
 } // namespace win32

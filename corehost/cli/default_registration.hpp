@@ -1,0 +1,62 @@
+#pragma once
+
+#include "shell/shell.hpp"
+#include "win32/registry_key.hpp"
+#include "win32/string.hpp"
+
+#include <string>
+
+namespace corehost::cli
+{
+
+inline constexpr win32::u16cstring_view startup_key_path = u"Console\\%%Startup";
+inline constexpr win32::u16cstring_view package_clsid = u"{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}";
+inline constexpr win32::u16cstring_view delegation_console_value = u"DelegationConsole";
+inline constexpr win32::u16cstring_view delegation_terminal_value = u"DelegationTerminal";
+
+// Applies the requested default-terminal change. Registration follows the
+// Set-CoreHostDefault.ps1 -Window rules without saving backups. Unregistration
+// removes only the two delegation values.
+inline void set_default_terminal(bool register_default, bool unregister_default)
+{
+    if (register_default)
+    {
+        const win32::registry_key startup{win32::create_noexcept, win32::predefined_key::hkcu, startup_key_path,
+                                          KEY_WRITE};
+        ::RegSetValueExW(startup.get(), reinterpret_cast<const wchar_t *>(delegation_console_value.data()), 0, REG_SZ,
+                         reinterpret_cast<const BYTE *>(package_clsid.data()),
+                         static_cast<DWORD>((package_clsid.size() + 1) * sizeof(char16_t)));
+        ::RegSetValueExW(startup.get(), reinterpret_cast<const wchar_t *>(delegation_terminal_value.data()), 0, REG_SZ,
+                         reinterpret_cast<const BYTE *>(package_clsid.data()),
+                         static_cast<DWORD>((package_clsid.size() + 1) * sizeof(char16_t)));
+
+        std::u16string clsid_root = u"Software\\Classes\\CLSID\\";
+        clsid_root.append(package_clsid.data(), package_clsid.size());
+
+        const win32::registry_key clsid{win32::create_noexcept, win32::predefined_key::hkcu,
+                                        win32::u16cstring_view{clsid_root.data(), clsid_root.size()}, KEY_ALL_ACCESS};
+        constexpr auto server_name = u"CoreHost Console Handoff Server";
+        ::RegSetValueExW(clsid.get(), nullptr, 0, REG_SZ, reinterpret_cast<const BYTE *>(server_name),
+                         sizeof(server_name));
+
+        const win32::registry_key local_server{win32::create_noexcept, clsid, u"LocalServer32", KEY_WRITE};
+
+        const auto module_path = shell::get_module_path();
+        std::u16string command;
+        command.reserve(module_path.size() + 12);
+        command.push_back(u'"');
+        command.append(module_path);
+        command.append(u"\" --window");
+        ::RegSetValueExW(local_server.get(), nullptr, 0, REG_SZ, reinterpret_cast<const BYTE *>(command.data()),
+                         static_cast<DWORD>((command.size() + 1) * sizeof(char16_t)));
+    }
+    else if (unregister_default)
+    {
+        const win32::registry_key startup{win32::open_noexcept, win32::predefined_key::hkcu, startup_key_path,
+                                          KEY_SET_VALUE};
+        ::RegDeleteValueW(startup.get(), reinterpret_cast<const wchar_t *>(delegation_console_value.data()));
+        ::RegDeleteValueW(startup.get(), reinterpret_cast<const wchar_t *>(delegation_terminal_value.data()));
+    }
+}
+
+} // namespace corehost::cli

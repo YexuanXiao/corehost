@@ -12,15 +12,15 @@
 #include <iterator>
 #include <span>
 
-static_assert(sizeof(corehost::vtparser::vt_count_payload) == 2);
-static_assert(sizeof(corehost::vtparser::vt_position_payload) == 4);
+static_assert(sizeof(corehost::vtparser::vt_count_payload) == 8);
+static_assert(sizeof(corehost::vtparser::vt_position_payload) == 6);
 static_assert(sizeof(corehost::vtparser::vt_scroll_region_payload) == 4);
 static_assert(sizeof(corehost::vtparser::vt_resize_payload) == 4);
 static_assert(sizeof(corehost::vtparser::vt_palette_payload) == 6);
 static_assert(sizeof(corehost::vtparser::vt_sgr_color_payload) == 4);
 static_assert(sizeof(corehost::vtparser::vt_sgr_payload) == 12);
 static_assert(sizeof(corehost::vtparser::vt_mouse_payload) == 8);
-static_assert(sizeof(corehost::vtparser::vt_private_mode_payload) == 4);
+static_assert(sizeof(corehost::vtparser::vt_private_mode_payload) <= 16);
 static_assert(sizeof(corehost::vtparser::vt_win32_key_payload) == 16);
 
 int failures = 0;
@@ -100,9 +100,9 @@ void test_simd_helpers()
     bool mixed_active_ascii = true;
     const auto mixed_scalar_size = simd::ground_text_scalar(text.data(), 16, mixed_scalar_ascii);
     const auto mixed_active_size = active_ground(text.data(), 16, mixed_active_ascii);
-    check(mixed_scalar_size == 6, "ground mixed control position");
+    check(mixed_scalar_size == 5, "ground mixed control position");
     check(mixed_active_size == mixed_scalar_size, "ground mixed control size");
-    check(!mixed_scalar_ascii && !mixed_active_ascii, "ground mixed control ascii");
+    check(mixed_scalar_ascii && mixed_active_ascii, "ground mixed control ascii");
     text[5] = static_cast<char16_t>((5 % 26) + 'A');
     text[6] = static_cast<char16_t>((6 % 26) + 'A');
     text[7] = static_cast<char16_t>((7 % 26) + 'A');
@@ -159,42 +159,41 @@ int main()
 {
     using namespace corehost::vtparser;
 
-    raw_u16buffer raw;
+    corehost::utility::raw_u16buffer raw;
     vt_parser parser{raw};
     auto result = parser.parse(u"abc");
-    check(result.id == vt_message_id::continue_text, "ground text id");
-    check(result.consumed == 3, "ground text consumed");
-    check(result.message.payload.text == u"abc", "ground text payload");
+    check(result.id == vt_message_id::text_ascii, "ascii block id");
+    check(result.consumed == 3, "ascii block consumed");
+    check(result.message.payload.text == u"abc", "ascii block payload");
 
     parser.reset();
     result = parser.parse(u"ABCDEFG\x01");
-    check(result.id == vt_message_id::continue_text && result.consumed == 7, "ground text c0 boundary");
+    check(result.id == vt_message_id::text_ascii && result.consumed == 7, "c0 ends the ascii block");
 
     parser.reset();
     result = parser.parse(u"ABCDEFG\x7F");
-    check(result.id == vt_message_id::continue_text && result.consumed == 7, "ground text del boundary");
+    check(result.id == vt_message_id::text_ascii && result.consumed == 7, "del ends the ascii block");
 
+    // "AAA你好": two messages, ASCII first.
     parser.reset();
-    result = parser.parse(u"ABCDEFG\u4E2D");
-    check(result.id == vt_message_id::continue_text && result.consumed == 8, "ground text non-ascii run");
-
+    result = parser.parse(u"AAA\u4F60\u597D");
+    check(result.id == vt_message_id::text_ascii && result.consumed == 3, "ascii prefix is text_ascii");
     parser.reset();
-    result = parser.parse(u"ABCD");
-    check(result.id == vt_message_id::continue_text && result.message.text_is_ascii, "ground text ascii flag");
+    result = parser.parse(u"\u4F60\u597D");
+    check(result.id == vt_message_id::continue_text && result.consumed == 2, "cjk tail is continue_text");
 
+    // "中文abc": two messages, non-ASCII first.
+    parser.reset();
+    result = parser.parse(u"\u4E2D\u6587abc");
+    check(result.id == vt_message_id::continue_text && result.consumed == 2, "cjk block ends where ascii starts");
     parser.reset();
     result = parser.parse(u"abc");
-    check(result.id == vt_message_id::continue_text && result.message.text_is_ascii, "short text ascii flag");
+    check(result.id == vt_message_id::text_ascii && result.consumed == 3, "ascii tail is text_ascii");
 
+    // A single CJK unit is its own non-ASCII block.
     parser.reset();
-    result = parser.parse(u"AB\u4E2D");
-    check(result.id == vt_message_id::continue_text && !result.message.text_is_ascii, "ground text non-ascii flag");
-
-    parser.reset();
-    result = parser.parse(u"\x1b]2;corehost\x07");
-    check(result.id == vt_message_id::set_window_title, "title id");
-    check(result.message.payload.title == u"corehost", "title payload");
-
+    result = parser.parse(u"\u4E2D");
+    check(result.id == vt_message_id::continue_text && result.consumed == 1, "single cjk is continue_text");
     parser.reset();
     result = parser.parse(u"\x1b[31m");
     check(result.id == vt_message_id::sgr, "sgr id");

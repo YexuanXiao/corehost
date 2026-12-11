@@ -1,11 +1,11 @@
 #pragma once
 
 #include "buffer.hpp"
+#include "utility/numeric.hpp"
 
-#include "style.hpp"
+#include "libscreen/style.hpp"
 
 #include <array>
-#include <charconv>
 #include <cstdint>
 
 namespace corehost::vtserializer
@@ -16,30 +16,25 @@ inline char *append_color(char *first, char *last, const screen::color &value, u
     if (value.kind == screen::color_kind::rgb)
     {
         *first++ = ';';
-        auto result = std::to_chars(first, last, base_code);
-        first = result.ptr;
+        first = utility::write_integer(first, last, base_code);
         *first++ = ';';
         *first++ = '2';
         for (unsigned shift = 16; shift != 0; shift -= 8)
         {
             *first++ = ';';
-            result = std::to_chars(first, last, (value.value >> shift) & 0xFFu);
-            first = result.ptr;
+            first = utility::write_integer(first, last, (value.value >> shift) & 0xFFu);
         }
         *first++ = ';';
-        result = std::to_chars(first, last, value.value & 0xFFu);
-        return result.ptr;
+        return utility::write_integer(first, last, value.value & 0xFFu);
     }
     if (value.kind == screen::color_kind::indexed)
     {
         *first++ = ';';
-        auto result = std::to_chars(first, last, base_code);
-        first = result.ptr;
+        first = utility::write_integer(first, last, base_code);
         *first++ = ';';
         *first++ = '5';
         *first++ = ';';
-        result = std::to_chars(first, last, value.value);
-        return result.ptr;
+        return utility::write_integer(first, last, value.value);
     }
     return first;
 }

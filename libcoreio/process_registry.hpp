@@ -11,7 +11,7 @@ namespace corehost::coreio
 
 // Windows process ids are 32-bit values. Store the bit pattern in int32_t and
 // convert back to uint32_t at the ABI boundary.
-class process_registry final
+class process_registry
 {
   public:
     void add(std::uint32_t process, std::uint32_t group = 0) noexcept

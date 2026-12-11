@@ -29,14 +29,20 @@ jobs:
             "-DCOREHOST_VERSION=$version" `
             -DBUILD_TESTS=OFF
 
-          cmake --build build-release-x64 --target corehost
+          # cmake --build build-release-x64 --target corehost
+          cmake --build build-release-x64 --target msix
 
-          if (!(Test-Path "build-release-x64/Release/corehost.exe")) {
-            echo "::error::x64 corehost.exe was not produced"
+          # if (!(Test-Path "build-release-x64/Release/corehost.exe")) {
+          #   echo "::error::x64 corehost.exe was not produced"
+          #   exit 1
+          # }
+          if (!(Test-Path "build-release-x64/Release/msix/CoreHost.msix")) {
+            echo "::error::x64 MSIX was not produced"
             exit 1
           }
 
-          Copy-Item "build-release-x64/Release/corehost.exe" "corehost_x64.exe" -Force
+          # Copy-Item "build-release-x64/Release/corehost.exe" "corehost_x64.exe" -Force
+          Copy-Item "build-release-x64/Release/msix/CoreHost.msix" "CoreHost_x64.msix" -Force
 
       - name: Build ARM64
         shell: pwsh
@@ -51,14 +57,20 @@ jobs:
             -DLIBUNICODE_SIMD_IMPLEMENTATION=none `
             -DBUILD_TESTS=OFF
 
-          cmake --build build-release-arm64 --target corehost
+          # cmake --build build-release-arm64 --target corehost
+          cmake --build build-release-arm64 --target msix
 
-          if (!(Test-Path "build-release-arm64/Release/corehost.exe")) {
-            echo "::error::ARM64 corehost.exe was not produced"
+          # if (!(Test-Path "build-release-arm64/Release/corehost.exe")) {
+          #   echo "::error::ARM64 corehost.exe was not produced"
+          #   exit 1
+          # }
+          if (!(Test-Path "build-release-arm64/Release/msix/CoreHost.msix")) {
+            echo "::error::ARM64 MSIX was not produced"
             exit 1
           }
 
-          Copy-Item "build-release-arm64/Release/corehost.exe" "corehost_arm64.exe" -Force
+          # Copy-Item "build-release-arm64/Release/corehost.exe" "corehost_arm64.exe" -Force
+          Copy-Item "build-release-arm64/Release/msix/CoreHost.msix" "CoreHost_arm64.msix" -Force
 
       - name: Upload to Release
         shell: pwsh
@@ -68,7 +80,7 @@ jobs:
             "Content-Type" = "application/octet-stream"
           }
 
-          foreach ($assetName in @("corehost_x64.exe", "corehost_arm64.exe")) {
+          foreach ($assetName in @("CoreHost_x64.msix", "CoreHost_arm64.msix")) {
             if (!(Test-Path $assetName)) {
               echo "::error::Release asset not found: ${assetName}"
               exit 1

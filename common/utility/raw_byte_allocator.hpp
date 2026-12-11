@@ -81,7 +81,7 @@ using raw_byte_allocator = raw_byte_allocator_impl<T>;
 template <typename T>
 struct raw_vector_allocator : raw_byte_allocator<T>
 {
-    static_assert(std::is_trivial_v<T>, "raw_byte_vector requires a trivial value type");
+    static_assert(std::is_trivially_copyable_v<T>, "raw_byte_vector requires a trivially copyable value type");
     using raw_byte_allocator<T>::raw_byte_allocator;
 };
 

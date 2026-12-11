@@ -11,7 +11,7 @@
 #include "IConsoleHandoff.h"
 #include "com/clsid.hpp"
 #include "com/com_ptr.hpp"
-#include "condrv_io.hpp"
+#include "libcoreio/condrv_io.hpp"
 #include "utility/log.hpp"
 #include "win32/com_apartment.hpp"
 #include "win32/error.hpp"

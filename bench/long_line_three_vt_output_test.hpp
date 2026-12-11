@@ -18,8 +18,8 @@ namespace bench
     auto trigger_name = unique_event_name();
     win32::event trigger{win32::create_tag, true, false, trigger_name};
 
-    auto command = quote(current_exe_path()) + L" --emit-long-line-3vt " + std::to_wstring(target_bytes) + L" " +
-                   quote(widen(marker)) + L" " + quote(widen(ready)) + L" " + quote(trigger_name);
+    auto command = quote(current_exe_path()) + u" --emit-long-line-3vt " + to_u16_string(target_bytes) + u" " +
+                   quote(widen(marker)) + u" " + quote(widen(ready)) + u" " + quote(trigger_name);
 
     conpty_session session{std::move(command)};
     if (!session.wait_for(ready, std::chrono::seconds{10}))
@@ -39,7 +39,7 @@ namespace bench
     const int64_t end = perf_counter();
     const size_t after = session.bytes_read();
 
-    session.stop();
+    session.stop_and_join();
     return scenario_result{
         .host = std::move(host),
         .name = std::move(name),

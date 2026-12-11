@@ -1,8 +1,8 @@
 #pragma once
 
 #include "buffer.hpp"
+#include "utility/numeric.hpp"
 
-#include <charconv>
 #include <cstdint>
 
 namespace corehost::vtserializer
@@ -30,11 +30,9 @@ inline void append_sgr_legacy(byte_buffer &output, std::uint16_t attributes)
     *first++ = '[';
     *first++ = '0';
     *first++ = ';';
-    auto result = std::to_chars(first, sequence + sizeof(sequence), fg_code);
-    first = result.ptr;
+    first = utility::write_integer(first, sequence + sizeof(sequence), fg_code);
     *first++ = ';';
-    result = std::to_chars(first, sequence + sizeof(sequence), bg_code);
-    first = result.ptr;
+    first = utility::write_integer(first, sequence + sizeof(sequence), bg_code);
     *first++ = 'm';
 
     output.append(std::span<const char8_t>{reinterpret_cast<const char8_t *>(sequence),

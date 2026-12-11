@@ -11,10 +11,22 @@ inline std::optional<key_event> key_from_message(vtparser::vt_message_id id,
 {
     if (id == vtparser::vt_message_id::win32_input_key)
     {
+        auto character = message.payload.win32_key.uc;
+        // Win32 input mode reports Backspace as VK_BACK with 0x08, 0x7F or 0
+        // in Uc. VT editors distinguish Backspace from Ctrl+H by 0x7F, so
+        // normalize every Backspace spelling to DEL/0x7F.
+        if (static_cast<std::uint16_t>(message.payload.win32_key.vk) == 0x08 &&
+            (character == 0x08 || character == 0x7F || character == 0))
+        {
+            character = 0x7F;
+        }
         return key_event{
-            message.payload.win32_key.uc,           static_cast<virtual_key>(message.payload.win32_key.vk),
-            message.payload.win32_key.sc,           message.payload.win32_key.control_state,
-            message.payload.win32_key.repeat_count, message.payload.win32_key.key_down,
+            character,
+            static_cast<virtual_key>(message.payload.win32_key.vk),
+            static_cast<std::uint32_t>(message.payload.win32_key.control_state),
+            static_cast<std::uint16_t>(message.payload.win32_key.sc),
+            static_cast<std::uint16_t>(message.payload.win32_key.repeat_count),
+            message.payload.win32_key.key_down,
         };
     }
 
@@ -105,6 +117,46 @@ inline std::optional<key_event> key_from_message(vtparser::vt_message_id id,
         break;
     default:
         return std::nullopt;
+    }
+
+    // dwControlKeyState 由序列的修饰键参数算出。ENHANCED_KEY 标记键盘左侧的键簇：
+    // `~` 序列产生的按键要置，SS3 产生的不置。两种写法共用 key_* 这些 id，
+    // 因此 `~` 的处理把编号写进 count.value，只有它们带这个标志。
+    if (id != vtparser::vt_message_id::key_ctrl_up && id != vtparser::vt_message_id::key_ctrl_down &&
+        id != vtparser::vt_message_id::key_ctrl_left && id != vtparser::vt_message_id::key_ctrl_right)
+    {
+        const int vt_modifiers = message.payload.count.modifier > 0 ? message.payload.count.modifier - 1 : 0;
+        std::uint32_t state = 0;
+        if ((vt_modifiers & 1) != 0)
+        {
+            state |= 0x0010u; // SHIFT_PRESSED
+        }
+        if ((vt_modifiers & 2) != 0)
+        {
+            state |= 0x0002u; // LEFT_ALT_PRESSED
+        }
+        if ((vt_modifiers & 4) != 0)
+        {
+            state |= 0x0008u; // LEFT_CTRL_PRESSED
+        }
+        switch (id)
+        {
+        case vtparser::vt_message_id::key_home:
+        case vtparser::vt_message_id::key_end:
+        case vtparser::vt_message_id::key_insert:
+        case vtparser::vt_message_id::key_delete:
+        case vtparser::vt_message_id::key_page_up:
+        case vtparser::vt_message_id::key_page_down:
+            // `~` 序列会把编号写进 count.value；SS3 不写，此时不加 ENHANCED_KEY。
+            if (message.payload.count.value != 0)
+            {
+                state |= 0x0100u; // ENHANCED_KEY
+            }
+            break;
+        default:
+            break;
+        }
+        event.control_state = state;
     }
     return event;
 }

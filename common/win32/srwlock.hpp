@@ -4,7 +4,7 @@
 //
 // Provides standard-library-shaped wrappers around SRWLOCK and
 // CONDITION_VARIABLE. The project does not use CRITICAL_SECTION,
-// std::mutex or std::shared_mutex directly: SRWLock is smaller,
+// STL mutex types directly: SRWLock is smaller,
 // allocation-free and supports shared (reader) acquisition.
 //
 // Design:

@@ -5,11 +5,29 @@
 #include <libunicode/convert.h>
 
 #include <array>
+#include <cassert>
 #include <string_view>
-#include <string>
 
 namespace corehost::vtserializer
 {
+
+namespace detail
+{
+
+// 解码器读到高代理项时会无条件读取下一个单元，所以 input 不能以孤立
+// 高代理项结尾。所有写 cell 的入口都已通过 next_codepoint 把孤立代理项
+// 归一为 U+FFFD，这里只做断言而不是分支。
+[[nodiscard]] inline bool ends_with_high_surrogate(std::u16string_view text) noexcept
+{
+    if (text.empty())
+    {
+        return false;
+    }
+    const auto last = static_cast<char16_t>(text.back());
+    return last >= 0xD800 && last < 0xDC00;
+}
+
+} // namespace detail
 
 inline void append_utf16_unit(byte_buffer &output, char16_t unit)
 {
@@ -17,26 +35,17 @@ inline void append_utf16_unit(byte_buffer &output, char16_t unit)
     unicode::decoder<char16_t> decoder;
     unicode::encoder<char> encoder;
     const char16_t *iterator = &unit;
-    auto *last = encoder(decoder(iterator).value_or(0xFFFD), encoded.data());
-    if (last == encoded.data() + 1)
-    {
-        output.push_back(static_cast<char8_t>(encoded[0]));
-        return;
-    }
+    const auto *last = encoder(decoder(iterator).value_or(0xFFFD), encoded.data());
     output.append(std::span<const char8_t>{reinterpret_cast<const char8_t *>(encoded.data()),
                                            static_cast<std::size_t>(last - encoded.data())});
 }
 
 inline void append_utf16(byte_buffer &output, std::u16string_view text)
 {
-    if (text.size() == 1)
-    {
-        append_utf16_unit(output, text[0]);
-        return;
-    }
+    assert(!detail::ends_with_high_surrogate(text));
 
     const auto offset = output.size();
-    output.resize(offset + vtparser::narrow_capacity_from_wide(text.size(), true));
+    output.resize(offset + utility::narrow_capacity_from_wide(text.size(), true));
 
     auto *first = reinterpret_cast<char *>(output.mutable_data() + offset);
     auto *last = first;
