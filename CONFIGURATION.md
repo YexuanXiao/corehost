@@ -39,8 +39,8 @@ CoreHost never fails to start because of a bad configuration value.
 - **Default**: `graphemes`
 
 Chooses how the width of a cell is measured. `console` uses the legacy
-console rules, `graphemes` counts grapheme clusters, `wcswidth` uses the
-Unicode East Asian Width rules.
+console rules, `graphemes` uses the Unicode rules, `wcswidth` uses the
+POSIX rules.
 
 ## start_acp
 
