@@ -3,7 +3,7 @@
 **corehost** is a reimplementation of Windows conhost.
 
 <p align="center">
-  <img src="corehost/corehost.png" alt="corehost logo" width="200">
+  <img src="corehost/corehost.svg" alt="corehost logo" width="200">
 </p>
 
 ## News
