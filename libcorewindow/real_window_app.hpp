@@ -105,20 +105,23 @@ class real_window_app
         switch (action)
         {
         case clipboard_action::none:
+            pending_copy_text_.clear();
             return;
         case clipboard_action::copy: {
-            std::optional<std::u16string> text;
+            if (pending_copy_text_.empty())
             {
                 std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-                text = selection_text();
+                (void)selection_text_into(pending_copy_text_);
             }
-            if (text)
+            if (!pending_copy_text_.empty())
             {
-                (void)commit_copy(std::move(*text));
+                (void)commit_copy(pending_copy_text_);
             }
+            pending_copy_text_.clear();
             return;
         }
         case clipboard_action::paste: {
+            pending_copy_text_.clear();
             const auto text = read_clipboard();
             if (!text)
             {
@@ -713,6 +716,41 @@ class real_window_app
         return true;
     }
 
+    void prepare_selection_copy()
+    {
+        (void)selection_text_into(pending_copy_text_);
+        pending_clipboard_ = clipboard_action::copy;
+        clear_selections();
+    }
+
+    void handle_right_click()
+    {
+        switch (config_.mouse.right_click)
+        {
+        case config::right_click_action::automatic:
+            if (has_selection())
+            {
+                prepare_selection_copy();
+            }
+            else
+            {
+                pending_clipboard_ = clipboard_action::paste;
+            }
+            break;
+        case config::right_click_action::copy:
+            if (has_selection())
+            {
+                prepare_selection_copy();
+            }
+            break;
+        case config::right_click_action::paste:
+            pending_clipboard_ = clipboard_action::paste;
+            break;
+        case config::right_click_action::none:
+            break;
+        }
+    }
+
     [[nodiscard]] bool handle_control_shortcut(const window_input_event &event) noexcept
     {
         if (!event.control || event.alt)
@@ -927,15 +965,7 @@ class real_window_app
                 // 只在"松开且未拖动"时动作，避免拖动中被当成点击。
                 if (event.button == window_input_event::mouse_button::right)
                 {
-                    if (has_selection())
-                    {
-                        pending_clipboard_ = clipboard_action::copy;
-                        clear_selections();
-                    }
-                    else
-                    {
-                        pending_clipboard_ = clipboard_action::paste;
-                    }
+                    handle_right_click();
                 }
                 else if (event.button == window_input_event::mouse_button::middle && config_.mouse.middle_click_paste)
                 {
@@ -1668,10 +1698,11 @@ class real_window_app
         sync_selection_to_kernel();
     }
 
-    // 锁内：把选区文本取出来（纯内存）。写剪贴板在锁外做，见 commit_clipboard。
-    [[nodiscard]] std::optional<std::u16string> selection_text()
+    // 锁内：把选区文本取出来（纯内存）。写剪贴板在锁外做，见 commit_copy。
+    // The caller owns the buffer so repeated copies retain its capacity.
+    bool selection_text_into(std::u16string &text)
     {
-        std::u16string text;
+        text.clear();
         if (virtual_selection_.active)
         {
             // 选区包含历史行：console_state 只描述可见区，必须用窗口的虚拟坐标取文本。
@@ -1683,19 +1714,19 @@ class real_window_app
         }
         else
         {
-            return std::nullopt;
+            return false;
         }
         if (text.empty())
         {
             LOG2("copy shortcut produced empty text");
-            return std::nullopt;
+            return false;
         }
         LOG2("copy shortcut text length=%zu", text.size());
-        return text;
+        return true;
     }
 
     // 锁外：真正的剪贴板写入。OpenClipboard 会被其它进程阻塞，不能在锁内。
-    bool commit_copy(std::u16string &&text)
+    bool commit_copy(const std::u16string &text)
     {
         return clipboard_.copy_text(window_.handle(), text);
     }
@@ -1937,6 +1968,7 @@ class real_window_app
     bool scrollbar_focused_{};
     bool dragging_scrollbar_{};
     clipboard_action pending_clipboard_{clipboard_action::none};
+    std::u16string pending_copy_text_{};
     scroll_repeat_action repeat_action_{scroll_repeat_action::none};
     UINT_PTR repeat_timer_{};
     ULONGLONG repeat_started_{};

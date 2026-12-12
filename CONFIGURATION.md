@@ -441,13 +441,19 @@ Parsed but not consulted.
 
 ## right_click_action
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `mouse.right_click_action`
 - **Type**: enumeration (string)
 - **Allowed values**: `automatic`, `copy`, `paste`, `none`
 - **Default**: `automatic`
 
-Parsed but the right-click behavior is currently fixed.
+- `automatic`: copies and clears the selection when one exists, otherwise pastes.
+- `copy`: copies and clears the selection when one exists, otherwise does nothing.
+- `paste`: always pastes.
+- `none`: does nothing.
+
+Copy actions capture the selection before clearing it, so the copied text remains
+the full selected content.
 
 ## middle_click_paste
 
