@@ -45,6 +45,13 @@ void std::_Xlength_error(const char *)
 {
     std::abort();
 }
+
+// 同上：std::u16string 的分配失败分支会调用它。DLL 不链接 msvcp140，
+// 由这里就地提供，避免变成 std::_Xbad_alloc 的 msvcp140 导入。
+[[noreturn]] void std::_Xbad_alloc()
+{
+    std::abort();
+}
 #pragma warning(push)
 #pragma warning(disable : 4273)
 extern std::_Prhand std::_Raise_handler = nullptr;
