@@ -8,23 +8,20 @@
   COREHOST_MSIX_IDENTITY_VERSION. Keep Publisher in sync with the signing
   certificate. makeappx only creates the unsigned .msix payload.
 
-  Default terminal support:
   The com.microsoft.windows.console.host and com.microsoft.windows.terminal.host
   app extensions below are what makes CoreHost show up in the "Default terminal
-  application" lists. Windows discovers those with AppExtensionCatalog, pairs a
-  console host and a terminal host from the same package (DelegationConfig::
-  s_GetAvailablePackages), and activates the CLSIDs declared here. CoreHost
-  implements both roles in a single class. When the user then selects it, the
-  CLSIDs are written to HKCU\Console\%%Startup (DelegationConsole /
-  DelegationTerminal); conhost activates DelegationConsole and requires it to
-  implement the IDefaultTerminalMarker interface (746E6BC0-AB05-4E38-
-  AB14-71E86763141F), so that interface must stay registered here as well.
+  application" lists. When the user then selects it, the CLSIDs are written to
+  HKCU\Console\%%Startup (DelegationConsole / DelegationTerminal).
+
+  conhost will check DelegationConsole and DelegationTerminal, and then activate
+  only DelegationConsole. corehost does not implement ITerminalHandoff, so it
+  provides a fake CLSID, which is sufficient for it to work.
 
   The ProxyStubClsid for the handoff interfaces is CoreHost's own proxy CLSID,
-  C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7. It is the PROXY_CLSID_IS defined in
-  proxy/CMakeLists.txt and compiled into proxy/<arch>/dlldata.c, so the
-  literal CLSIDs below and OpenConsoleProxy.dll always carry the same value.
-  Keep this in sync with common/com/clsid.hpp (corehost_proxy).
+  C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7, and the CLSID must be unique. It is the
+  PROXY_CLSID_IS defined in proxy/CMakeLists.txt and compiled into
+  proxy/<arch>/dlldata.c, so the literal CLSIDs below and OpenConsoleProxy.dll
+  always carry the same value. Keep this in sync with common/com/clsid.hpp.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -50,7 +47,8 @@
   </Properties>
 
   <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.28200.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0"
+      MaxVersionTested="10.0.28200.0" />
   </Dependencies>
 
   <Resources>
@@ -104,27 +102,33 @@
 
       <Extensions>
         <uap3:Extension Category="windows.appExecutionAlias" Executable="corehostw.exe"
-                          EntryPoint="Windows.FullTrustApplication">
+          EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="corehostw.exe" />
             <desktop:ExecutionAlias Alias="corehost.exe" />
+            <!-- Win+X will look for wt.exe to determine whether the terminal is installed. -->
+            <desktop:ExecutionAlias Alias="wt.exe" />
           </uap3:AppExecutionAlias>
         </uap3:Extension>
+
         <uap3:Extension Category="windows.appExtension">
           <uap3:AppExtension Name="com.microsoft.windows.console.host"
-                             Id="CoreHost"
-                             DisplayName="CoreHost"
-                             Description="CoreHost Console">
+            Id="CoreHost"
+            DisplayName="CoreHost"
+            Description="CoreHost Console">
             <uap3:Properties>
               <Clsid>{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}</Clsid>
             </uap3:Properties>
           </uap3:AppExtension>
         </uap3:Extension>
+
+        <!-- corehost does not actually implement the interface, but it must register it because
+        conhost checks both DelegationConsole and DelegationTerminal. -->
         <uap3:Extension Category="windows.appExtension">
           <uap3:AppExtension Name="com.microsoft.windows.terminal.host"
-                             Id="CoreHost"
-                             DisplayName="CoreHost"
-                             Description="CoreHost Terminal">
+            Id="CoreHost"
+            DisplayName="CoreHost"
+            Description="CoreHost Terminal">
             <uap3:Properties>
               <Clsid>{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}</Clsid>
             </uap3:Properties>
@@ -133,30 +137,32 @@
 
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:ExeServer DisplayName="CoreHost default console" Executable="corehostw.exe" Arguments="--window">
+            <com:ExeServer DisplayName="CoreHost default console"
+              Executable="corehostw.exe"
+              Arguments="--window">
               <com:Class Id="47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B" />
             </com:ExeServer>
             <com:SurrogateServer DisplayName="CoreHost shell context menu">
               <com:Class Id="2E957831-B4D2-4B78-99D5-66A77C9DA5BE"
-                         Path="CoreHostShellExt.dll"
-                         ThreadingModel="STA" />
+                Path="CoreHostShellExt.dll"
+                ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
         </com:Extension>
 
         <com:Extension Category="windows.comInterface">
           <com:ComInterface>
+            <!-- The CLSID must be unique, and each package that provides a console
+             (WT Stable, WT Preview, WT Canary, corehost) must use a different ID. -->
             <com:ProxyStub Id="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7"
-                           DisplayName="OpenConsoleHandoffProxy"
-                           Path="OpenConsoleProxy.dll" />
+              DisplayName="OpenConsoleHandoffProxy"
+              Path="OpenConsoleProxy.dll" />
             <com:Interface Id="E686C757-9A35-4A1C-B3CE-0BCC8B5C69F4"
-                           ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
-            <!-- ITerminalHandoff3 -->
+              ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
             <com:Interface Id="6F23DA90-15C5-4203-9DB0-64E73F1B1B00"
-                           ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
-            <!-- IDefaultTerminalMarker -->
+              ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
             <com:Interface Id="746E6BC0-AB05-4E38-AB14-71E86763141F"
-                           ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
+              ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
           </com:ComInterface>
         </com:Extension>
 

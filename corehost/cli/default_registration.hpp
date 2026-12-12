@@ -1,24 +1,44 @@
 #pragma once
 
 #include "shell/shell.hpp"
+#include "utility/notification.hpp"
 #include "win32/registry_key.hpp"
 #include "win32/string.hpp"
 
 #include <string>
+#include <appmodel.h>
 
 namespace corehost::cli
 {
+
+[[nodiscard]] bool is_packaged() noexcept
+{
+    UINT32 length = 0;
+    return ::GetCurrentPackageFullName(&length, nullptr) != APPMODEL_ERROR_NO_PACKAGE;
+}
 
 inline constexpr win32::u16cstring_view startup_key_path = u"Console\\%%Startup";
 inline constexpr win32::u16cstring_view package_clsid = u"{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}";
 inline constexpr win32::u16cstring_view delegation_console_value = u"DelegationConsole";
 inline constexpr win32::u16cstring_view delegation_terminal_value = u"DelegationTerminal";
 
+void send_not_packaged() noexcept
+{
+    notification::send(u"CoreHost is not installed as a package",
+                       u"Setting CoreHost as the default console requires the CoreHost MSIX package. Install the "
+                       u"package and try again.");
+}
+
 // Applies the requested default-terminal change. Registration follows the
 // Set-CoreHostDefault.ps1 -Window rules without saving backups. Unregistration
 // removes only the two delegation values.
 inline void set_default_terminal(bool register_default, bool unregister_default)
 {
+    if (!is_packaged())
+    {
+        return send_not_packaged();
+    }
+
     if (register_default)
     {
         const win32::registry_key startup{win32::create_noexcept, win32::predefined_key::hkcu, startup_key_path,
