@@ -74,8 +74,8 @@ The manifest declares CoreHost as a default terminal candidate:
   default terminal list.
 - That class is registered as an `ExeServer` on `corehostw.exe`, which must
   expose `IConsoleHandoff`, `IDefaultTerminalMarker`, and `ITerminalHandoff3`.
-  `IDefaultTerminalMarker` is what lets the handoff happen under "Let Windows
-  decide", so it cannot be dropped.
+  `ITerminalHandoff3` and `IDefaultTerminalMarker` is what lets the handoff
+  happen, so it cannot be dropped.
 - The three interfaces are registered under a single `ProxyStub` entry whose
   CLSID is CoreHost's own proxy CLSID
   `C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7` and whose payload is
