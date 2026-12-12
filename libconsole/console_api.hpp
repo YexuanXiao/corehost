@@ -828,7 +828,19 @@ class console_api
                     if (echo)
                     {
                         echo_cursor.x = 0;
-                        ++echo_cursor.y;
+                        if (echo_cursor.y + 1 >= static_cast<std::int32_t>(buffer_.height()))
+                        {
+                            // At the bottom the echoed command line must enter
+                            // history before the command output starts. Merely
+                            // clamping the cursor would let that output overwrite
+                            // the command line.
+                            buffer_.scroll_up(1, state_.default_style);
+                            echo_cursor.y = static_cast<std::int32_t>(buffer_.height()) - 1;
+                        }
+                        else
+                        {
+                            ++echo_cursor.y;
+                        }
                         state_.echo_line_feed = true;
                     }
                     auto &expanded = scratch1_;

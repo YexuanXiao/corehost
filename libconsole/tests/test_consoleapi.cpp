@@ -1011,6 +1011,32 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
+    corehost::screen::screen_buffer bottom_buffer{corehost::interop::cell_extent{4, 2}};
+    corehost::console::console_state bottom_state{4, 2};
+    win32::event bottom_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_state bottom_queue_state;
+    corehost::consoleinput::input_channel bottom_queue{bottom_queue_state, bottom_queue_event.view()};
+    bottom_buffer.set_cursor_position(0, 1);
+    bottom_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
+    bottom_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
+    corehost::consoleapi::console_api bottom_api{bottom_buffer, bottom_state, bottom_queue, test_objects,
+                                                 test_window,   test_processes,  test_payload};
+    corehost::coreio::io_msg bottom_message{};
+    bottom_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
+    bottom_message.descriptor.OutputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + sizeof(char16_t);
+    auto *bottom_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(bottom_message.body);
+    bottom_header->ApiNumber = ConsolepReadConsole;
+    auto *bottom_request =
+        reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(bottom_message.body + sizeof(CONSOLE_MSG_HEADER));
+    bottom_request->Unicode = TRUE;
+    bottom_api.handle(bottom_message);
+    if (bottom_buffer.at(0, 0).primary() != u'A' || bottom_buffer.cursor_y() != 1)
+    {
+        std::fprintf(stderr, "bottom-line echo did not scroll the command line\n");
+        return EXIT_FAILURE;
+    }
+
     corehost::screen::screen_buffer cluster_buffer{corehost::interop::cell_extent{8, 2}};
     corehost::console::console_state cluster_state{8, 2};
     cluster_state.measurement = corehost::config::text_measurement::graphemes;
