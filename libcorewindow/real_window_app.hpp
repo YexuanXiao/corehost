@@ -761,10 +761,15 @@ class real_window_app
         }
 
         context_.resize(columns, rows);
+        api_.on_screen_resize();
+        LOG2("console resize after screen=%zux%zu cursor=(%d,%d)", context_.screen().width(),
+             context_.screen().height(), context_.screen().cursor_x(), context_.screen().cursor_y());
         consoleinput::window_event resized{};
         resized.size = interop::cell_extent{grid.columns, grid.rows};
         context_.input().push(consoleinput::input_event{resized});
         session_.complete_pending();
+        LOG2("console resize done screen=%zux%zu cursor=(%d,%d)", context_.screen().width(), context_.screen().height(),
+             context_.screen().cursor_x(), context_.screen().cursor_y());
     }
 
     bool handle_input(const window_input_event &event)
@@ -1727,6 +1732,8 @@ class real_window_app
         std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
         auto &screen = context_.screen();
         auto &state = context_.state();
+        LOG2("provider screen=%zux%zu cursor=(%d,%d)", screen.width(), screen.height(), screen.cursor_x(),
+             screen.cursor_y());
 
         const bool scrolled = screen.take_scroll_up() != 0;
         const bool alternate_changed = state.output.alternate_changed;

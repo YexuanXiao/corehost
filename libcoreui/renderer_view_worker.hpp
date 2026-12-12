@@ -606,6 +606,8 @@ class renderer_view_worker
 
         frame_cursor_position_ = view_.cursor_position();
         frame_cursor_appearance_ = view_.cursor_appearance();
+        LOG2("frame cursor view=(%d,%d) screen=%zux%zu", frame_cursor_position_.x, frame_cursor_position_.y,
+             frame_columns_, frame_rows_);
         frame_selection_ = view_.selection();
         frame_composition_changed_ = committed_.composition_changed(view_.ime_composition());
         frame_focused_ = view_.has_focus();

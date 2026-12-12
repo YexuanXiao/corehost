@@ -530,6 +530,18 @@ class console_api
         return;
     }
 
+    // The active cooked line moves when the console buffer is reflowed. Keep
+    // its echo origin on the same logical line; otherwise the next redraw puts
+    // the prompt and cursor back on the old row.
+    void on_screen_resize() noexcept
+    {
+        if (!cooked_active_)
+        {
+            return;
+        }
+        cooked_origin_.y = buffer_.cursor_y();
+    }
+
     void read_console_input(coreio::io_msg &message, bool pending_allowed = true) noexcept
     {
         if (coreio::require_in<CONSOLE_GETCONSOLEINPUT_MSG>(message))
@@ -828,7 +840,19 @@ class console_api
                     if (echo)
                     {
                         echo_cursor.x = 0;
-                        ++echo_cursor.y;
+                        if (echo_cursor.y + 1 >= static_cast<std::int32_t>(buffer_.height()))
+                        {
+                            // At the bottom the echoed command line must enter
+                            // history before the command output starts. Merely
+                            // clamping the cursor would let that output overwrite
+                            // the command line.
+                            buffer_.scroll_up(1, state_.default_style);
+                            echo_cursor.y = static_cast<std::int32_t>(buffer_.height()) - 1;
+                        }
+                        else
+                        {
+                            ++echo_cursor.y;
+                        }
                         state_.echo_line_feed = true;
                     }
                     auto &expanded = scratch1_;

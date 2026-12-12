@@ -104,6 +104,24 @@ int main()
     check(f.status == 0, "negative relative offset must be allowed");
     check(f.buffer.viewport_origin() == corehost::screen::coord{0, 1}, "negative relative offset must move back");
 
+    // 5) 光标在最后一行且后面没有单元格时，增高窗口必须把光标映射到最后一行。
+    corehost::screen::screen_buffer cursor_buffer{corehost::interop::cell_extent{8, 2}};
+    corehost::console::console_state cursor_state{8, 2};
+    std::u16string lines;
+    for (int i = 0; i < 12; ++i)
+    {
+        lines += u"line";
+        lines.push_back(static_cast<char16_t>(u'0' + i / 10));
+        lines.push_back(static_cast<char16_t>(u'0' + i % 10));
+        lines += u"\r\n";
+    }
+    lines += u">";
+    (void)cursor_buffer.write_text_lines(lines, cursor_state.measurement, cursor_state.ambiguous_is_wide,
+                                         cursor_state.default_style, true, cursor_state.scroll_top(),
+                                         cursor_state.scroll_bottom(), true, cursor_state.default_hyperlink);
+    cursor_buffer.resize(corehost::interop::cell_extent{8, 6}, cursor_state.default_style);
+    check(cursor_buffer.cursor_y() == 5, "cursor at end of line must map to the last resized row");
+
     if (failures != 0)
     {
         std::fprintf(stderr, "console resize rules test failed: %d\n", failures);

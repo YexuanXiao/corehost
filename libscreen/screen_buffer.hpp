@@ -8,6 +8,7 @@
 #include "image.hpp"
 #include "legacy_projection.hpp"
 #include "text_writer.hpp"
+#include "utility/log.hpp"
 #include "style.hpp"
 
 #include <algorithm>
@@ -2577,6 +2578,15 @@ inline void screen_buffer::reflow_into(std::span<const reflow_source> sources, s
 
                 target_x += columns;
             }
+            if (!result.cursor_found && cursor_line && row_index == cursor_source_row)
+            {
+                // The cursor can sit just after the last cell (end of the
+                // prompt). There is no cell at that offset, so record it at the
+                // row's output end before the row is finalized or wrapped.
+                result.cursor_row = result.rows.size();
+                result.cursor_column = target_x;
+                result.cursor_found = true;
+            }
         }
 
         assert(target_x <= std::numeric_limits<std::uint16_t>::max());
@@ -2597,6 +2607,17 @@ inline void screen_buffer::resize(interop::cell_extent size, cell_style fill_sty
     const auto width = static_cast<std::size_t>(size.columns);
     const auto height = static_cast<std::size_t>(size.rows);
     assert(width != 0 && height != 0);
+    LOG2("screen resize begin old=%zux%zu new=%zux%zu history=%zu cursor=%d,%d", width_, height_, width, height,
+         history_.size(), cursor_.x, cursor_.y);
+    const auto begin_char_at = [](const row_block &row, std::size_t x) {
+        return x < row.cells.size() ? row.cells[x].primary() : char16_t{};
+    };
+    for (std::size_t index = 0; index < std::min<std::size_t>(history_.size(), 4); ++index)
+    {
+        const auto &row = history_[index];
+        LOG2("screen resize before[%zu]=%04x%04x%04x%04x used=%u", index, begin_char_at(row, 0), begin_char_at(row, 1),
+             begin_char_at(row, 2), begin_char_at(row, 3), static_cast<unsigned>(row.state.used_columns));
+    }
 
     // Cached rows/template carry the old width. Keeping them across a resize
     // lets scroll_up copy a new-width blank template into an old-width row.
@@ -2670,6 +2691,29 @@ inline void screen_buffer::resize(interop::cell_extent size, cell_style fill_sty
     {
         cursor_ = coord{std::clamp<std::int32_t>(cursor_.x, 0, static_cast<std::int32_t>(width) - 1),
                         std::clamp<std::int32_t>(cursor_.y, 0, static_cast<std::int32_t>(height) - 1)};
+    }
+    LOG2("screen resize end new=%zux%zu history=%zu result_rows=%zu cursor=%d,%d", width_, height_, history_.size(),
+         result.rows.size(), cursor_.x, cursor_.y);
+    const auto char_at = [](const row_block &row, std::size_t x) {
+        return x < row.cells.size() ? row.cells[x].primary() : char16_t{};
+    };
+    if (!history_.empty() && height_ != 0)
+    {
+        const auto &history_last = history_.back();
+        const auto &history_first = history_.front();
+        const auto &active_first = main_.block(0);
+        const auto &active_last = main_.block(height_ - 1);
+        LOG2("screen resize rows history_first=%04x%04x history_last=%04x%04x active_first=%04x%04x "
+             "active_last=%04x%04x",
+             char_at(history_first, 0), char_at(history_first, 1), char_at(history_last, 0), char_at(history_last, 1),
+             char_at(active_first, 0), char_at(active_first, 1), char_at(active_last, 0), char_at(active_last, 1));
+        const auto history_probe = std::min<std::size_t>(history_.size(), 6);
+        for (std::size_t index = 0; index < history_probe; ++index)
+        {
+            const auto &row = history_[index];
+            LOG2("screen resize history[%zu]=%04x%04x%04x%04x used=%u", index, char_at(row, 0), char_at(row, 1),
+                 char_at(row, 2), char_at(row, 3), static_cast<unsigned>(row.state.used_columns));
+        }
     }
 }
 inline void screen_buffer::set_alternate(bool enabled)

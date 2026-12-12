@@ -460,6 +460,8 @@ class renderer_view
     const bool cursor_changed = screen_.cursor_position() != next_cursor_position ||
                                 !same_cursor_appearance(cursor_appearance_, source_state.cursor());
     screen_.set_cursor_position(next_cursor_position);
+    LOG2("mirror cursor source=(%d,%d) mirror=(%d,%d) size=%zux%zu", next_cursor_position.x, next_cursor_position.y,
+         screen_.cursor_x(), screen_.cursor_y(), width(), height());
     cursor_appearance_ = source_state.cursor();
 
     corehost::console::selection_range next_selection{};
