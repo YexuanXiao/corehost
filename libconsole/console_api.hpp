@@ -530,6 +530,18 @@ class console_api
         return;
     }
 
+    // The active cooked line moves when the console buffer is reflowed. Keep
+    // its echo origin on the same logical line; otherwise the next redraw puts
+    // the prompt and cursor back on the old row.
+    void on_screen_resize() noexcept
+    {
+        if (!cooked_active_)
+        {
+            return;
+        }
+        cooked_origin_.y = buffer_.cursor_y();
+    }
+
     void read_console_input(coreio::io_msg &message, bool pending_allowed = true) noexcept
     {
         if (coreio::require_in<CONSOLE_GETCONSOLEINPUT_MSG>(message))

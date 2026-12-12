@@ -2578,6 +2578,15 @@ inline void screen_buffer::reflow_into(std::span<const reflow_source> sources, s
 
                 target_x += columns;
             }
+            if (!result.cursor_found && cursor_line && row_index == cursor_source_row)
+            {
+                // The cursor can sit just after the last cell (end of the
+                // prompt). There is no cell at that offset, so record it at the
+                // row's output end before the row is finalized or wrapped.
+                result.cursor_row = result.rows.size();
+                result.cursor_column = target_x;
+                result.cursor_found = true;
+            }
         }
 
         assert(target_x <= std::numeric_limits<std::uint16_t>::max());
