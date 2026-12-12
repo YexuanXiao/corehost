@@ -2615,9 +2615,8 @@ inline void screen_buffer::resize(interop::cell_extent size, cell_style fill_sty
     for (std::size_t index = 0; index < std::min<std::size_t>(history_.size(), 4); ++index)
     {
         const auto &row = history_[index];
-        LOG2("screen resize before[%zu]=%04x%04x%04x%04x used=%u", index, begin_char_at(row, 0),
-             begin_char_at(row, 1), begin_char_at(row, 2), begin_char_at(row, 3),
-             static_cast<unsigned>(row.state.used_columns));
+        LOG2("screen resize before[%zu]=%04x%04x%04x%04x used=%u", index, begin_char_at(row, 0), begin_char_at(row, 1),
+             begin_char_at(row, 2), begin_char_at(row, 3), static_cast<unsigned>(row.state.used_columns));
     }
 
     // Cached rows/template carry the old width. Keeping them across a resize
@@ -2706,16 +2705,14 @@ inline void screen_buffer::resize(interop::cell_extent size, cell_style fill_sty
         const auto &active_last = main_.block(height_ - 1);
         LOG2("screen resize rows history_first=%04x%04x history_last=%04x%04x active_first=%04x%04x "
              "active_last=%04x%04x",
-             char_at(history_first, 0), char_at(history_first, 1), char_at(history_last, 0),
-             char_at(history_last, 1), char_at(active_first, 0), char_at(active_first, 1),
-             char_at(active_last, 0), char_at(active_last, 1));
+             char_at(history_first, 0), char_at(history_first, 1), char_at(history_last, 0), char_at(history_last, 1),
+             char_at(active_first, 0), char_at(active_first, 1), char_at(active_last, 0), char_at(active_last, 1));
         const auto history_probe = std::min<std::size_t>(history_.size(), 6);
         for (std::size_t index = 0; index < history_probe; ++index)
         {
             const auto &row = history_[index];
-            LOG2("screen resize history[%zu]=%04x%04x%04x%04x used=%u", index, char_at(row, 0),
-                 char_at(row, 1), char_at(row, 2), char_at(row, 3),
-                 static_cast<unsigned>(row.state.used_columns));
+            LOG2("screen resize history[%zu]=%04x%04x%04x%04x used=%u", index, char_at(row, 0), char_at(row, 1),
+                 char_at(row, 2), char_at(row, 3), static_cast<unsigned>(row.state.used_columns));
         }
     }
 }

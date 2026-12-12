@@ -768,8 +768,8 @@ class real_window_app
         resized.size = interop::cell_extent{grid.columns, grid.rows};
         context_.input().push(consoleinput::input_event{resized});
         session_.complete_pending();
-        LOG2("console resize done screen=%zux%zu cursor=(%d,%d)", context_.screen().width(),
-             context_.screen().height(), context_.screen().cursor_x(), context_.screen().cursor_y());
+        LOG2("console resize done screen=%zux%zu cursor=(%d,%d)", context_.screen().width(), context_.screen().height(),
+             context_.screen().cursor_x(), context_.screen().cursor_y());
     }
 
     bool handle_input(const window_input_event &event)

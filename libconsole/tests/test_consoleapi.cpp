@@ -1019,8 +1019,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     bottom_buffer.set_cursor_position(0, 1);
     bottom_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
     bottom_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
-    corehost::consoleapi::console_api bottom_api{bottom_buffer, bottom_state, bottom_queue, test_objects,
-                                                 test_window,   test_processes,  test_payload};
+    corehost::consoleapi::console_api bottom_api{bottom_buffer, bottom_state,   bottom_queue, test_objects,
+                                                 test_window,   test_processes, test_payload};
     corehost::coreio::io_msg bottom_message{};
     bottom_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     bottom_message.descriptor.OutputSize =
