@@ -184,8 +184,7 @@ class real_window_app
         RECT frame{0, 0, minimum_client_width, minimum_client_height};
         const auto style = ::GetWindowLongPtrW(window_.handle(), GWL_STYLE);
         const auto ex_style = ::GetWindowLongPtrW(window_.handle(), GWL_EXSTYLE);
-        (void)::AdjustWindowRectExForDpi(&frame, static_cast<DWORD>(style), FALSE, static_cast<DWORD>(ex_style),
-                                         ::GetDpiForWindow(window_.handle()));
+        (void)::AdjustWindowRectExForDpi(&frame, static_cast<DWORD>(style), FALSE, static_cast<DWORD>(ex_style), dpi_);
         window_.set_minimum_track_size(frame.right - frame.left, frame.bottom - frame.top);
     }
 
@@ -197,6 +196,7 @@ class real_window_app
                                                      static_cast<short>(context_.screen().height())));
         window_.set_initial_title(std::u16string_view{context_.state().title.data(), context_.state().title.size()});
         window_.start();
+        dpi_ = ::GetDpiForWindow(window_.handle());
         LOG2("app window created");
         if (config_.accessibility.uia_enable)
         {
@@ -233,6 +233,7 @@ class real_window_app
             context_.resize(static_cast<std::uint16_t>(initial_grid.columns),
                             static_cast<std::uint16_t>(initial_grid.rows));
             update_minimum_window_size();
+            grid_ready_ = true;
         }
         LOG2("app server start");
         session_.start();
@@ -345,28 +346,33 @@ class real_window_app
         quit,
         server,
         client,
-        grid,
         input_space,
     };
 
-    [[nodiscard]] wait_kind wait_quit_grid()
+    [[nodiscard]] wait_kind wait_quit()
     {
-        const auto result = win32::wait_any(quit_event_, renderer_.grid_event(), INFINITE);
+        const auto result = win32::wait_any(quit_event_, INFINITE);
         assert(result.signaled());
-        switch (result.index)
-        {
-        case 0:
-            return wait_kind::quit;
-        case 1:
-            return wait_kind::grid;
-        default:
-            std::unreachable();
-        }
+        return wait_kind::quit;
     }
 
-    [[nodiscard]] wait_kind wait_quit_server_grid()
+    [[nodiscard]] wait_kind wait_quit_server()
     {
-        const auto result = win32::wait_any(quit_event_, session_.stopped_event(), renderer_.grid_event(), INFINITE);
+        const auto result = win32::wait_any(quit_event_, session_.stopped_event(), INFINITE);
+        assert(result.signaled());
+        return result.index == 0 ? wait_kind::quit : wait_kind::server;
+    }
+
+    [[nodiscard]] wait_kind wait_quit_client(win32::handle_view client_process)
+    {
+        const auto result = win32::wait_any(quit_event_, client_process, INFINITE);
+        assert(result.signaled());
+        return result.index == 0 ? wait_kind::quit : wait_kind::client;
+    }
+
+    [[nodiscard]] wait_kind wait_quit_server_client(win32::handle_view client_process)
+    {
+        const auto result = win32::wait_any(quit_event_, session_.stopped_event(), client_process, INFINITE);
         assert(result.signaled());
         switch (result.index)
         {
@@ -375,33 +381,16 @@ class real_window_app
         case 1:
             return wait_kind::server;
         case 2:
-            return wait_kind::grid;
-        default:
-            std::unreachable();
-        }
-    }
-
-    [[nodiscard]] wait_kind wait_quit_client_grid(win32::handle_view client_process)
-    {
-        const auto result = win32::wait_any(quit_event_, client_process, renderer_.grid_event(), INFINITE);
-        assert(result.signaled());
-        switch (result.index)
-        {
-        case 0:
-            return wait_kind::quit;
-        case 1:
             return wait_kind::client;
-        case 2:
-            return wait_kind::grid;
         default:
             std::unreachable();
         }
     }
 
-    [[nodiscard]] wait_kind wait_quit_server_client_grid(win32::handle_view client_process)
+    [[nodiscard]] wait_kind wait_quit_server_client_input(win32::handle_view client_process)
     {
         const auto result =
-            win32::wait_any(quit_event_, session_.stopped_event(), client_process, renderer_.grid_event(), INFINITE);
+            win32::wait_any(quit_event_, session_.stopped_event(), client_process, input_space_event_, INFINITE);
         assert(result.signaled());
         switch (result.index)
         {
@@ -412,28 +401,6 @@ class real_window_app
         case 2:
             return wait_kind::client;
         case 3:
-            return wait_kind::grid;
-        default:
-            std::unreachable();
-        }
-    }
-
-    [[nodiscard]] wait_kind wait_quit_server_client_input_grid(win32::handle_view client_process)
-    {
-        const auto result = win32::wait_any(quit_event_, session_.stopped_event(), client_process,
-                                            renderer_.grid_event(), input_space_event_, INFINITE);
-        assert(result.signaled());
-        switch (result.index)
-        {
-        case 0:
-            return wait_kind::quit;
-        case 1:
-            return wait_kind::server;
-        case 2:
-            return wait_kind::client;
-        case 3:
-            return wait_kind::grid;
-        case 4:
             return wait_kind::input_space;
         default:
             std::unreachable();
@@ -447,32 +414,12 @@ class real_window_app
         {
             if (!watch_client)
             {
-                return wait_quit_server_grid();
+                return wait_quit_server();
             }
-            return watch_for_input ? wait_quit_server_client_input_grid(client_process)
-                                   : wait_quit_server_client_grid(client_process);
+            return watch_for_input ? wait_quit_server_client_input(client_process)
+                                   : wait_quit_server_client(client_process);
         }
-        return watch_client ? wait_quit_client_grid(client_process) : wait_quit_grid();
-    }
-
-    void handle_grid_event()
-    {
-        const auto grid = renderer_.grid_size();
-        std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-        LOG2("app grid event columns=%zu rows=%zu screen=%zux%zu", grid.columns, grid.rows, context_.screen().width(),
-             context_.screen().height());
-        const auto columns = grid.columns;
-        const auto rows = grid.rows;
-        if (columns > 1 && rows > 1 && (context_.screen().width() != columns || context_.screen().height() != rows))
-        {
-            context_.resize(static_cast<std::uint16_t>(columns), static_cast<std::uint16_t>(rows));
-            consoleinput::window_event resized{};
-            resized.size = interop::cell_extent{interop::to_column_count(columns), interop::to_row_count(rows)};
-            context_.input().push(consoleinput::input_event{resized});
-            session_.complete_pending();
-            shared_.bump_damage();
-            submit_view();
-        }
+        return watch_client ? wait_quit_client(client_process) : wait_quit();
     }
 
     void wait(win32::handle_view client_process = {}, std::u16string_view client_command_line_view = {})
@@ -498,11 +445,6 @@ class real_window_app
             }
             if (kind == wait_kind::input_space)
             {
-                continue;
-            }
-            if (kind == wait_kind::grid)
-            {
-                handle_grid_event();
                 continue;
             }
             if (kind == wait_kind::server)
@@ -789,6 +731,42 @@ class real_window_app
         }
     }
 
+    void handle_resize(const window_input_event &event)
+    {
+        if (event.size.width <= 0 || event.size.height <= 0)
+        {
+            return;
+        }
+
+        set_client_size(static_cast<std::uint32_t>(event.size.width), static_cast<std::uint32_t>(event.size.height));
+
+        if (!grid_ready_)
+        {
+            return;
+        }
+
+        const auto grid = renderer_.grid_for_client_size(event.size, dpi_);
+        const auto columns = static_cast<std::uint16_t>(grid.columns);
+        const auto rows = static_cast<std::uint16_t>(grid.rows);
+        LOG2("ui grid client=%zux%zu dpi=%u columns=%u rows=%u", static_cast<std::size_t>(event.size.width),
+             static_cast<std::size_t>(event.size.height), dpi_, static_cast<unsigned>(columns),
+             static_cast<unsigned>(rows));
+        if (columns <= 1 || rows <= 1)
+        {
+            return;
+        }
+        if (context_.screen().width() == columns && context_.screen().height() == rows)
+        {
+            return;
+        }
+
+        context_.resize(columns, rows);
+        consoleinput::window_event resized{};
+        resized.size = interop::cell_extent{grid.columns, grid.rows};
+        context_.input().push(consoleinput::input_event{resized});
+        session_.complete_pending();
+    }
+
     bool handle_input(const window_input_event &event)
     {
         LOG3("app input type=%u char=%04x vk=%04x ctrl=%d alt=%d", static_cast<unsigned>(event.type),
@@ -960,12 +938,13 @@ class real_window_app
             // 定稿文本是输入：与敲入的字符走同一条输入队列。
             push_vt_text(std::u16string_view{event.text.data(), event.text.size()});
             return false;
+        case window_input_event::kind::dpi:
+            dpi_ = event.dpi;
+            handle_resize(event);
+            renderer_.request_redraw();
+            return false;
         case window_input_event::kind::resize:
-            if (event.size.width > 0 && event.size.height > 0)
-            {
-                set_client_size(static_cast<std::uint32_t>(event.size.width),
-                                static_cast<std::uint32_t>(event.size.height));
-            }
+            handle_resize(event);
             renderer_.request_redraw();
             return false;
         case window_input_event::kind::timer:
@@ -1380,7 +1359,7 @@ class real_window_app
             return false;
         }
 
-        const auto scale = static_cast<float>(::GetDpiForWindow(window_.handle())) / 96.0f;
+        const auto scale = static_cast<float>(dpi_) / 96.0f;
         const auto width = static_cast<float>(client.right - client.left);
         const auto height = static_cast<float>(client.bottom);
         const auto bar_width = scrollbar::default_width * scale;
@@ -1519,7 +1498,7 @@ class real_window_app
                                                        interop::row_count rows)
     {
         assert(columns != 0 && rows != 0);
-        const auto layout = renderer_.presented_layout();
+        const auto layout = renderer_.presented_layout(dpi_);
         const auto cell = layout.cell_at(static_cast<float>(std::max<int>(0, event.mouse_x)),
                                          static_cast<float>(std::max<int>(0, event.mouse_y)));
         return {std::min<std::int32_t>(static_cast<std::int32_t>(columns) - 1, cell.x),
@@ -1591,7 +1570,7 @@ class real_window_app
         }
         if (selecting_ && event.moved)
         {
-            const auto layout = renderer_.presented_layout();
+            const auto layout = renderer_.presented_layout(dpi_);
             const auto cell_width = std::max(1, static_cast<int>(std::ceil(layout.cell_width())));
             const auto threshold = (cell_width + 1) / 2;
             const auto distance = std::abs(static_cast<int>(event.mouse_x) - selection_anchor_pixel_x_);
@@ -1930,6 +1909,7 @@ class real_window_app
     std::uint64_t last_click_time_{};
     std::uint64_t bell_count_{};
     std::atomic<std::uint32_t> client_size_{};
+    UINT dpi_{96};
     int click_count_{};
     corehost::console::selection_range virtual_selection_{};
     bool selecting_{};
@@ -1937,6 +1917,7 @@ class real_window_app
     interop::window_offset drag_last_y_{};
     bool focused_{true};
     bool alternate_active_{};
+    bool grid_ready_{};
     bool scrollbar_hovered_{};
     bool scrollbar_focused_{};
     bool dragging_scrollbar_{};

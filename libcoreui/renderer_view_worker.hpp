@@ -131,6 +131,22 @@ class renderer_view_worker
         return interop::unpack_cell_extent(grid_size_cache_.load(std::memory_order_acquire));
     }
 
+    // UI-thread resize path: derive the console grid from the last presented
+    // cell metrics, scaled to the current DPI. The renderer only publishes the
+    // initial grid; subsequent resizes must not come back through this thread.
+    [[nodiscard]] grid_dimensions grid_for_client_size(interop::window_extent client, UINT dpi) noexcept
+    {
+        std::unique_lock lock{presented_scroll_lock_};
+        const auto scale = static_cast<float>(dpi) / 96.0f;
+        const auto advance = presented_advance_ * scale;
+        const auto line_height = presented_line_height_ * scale;
+        const auto scrollbar_width = scrollbar::default_width * scale;
+        const auto content_width = std::max(1.0f, static_cast<float>(client.width) - scrollbar_width);
+        const auto layout =
+            cell_grid_layout::make(advance, line_height, content_width, static_cast<float>(client.height));
+        return grid_dimensions{layout.columns(), layout.rows()};
+    }
+
     [[nodiscard]] std::size_t grid_rows() const noexcept
     {
         return grid_size().rows;
@@ -175,11 +191,12 @@ class renderer_view_worker
         return presented_scroll_;
     }
 
-    [[nodiscard]] cell_grid_layout presented_layout()
+    [[nodiscard]] cell_grid_layout presented_layout(UINT dpi)
     {
         std::unique_lock lock{presented_scroll_lock_};
-        return cell_grid_layout::make(presented_advance_, presented_line_height_, presented_content_width_,
-                                      presented_height_);
+        const auto scale = static_cast<float>(dpi) / 96.0f;
+        return cell_grid_layout::make(presented_advance_ * scale, presented_line_height_ * scale,
+                                      presented_content_width_ * scale, presented_height_ * scale);
     }
     // 供 UIA 只读访问渲染器镜像：调用方必须持有 mirror_lock()（共享或独占）。
     [[nodiscard]] renderer_view &mirror() noexcept
@@ -556,26 +573,19 @@ class renderer_view_worker
         const auto previous = force_full_redraw ? grid_dimensions{} : grid_size();
         frame_columns_ = previous.columns;
         frame_rows_ = previous.rows;
-        const auto scrollbar_width = scrollbar::default_width * static_cast<float>(dpi) / 96.0f;
-        const auto content_width = std::max(1.0f, static_cast<float>(frame_size_.width) - scrollbar_width);
-        const auto desired_columns =
-            std::max<std::size_t>(1, static_cast<std::size_t>(content_width / frame_metrics_.advance));
-        const auto desired_rows = std::max<std::size_t>(
-            1, static_cast<std::size_t>(static_cast<float>(frame_size_.height) /
-                                        (frame_metrics_.ascent + frame_metrics_.descent + frame_metrics_.line_gap)));
 
         frame_resized_ = false;
-        if (force_full_redraw || desired_columns != frame_columns_ || desired_rows != frame_rows_)
+        const auto view_columns = static_cast<std::size_t>(view_.width());
+        const auto view_rows = static_cast<std::size_t>(view_.height());
+        if (force_full_redraw || view_columns != frame_columns_ || view_rows != frame_rows_)
         {
-            LOG2("console resize old=%zux%zu new=%zux%zu", frame_columns_, frame_rows_, desired_columns, desired_rows);
-            view_.resize(interop::to_cell_extent(desired_columns, desired_rows));
-            frame_columns_ = desired_columns;
-            frame_rows_ = desired_rows;
-            const auto grid = interop::to_cell_extent(desired_columns, desired_rows);
-            grid_size_cache_.store(interop::pack_cell_extent(grid), std::memory_order_release);
-            thread_host_.notify_grid();
+            LOG2("console resize old=%zux%zu new=%zux%zu", frame_columns_, frame_rows_, view_columns, view_rows);
+            frame_columns_ = view_columns;
+            frame_rows_ = view_rows;
             row_cache_.reset(frame_columns_, frame_rows_);
             frame_resized_ = true;
+            grid_size_cache_.store(interop::pack_cell_extent(interop::to_cell_extent(view_columns, view_rows)),
+                                   std::memory_order_release);
         }
 
         frame_scroll_changed_ = update_scroll_view(view_);
@@ -813,10 +823,16 @@ class renderer_view_worker
         assert(history <= std::numeric_limits<interop::history_row_count>::max());
         presented_scroll_ = {.row = static_cast<interop::virtual_row_index>(current_row),
                              .history = static_cast<interop::history_row_count>(history)};
-        presented_advance_ = layout.cell_width();
-        presented_line_height_ = layout.cell_height();
-        presented_content_width_ = content_width;
-        presented_height_ = static_cast<float>(frame_size_.height);
+        const auto dip_scale = 96.0f / static_cast<float>(dpi_);
+        presented_advance_ = layout.cell_width() * dip_scale;
+        presented_line_height_ = layout.cell_height() * dip_scale;
+        presented_content_width_ = content_width * dip_scale;
+        presented_height_ = static_cast<float>(frame_size_.height) * dip_scale;
+        if (!initial_grid_published_)
+        {
+            initial_grid_published_ = true;
+            thread_host_.notify_grid();
+        }
     }
 
     void run()
@@ -1019,6 +1035,7 @@ class renderer_view_worker
     std::uint64_t cursor_blink_origin_{};
 
     // Glyph generation tracking.
+    bool initial_grid_published_{};
     std::uint64_t glyph_scalar_generation_{};
     std::uint64_t glyph_color_generation_{};
 
@@ -1031,7 +1048,9 @@ class renderer_view_worker
     std::chrono::steady_clock::time_point last_scrollbar_present_{};
 #endif
 
-    // Published to the UI thread under presented_scroll_lock_.
+    // Published to the UI thread under presented_scroll_lock_. Cell metrics and
+    // extents are stored in DIPs so a resize can be measured at the current DPI
+    // without publishing a second DPI snapshot.
     scroll_snapshot presented_scroll_{};
     interop::render presented_advance_{1.0f};
     interop::render presented_line_height_{1.0f};
