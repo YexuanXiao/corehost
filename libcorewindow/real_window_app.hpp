@@ -148,13 +148,16 @@ class real_window_app
         transport_.request_stop();
     }
 
-    // Outer window size for the requested client area, scaled to the system DPI.
-    // Called once from the initializer list, so window_ needs no extra members.
-    [[nodiscard]] static SIZE initial_window_size(short columns, short rows) noexcept
+    // Outer window size for the requested client area. Cell metrics come from
+    // the configured font at the requested DPI; the scrollbar width is part of
+    // the client area but not of the console grid.
+    [[nodiscard]] SIZE initial_window_size(short columns, short rows, UINT dpi) const noexcept
     {
-        const auto dpi = ::GetDpiForSystem();
-        RECT frame{0, 0, static_cast<LONG>(static_cast<std::int64_t>(columns) * 8 * dpi / 96),
-                   static_cast<LONG>(static_cast<std::int64_t>(rows) * 16 * dpi / 96)};
+        const auto metrics = renderer_.cell_metrics_for_dpi(dpi);
+        const auto scrollbar_width = scrollbar::default_width * static_cast<float>(dpi) / 96.0f;
+        const auto client_width = static_cast<float>(columns) * metrics.advance + scrollbar_width;
+        const auto client_height = static_cast<float>(rows) * (metrics.ascent + metrics.descent + metrics.line_gap);
+        RECT frame{0, 0, static_cast<LONG>(std::ceil(client_width)), static_cast<LONG>(std::ceil(client_height))};
         (void)::AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_NOREDIRECTIONBITMAP, dpi);
         return SIZE{frame.right - frame.left, frame.bottom - frame.top};
     }
@@ -192,12 +195,16 @@ class real_window_app
     {
 
         LOG2("app start window");
-        window_.set_initial_size(initial_window_size(static_cast<short>(context_.screen().width()),
-                                                     static_cast<short>(context_.screen().height())));
+        // Create the hidden window at zero size. The real client area is set
+        // only after the monitor DPI is known.
+        window_.set_initial_size(SIZE{0, 0});
         window_.set_initial_title(std::u16string_view{context_.state().title.data(), context_.state().title.size()});
         window_.start();
         dpi_ = ::GetDpiForWindow(window_.handle());
-        LOG2("app window created");
+        assert(dpi_ != 0);
+        window_.set_size(initial_window_size(static_cast<short>(context_.screen().width()),
+                                             static_cast<short>(context_.screen().height()), dpi_));
+        LOG2("app window created dpi=%u", dpi_);
         if (config_.accessibility.uia_enable)
         {
             window_.set_uia_factory(*this);
@@ -205,7 +212,6 @@ class real_window_app
 
         renderer_.set_dark(resolved_dark());
         apply_window_appearance();
-        window_.show();
         window_endpoint_.hwnd = reinterpret_cast<std::uintptr_t>(window_.handle());
         // UI 线程持控制台锁把窗口输入直写进控制台，不再经过 mailbox。
         {
@@ -235,6 +241,8 @@ class real_window_app
             update_minimum_window_size();
             grid_ready_ = true;
         }
+        LOG2("app window first grid ready, showing");
+        window_.show();
         LOG2("app server start");
         session_.start();
     }

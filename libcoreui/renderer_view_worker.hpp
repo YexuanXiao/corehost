@@ -131,6 +131,22 @@ class renderer_view_worker
         return interop::unpack_cell_extent(grid_size_cache_.load(std::memory_order_acquire));
     }
 
+    // Startup has no rendered frame yet; measure the configured font at the
+    // target DPI so the initial window client area can match the requested
+    // console grid instead of assuming an 8x16 DIP cell.
+    [[nodiscard]] uitext::cell_metrics cell_metrics_for_dpi(UINT dpi) const noexcept
+    {
+        auto metrics = text_.metrics();
+        const auto scale = dpi != 0 ? static_cast<float>(dpi) / 96.0f : 1.0f;
+        metrics.ascent *= scale;
+        metrics.descent *= scale;
+        metrics.line_gap *= scale;
+        metrics.advance *= scale;
+        assert(metrics.advance > 0.0f);
+        assert(metrics.ascent + metrics.descent + metrics.line_gap > 0.0f);
+        return metrics;
+    }
+
     // UI-thread resize path: derive the console grid from the last presented
     // cell metrics, scaled to the current DPI. The renderer only publishes the
     // initial grid; subsequent resizes must not come back through this thread.

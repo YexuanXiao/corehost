@@ -134,6 +134,14 @@ class real_window_source
         initial_size_ = size;
     }
 
+    // Resize before ShowWindow so the first visible client area is already
+    // based on the monitor's DPI.
+    void set_size(SIZE size) noexcept
+    {
+        assert(hwnd_ != nullptr);
+        (void)::SetWindowPos(hwnd_, nullptr, 0, 0, size.cx, size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
     void set_initial_title(std::u16string_view title)
     {
         initial_title_storage_.assign(title);
