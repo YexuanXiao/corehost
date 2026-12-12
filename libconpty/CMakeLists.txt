@@ -81,10 +81,6 @@ if(COREHOST_COMPILER_MSVC)
         /EHs-c-
         /Zc:throwingNew-
     )
-    corehost_target_msvc_linker_options(conpty PRIVATE
-        "/NODEFAULTLIB:libcpmt"
-        "/NODEFAULTLIB:msvcprt"
-    )
 elseif(COREHOST_COMPILER_CLANG_CL)
     target_compile_options(conpty PRIVATE
         /W4
