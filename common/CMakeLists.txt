@@ -85,6 +85,13 @@ target_include_directories(common PUBLIC
     ${CMAKE_SOURCE_DIR}/proxy/${CONHOST_PROXY_ARCH_DIR}
 )
 
+# 项目自身 CLSID 的两种表示，值来自顶层 CMakeLists.txt 的 COREHOST_CLSID_*。
+# 结构体形式给 constexpr CLSID 常量，字符串形式给注册表等需要文本的场合。
+target_compile_definitions(common PUBLIC
+    COREHOST_CLSID_CONSOLE_IS=${COREHOST_CLSID_CONSOLE_IS}
+    "COREHOST_CLSID_CONSOLE_STR=\"${COREHOST_CLSID_CONSOLE}\""
+)
+
 target_link_libraries(common PUBLIC
     ntdll.lib
     ole32.lib

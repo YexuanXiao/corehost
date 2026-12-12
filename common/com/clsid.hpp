@@ -44,8 +44,8 @@ inline constexpr CLSID wt_terminal_dev{0x051f34ee, 0xc1fd, 0x4b19, {0xaf, 0x75, 
 
 // corehost 自身的 IConsoleHandoff 实现 — 用于 CoRegisterClassObject (-Embedding)
 // 注意：此 CLSID 用于自身的 COM 服务器注册，不在默认终端链中。
-
-inline constexpr CLSID corehost_console{0x47a3a1a0, 0x2d3c, 0x4f5e, {0x8b, 0x1a, 0x9c, 0x3d, 0x4e, 0x5f, 0x6a, 0x7b}};
+// 值由顶层 CMakeLists.txt 的 COREHOST_CLSID_CONSOLE 统一给出。
+inline constexpr CLSID corehost_console{COREHOST_CLSID_CONSOLE_IS};
 
 enum class delegation_step
 {

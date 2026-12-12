@@ -18,7 +18,8 @@ namespace corehost::cli
 }
 
 inline constexpr win32::u16cstring_view startup_key_path = u"Console\\%%Startup";
-inline constexpr win32::u16cstring_view package_clsid = u"{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}";
+// 与 common/com/clsid.hpp 的 corehost_console 同源（COREHOST_CLSID_CONSOLE）。
+inline constexpr win32::u16cstring_view package_clsid = u"{" COREHOST_CLSID_CONSOLE_STR "}";
 inline constexpr win32::u16cstring_view delegation_console_value = u"DelegationConsole";
 inline constexpr win32::u16cstring_view delegation_terminal_value = u"DelegationTerminal";
 
@@ -29,9 +30,9 @@ void send_not_packaged() noexcept
                        u"package and try again.");
 }
 
-// Applies the requested default-terminal change. Registration follows the
-// Set-CoreHostDefault.ps1 -Window rules without saving backups. Unregistration
-// removes only the two delegation values.
+// Applies the requested default-terminal change: both delegation values are
+// written (without saving backups) together with the HKCU COM server
+// registration, and unregistration removes only those two delegation values.
 inline void set_default_terminal(bool register_default, bool unregister_default)
 {
     if (!is_packaged())

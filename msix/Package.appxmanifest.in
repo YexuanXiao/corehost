@@ -17,11 +17,12 @@
   only DelegationConsole. corehost does not implement ITerminalHandoff, so it
   provides a fake CLSID, which is sufficient for it to work.
 
-  The ProxyStubClsid for the handoff interfaces is CoreHost's own proxy CLSID,
-  C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7, and the CLSID must be unique. It is the
-  PROXY_CLSID_IS defined in proxy/CMakeLists.txt and compiled into
-  proxy/<arch>/dlldata.c, so the literal CLSIDs below and OpenConsoleProxy.dll
-  always carry the same value. Keep this in sync with common/com/clsid.hpp.
+  The class and proxy-stub CLSIDs below are CoreHost's own; they are substituted
+  from the top-level CMakeLists.txt (COREHOST_CLSID_CONSOLE,
+  COREHOST_CLSID_PROXY, COREHOST_CLSID_SHELL_COMMAND), which also feeds the C++
+  constants and the PROXY_CLSID_IS compiled into proxy/<arch>/dlldata.c, so the
+  manifest and the binaries cannot drift apart. The interface IIDs are fixed by
+  proxy/*.idl and are spelled out here verbatim.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -117,7 +118,7 @@
             DisplayName="CoreHost"
             Description="CoreHost Console">
             <uap3:Properties>
-              <Clsid>{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}</Clsid>
+              <Clsid>{@COREHOST_CLSID_CONSOLE@}</Clsid>
             </uap3:Properties>
           </uap3:AppExtension>
         </uap3:Extension>
@@ -130,7 +131,7 @@
             DisplayName="CoreHost"
             Description="CoreHost Terminal">
             <uap3:Properties>
-              <Clsid>{47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B}</Clsid>
+              <Clsid>{@COREHOST_CLSID_CONSOLE@}</Clsid>
             </uap3:Properties>
           </uap3:AppExtension>
         </uap3:Extension>
@@ -140,10 +141,10 @@
             <com:ExeServer DisplayName="CoreHost default console"
               Executable="corehostw.exe"
               Arguments="--window">
-              <com:Class Id="47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B" />
+              <com:Class Id="@COREHOST_CLSID_CONSOLE@" />
             </com:ExeServer>
             <com:SurrogateServer DisplayName="CoreHost shell context menu">
-              <com:Class Id="2E957831-B4D2-4B78-99D5-66A77C9DA5BE"
+              <com:Class Id="@COREHOST_CLSID_SHELL_COMMAND@"
                 Path="CoreHostShellExt.dll"
                 ThreadingModel="STA" />
             </com:SurrogateServer>
@@ -154,25 +155,25 @@
           <com:ComInterface>
             <!-- The CLSID must be unique, and each package that provides a console
              (WT Stable, WT Preview, WT Canary, corehost) must use a different ID. -->
-            <com:ProxyStub Id="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7"
+            <com:ProxyStub Id="@COREHOST_CLSID_PROXY@"
               DisplayName="OpenConsoleHandoffProxy"
               Path="OpenConsoleProxy.dll" />
             <com:Interface Id="E686C757-9A35-4A1C-B3CE-0BCC8B5C69F4"
-              ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
+              ProxyStubClsid="@COREHOST_CLSID_PROXY@" />
             <com:Interface Id="6F23DA90-15C5-4203-9DB0-64E73F1B1B00"
-              ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
+              ProxyStubClsid="@COREHOST_CLSID_PROXY@" />
             <com:Interface Id="746E6BC0-AB05-4E38-AB14-71E86763141F"
-              ProxyStubClsid="C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7" />
+              ProxyStubClsid="@COREHOST_CLSID_PROXY@" />
           </com:ComInterface>
         </com:Extension>
 
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="Directory">
-              <desktop5:Verb Id="OpenCoreHostHere" Clsid="2E957831-B4D2-4B78-99D5-66A77C9DA5BE" />
+              <desktop5:Verb Id="OpenCoreHostHere" Clsid="@COREHOST_CLSID_SHELL_COMMAND@" />
             </desktop5:ItemType>
             <desktop5:ItemType Type="Directory\Background">
-              <desktop5:Verb Id="OpenCoreHostHere" Clsid="2E957831-B4D2-4B78-99D5-66A77C9DA5BE" />
+              <desktop5:Verb Id="OpenCoreHostHere" Clsid="@COREHOST_CLSID_SHELL_COMMAND@" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>

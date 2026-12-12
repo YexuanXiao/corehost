@@ -119,7 +119,7 @@ corehost implements pseudo console functionality. Third-party terminals can use 
 
 ### corehost as default console
 
-Using `scripts/Set-CoreHostDefault.ps1 -Install` registers corehost as the default console, and the third-party terminal must implement `ITerminalHandoff3` and register itself as the default terminal. When a console program is launched from the Run dialog, conhost.exe starts corehost first, and then corehost starts the third-party terminal. Due to OS limitations, MSIX must be installed in order to set corehost as the default console.
+Installing the MSIX package registers corehost as a default console candidate, and the third-party terminal must implement `ITerminalHandoff3` and register itself as the default terminal. When a console program is launched from the Run dialog, conhost.exe starts corehost first, and then corehost starts the third-party terminal. Due to OS limitations, MSIX must be installed in order to set corehost as the default console.
 
 ## Compatibility
 
