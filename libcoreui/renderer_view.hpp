@@ -391,7 +391,13 @@ class renderer_view
 
     if (width() != source.width() || height() != source.height())
     {
-        resize(interop::cell_extent{source.width(), source.height()});
+        // The mirror is a snapshot, not a second console. Reflowing its old
+        // history+viewport here and then appending the source's post-resize
+        // history can put the same row in both history and the viewport.
+        // Recreate it at the source size and copy the authoritative rows below.
+        const auto history_limit = screen_.history_limit();
+        screen_ = screen::screen_buffer{interop::cell_extent{source.width(), source.height()}, history_limit};
+        history_appended_ = 0;
         full = true;
     }
 
@@ -449,6 +455,8 @@ class renderer_view
     }
 
     const auto next_cursor_position = source.cursor_position();
+    assert(width() == source.width() && height() == source.height());
+    assert(screen_.history_size() == source.history_size());
     const bool cursor_changed = screen_.cursor_position() != next_cursor_position ||
                                 !same_cursor_appearance(cursor_appearance_, source_state.cursor());
     screen_.set_cursor_position(next_cursor_position);

@@ -46,6 +46,7 @@ struct window_input_event
         commit,
         mouse,
         resize,
+        dpi,
         focus,
         timer,
         theme,
@@ -61,6 +62,7 @@ struct window_input_event
 
     utility::raw_u16buffer text;
     interop::window_extent size{};
+    std::uint32_t dpi{};
     interop::window_offset mouse_x{};
     interop::window_offset mouse_y{};
     interop::window_offset wheel_delta{};
@@ -339,7 +341,6 @@ class real_window_source
             ready_event_.set();
             return;
         }
-
         if (config_.color.mode == config::theme_mode::auto_mode)
         {
             start_app_theme_listener();
@@ -635,6 +636,29 @@ class real_window_source
             event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
             event.alt = alt;
             self->deliver(std::move(event));
+            return 0;
+        }
+        case WM_DPICHANGED: {
+            const auto dpi = static_cast<std::uint32_t>(LOWORD(wparam));
+            const auto *suggested = reinterpret_cast<const RECT *>(lparam);
+            (void)::SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
+                                 suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            RECT client{};
+            if (::GetClientRect(hwnd, &client) != FALSE)
+            {
+                const auto width = std::clamp(client.right, 0L,
+                                              static_cast<LONG>(std::numeric_limits<interop::window_dimension>::max()));
+                const auto height = std::clamp(
+                    client.bottom, 0L, static_cast<LONG>(std::numeric_limits<interop::window_dimension>::max()));
+                const auto size = interop::window_extent{static_cast<interop::window_dimension>(width),
+                                                         static_cast<interop::window_dimension>(height)};
+                self->client_size_.store(interop::pack_window_extent(size), std::memory_order_relaxed);
+                window_input_event event;
+                event.type = window_input_event::kind::dpi;
+                event.dpi = dpi;
+                event.size = size;
+                self->deliver(std::move(event));
+            }
             return 0;
         }
         case WM_SIZE: {
