@@ -687,7 +687,7 @@ class real_window_source
             {
                 return ::UiaReturnRawElementProvider(hwnd, wparam, lparam, self->uia_root_.get());
             }
-            break;
+            return ::DefWindowProcW(hwnd, message, wparam, lparam);
         case WM_DESTROY:
             ::PostQuitMessage(0);
             return 0;
