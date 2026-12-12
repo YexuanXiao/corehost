@@ -3,8 +3,10 @@ cmake_minimum_required(VERSION 4.3)
 if(NOT SOURCE_DIR OR NOT STAGE_DIR OR NOT OUTPUT_FILE OR NOT COREHOSTW_EXE OR NOT SHELL_EXT_DLL)
     message(FATAL_ERROR "SOURCE_DIR, STAGE_DIR, OUTPUT_FILE, COREHOSTW_EXE, and SHELL_EXT_DLL are required")
 endif()
-if(NOT IDENTITY_NAME OR NOT PUBLISHER OR NOT IDENTITY_VERSION OR NOT PROCESSOR_ARCHITECTURE)
-    message(FATAL_ERROR "IDENTITY_NAME, PUBLISHER, IDENTITY_VERSION, and PROCESSOR_ARCHITECTURE are required")
+if(NOT IDENTITY_NAME OR NOT PUBLISHER OR NOT IDENTITY_VERSION OR NOT PROCESSOR_ARCHITECTURE
+   OR NOT COREHOST_CLSID_CONSOLE OR NOT COREHOST_CLSID_PROXY OR NOT COREHOST_CLSID_SHELL_COMMAND)
+    message(FATAL_ERROR
+        "IDENTITY_NAME, PUBLISHER, IDENTITY_VERSION, PROCESSOR_ARCHITECTURE, and the COREHOST_CLSID_* values are required")
 endif()
 
 if(NOT MAKEAPPX_EXECUTABLE OR MAKEAPPX_EXECUTABLE MATCHES "-NOTFOUND$")
@@ -39,7 +41,8 @@ file(COPY_FILE "${COREHOSTW_EXE}" "${STAGE_DIR}/corehostw.exe")
 file(COPY_FILE "${SHELL_EXT_DLL}" "${STAGE_DIR}/CoreHostShellExt.dll")
 
 # Proxy/stub for the default terminal handoff interfaces. It is the project's
-# own conhost_proxy target, so the manifest CLSID and the DLL cannot drift apart.
+# own conhost_proxy target and reads the same COREHOST_CLSID_PROXY value, so the
+# manifest CLSID and the DLL cannot drift apart.
 file(COPY_FILE "${OPENCONSOLE_PROXY_DLL}" "${STAGE_DIR}/OpenConsoleProxy.dll")
 
 get_filename_component(output_directory "${OUTPUT_FILE}" DIRECTORY)

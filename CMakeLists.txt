@@ -54,6 +54,44 @@ list(GET _version_parts 2 COREHOST_VERSION_PATCH)
 list(GET _version_parts 3 COREHOST_VERSION_BUILD)
 unset(_version_parts)
 
+# ── 本项目自己的 COM CLSID ────────────────────────────────────────────────
+# 唯一来源：C++ 常量（common/com/clsid.hpp、default_registration.hpp、shell
+# 扩展）、proxy/stub 的 PROXY_CLSID_IS 与 MSIX 清单都从这三个值展开，避免同一
+# CLSID 在多处以手写字面量出现。外部（conhost / Windows Terminal）的 CLSID 属于
+# 协议契约，不在此列。
+set(COREHOST_CLSID_CONSOLE "47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B")
+set(COREHOST_CLSID_PROXY "C0E0A1B2-5D6E-4F7A-9321-8B4C2F6D51E7")
+set(COREHOST_CLSID_SHELL_COMMAND "2E957831-B4D2-4B78-99D5-66A77C9DA5BE")
+
+# 把 "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" 展开成 GUID 的 C 结构初始化形式，
+# 供 constexpr CLSID 常量与 PROXY_CLSID_IS 使用，保证两种表示始终一致。
+function(corehost_clsid_struct_form out clsid)
+    string(REPLACE "-" ";" parts "${clsid}")
+    list(LENGTH parts count)
+    if(NOT count EQUAL 5)
+        message(FATAL_ERROR "Invalid CLSID '${clsid}': expected 8-4-4-4-12 hex digits")
+    endif()
+    list(GET parts 0 d1)
+    list(GET parts 1 d2)
+    list(GET parts 2 d3)
+    list(GET parts 3 n1)
+    list(GET parts 4 n2)
+    string(LENGTH "${d1}${d2}${d3}${n1}${n2}" digit_count)
+    if(NOT digit_count EQUAL 32)
+        message(FATAL_ERROR "Invalid CLSID '${clsid}': expected 32 hex digits")
+    endif()
+    string(SUBSTRING "${n1}${n2}" 0 2 byte)
+    set(bytes "0x${byte}")
+    foreach(offset IN ITEMS 2 4 6 8 10 12 14)
+        string(SUBSTRING "${n1}${n2}" ${offset} 2 byte)
+        string(APPEND bytes ",0x${byte}")
+    endforeach()
+    set(${out} "0x${d1},0x${d2},0x${d3},{${bytes}}" PARENT_SCOPE)
+endfunction()
+
+corehost_clsid_struct_form(COREHOST_CLSID_CONSOLE_IS "${COREHOST_CLSID_CONSOLE}")
+corehost_clsid_struct_form(COREHOST_CLSID_PROXY_IS "${COREHOST_CLSID_PROXY}")
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/$<CONFIG>)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY  ${CMAKE_BINARY_DIR}/$<CONFIG>)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY  ${CMAKE_BINARY_DIR}/$<CONFIG>)

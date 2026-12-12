@@ -11,6 +11,12 @@ target_link_libraries(shell_ext PRIVATE
     windowsapp
 )
 
+# Shell 扩展自己实现的 IExplorerCommand CLSID，与清单里的 Verb 同源；
+# 值见顶层 CMakeLists.txt 的 COREHOST_CLSID_SHELL_COMMAND。
+target_compile_definitions(shell_ext PRIVATE
+    "COREHOST_CLSID_SHELL_COMMAND_STR=\"${COREHOST_CLSID_SHELL_COMMAND}\""
+)
+
 set_target_properties(shell_ext PROPERTIES
     OUTPUT_NAME CoreHostShellExt
     PREFIX ""
@@ -46,6 +52,9 @@ add_custom_target(msix
             "-DPUBLISHER=${COREHOST_MSIX_PUBLISHER}"
             "-DIDENTITY_VERSION=${COREHOST_MSIX_IDENTITY_VERSION}"
             "-DPROCESSOR_ARCHITECTURE=${COREHOST_MSIX_PROCESSOR_ARCHITECTURE}"
+            "-DCOREHOST_CLSID_CONSOLE=${COREHOST_CLSID_CONSOLE}"
+            "-DCOREHOST_CLSID_PROXY=${COREHOST_CLSID_PROXY}"
+            "-DCOREHOST_CLSID_SHELL_COMMAND=${COREHOST_CLSID_SHELL_COMMAND}"
             "-DCOREHOSTW_EXE=$<TARGET_FILE:corehostw>"
             "-DSHELL_EXT_DLL=$<TARGET_FILE:shell_ext>"
             "-DOPENCONSOLE_PROXY_DLL=$<TARGET_FILE:conhost_proxy>"

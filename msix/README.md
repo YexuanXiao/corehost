@@ -82,10 +82,16 @@ The manifest declares CoreHost as a default terminal candidate:
   `OpenConsoleProxy.dll`. That DLL is built by the project itself: the
   `conhost_proxy` target in `proxy/CMakeLists.txt` produces it from the
   MIDL-generated sources, using the same `PROXY_CLSID_IS` value, so the manifest
-  CLSID and the DLL cannot drift apart. The value is mirrored in
-  `common/com/clsid.hpp` as `corehost_proxy`. The `msix` target depends on the
-  proxy and copies `$<TARGET_FILE:conhost_proxy>` into the package, so no
-  externally supplied DLL is needed.
+  CLSID and the DLL cannot drift apart.
+
+All three of CoreHost's own CLSIDs — the console class, the proxy/stub, and the
+shell context-menu verb — are defined once in the top-level `CMakeLists.txt`
+(`COREHOST_CLSID_CONSOLE`, `COREHOST_CLSID_PROXY`,
+`COREHOST_CLSID_SHELL_COMMAND`). The manifest substitutes them, the C++
+constants are compiled from them, and `PROXY_CLSID_IS` is derived from them, so
+there is no literal to keep in sync by hand. The `msix` target depends on the
+proxy and copies `$<TARGET_FILE:conhost_proxy>` into the package, so no
+externally supplied DLL is needed.
 
 ## CI and releases
 

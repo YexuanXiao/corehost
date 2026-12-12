@@ -141,7 +141,7 @@ void copy_string(win32::u16cstring_view value, LPWSTR *output)
     return path;
 }
 
-struct __declspec(uuid("2E957831-B4D2-4B78-99D5-66A77C9DA5BE")) open_corehost_here
+struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
     : winrt::implements<open_corehost_here, IExplorerCommand, IObjectWithSite>
 {
     open_corehost_here() noexcept
