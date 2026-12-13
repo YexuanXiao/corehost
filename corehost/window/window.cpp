@@ -52,13 +52,14 @@ void window_entry(win32::u16cstring_view title, std::u16string client_command_li
     real_window_app<coreio::win32_transport> app{
         transport, processes, server.view(),      no_connect_initializer{title}, initial_columns, initial_rows, config,
         launch,    title,     input_event.view(), local_console_control{}};
+    real_window_app<coreio::win32_transport>::shutdown_guard guard{app};
     app.start();
-    // 启动失败时 guard 在栈展开时发通知；成功后 release()。这里不再捕获异常：
+    // 启动失败时 lguard 在栈展开时发通知；成功后 release()。这里不再捕获异常：
     // 失败会一路抛到入口，由入口统一记录并退出，窗口随 app 析构而关闭。
-    launch_guard guard{client_command_line};
+    launch_guard lguard{client_command_line};
 
     window_client_process client{server.view(), title, client_command_line, config};
-    guard.release();
+    lguard.release();
 
     LOG2("window_entry app wait");
     app.wait(client.process(), client_command_line);

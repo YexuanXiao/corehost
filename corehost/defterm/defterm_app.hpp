@@ -43,6 +43,25 @@ class defterm_app
     defterm_app(const defterm_app &) = delete;
     defterm_app &operator=(const defterm_app &) = delete;
 
+    class shutdown_guard
+    {
+      public:
+        explicit shutdown_guard(defterm_app &app) noexcept : app_{app}
+        {
+        }
+
+        shutdown_guard(const shutdown_guard &) = delete;
+        shutdown_guard &operator=(const shutdown_guard &) = delete;
+
+        ~shutdown_guard()
+        {
+            app_.shutdown();
+        }
+
+      private:
+        defterm_app &app_;
+    };
+
     void request_stop() noexcept
     {
         stop_event_.set();
@@ -51,7 +70,6 @@ class defterm_app
 
     void run()
     {
-        stop_guard guard{*this};
         LOG2("defterm app run start");
         carrier_.start();
         LOG2("defterm window started");
@@ -77,15 +95,6 @@ class defterm_app
     }
 
   private:
-    struct stop_guard
-    {
-        defterm_app &app;
-        ~stop_guard()
-        {
-            app.shutdown();
-        }
-    };
-
     void shutdown() noexcept
     {
         transport_.request_stop();
