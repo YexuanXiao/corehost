@@ -62,6 +62,7 @@ void connected_entry(win32::handle_view server, coreio::process_registry &proces
                                                                                initial_title,
                                                                                input_event,
                                                                                std::move(control)};
+    typename decltype(app)::shutdown_guard guard{app};
     LOG2("window connected entry start");
     app.start();
     app.wait();

@@ -70,6 +70,25 @@ class real_window_app
     real_window_app(const real_window_app &) = delete;
     real_window_app &operator=(const real_window_app &) = delete;
 
+    class shutdown_guard
+    {
+      public:
+        explicit shutdown_guard(real_window_app &app) noexcept : app_{app}
+        {
+        }
+
+        shutdown_guard(const shutdown_guard &) = delete;
+        shutdown_guard &operator=(const shutdown_guard &) = delete;
+
+        ~shutdown_guard()
+        {
+            app_.shutdown();
+        }
+
+      private:
+        real_window_app &app_;
+    };
+
     // 剪贴板动作在锁内只做记录，真正的系统调用留到解锁后：OpenClipboard 会因
     // 其它进程占用而阻塞任意长，持锁等它会拖住所有需要控制台锁的线程。
     enum class clipboard_action
@@ -507,8 +526,8 @@ class real_window_app
 
     void run()
     {
-        stop_guard guard{*this};
         win32::com_apartment apartment{COINIT_APARTMENTTHREADED};
+        shutdown_guard guard{*this};
         start();
         wait();
     }
@@ -1897,19 +1916,9 @@ class real_window_app
         }
     }
 
-    struct stop_guard
-    {
-        real_window_app &app;
-        ~stop_guard()
-        {
-            LOG2("app wait stop");
-            app.shutdown();
-            LOG2("app stopped");
-        }
-    };
-
     void shutdown() noexcept
     {
+        LOG2("app shutdown begin");
         transport_.request_stop();
         if (uia_provider_)
         {

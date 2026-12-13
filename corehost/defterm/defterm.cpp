@@ -159,6 +159,7 @@ void defterm_entry(std::uintptr_t condrv_handle)
                         config.console.text_measurement,
                         config.console.ambiguous_is_wide,
                         input_event.view()};
+        corehost::defterm::defterm_app<coreio::win32_transport>::shutdown_guard guard{app};
         app.run();
         return;
     }

@@ -40,7 +40,10 @@ int main()
                                                                           corehost::config::text_measurement::graphemes,
                                                                           true,
                                                                           input_event.view()};
-    std::thread worker{[&app] { app.run(); }};
+    std::thread worker{[&app] {
+        corehost::defterm::defterm_app<corehost::coreio::win32_transport>::shutdown_guard lifecycle{app};
+        app.run();
+    }};
 
     DWORD exit_code = 0;
     try
