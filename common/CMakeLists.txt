@@ -90,6 +90,8 @@ target_include_directories(common PUBLIC
 target_compile_definitions(common PUBLIC
     COREHOST_CLSID_CONSOLE_IS=${COREHOST_CLSID_CONSOLE_IS}
     "COREHOST_CLSID_CONSOLE_STR=\"${COREHOST_CLSID_CONSOLE}\""
+    COREHOST_CLSID_PROXY_IS=${COREHOST_CLSID_PROXY_IS}
+    "COREHOST_CLSID_PROXY_STR=\"${COREHOST_CLSID_PROXY}\""
 )
 
 target_link_libraries(common PUBLIC
