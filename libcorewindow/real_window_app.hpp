@@ -12,6 +12,7 @@
 #include "libcorepty/console_connect.hpp"
 #include "window_initializer.hpp"
 #include "real_window_source.hpp"
+#include "window_selection.hpp"
 #include "libcoreui/renderer_view_worker.hpp"
 #include "libscrollbar/scrollbar.hpp"
 #include "window_clipboard.hpp"
@@ -130,7 +131,7 @@ class real_window_app
             if (pending_copy_text_.empty())
             {
                 std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-                (void)selection_text_into(pending_copy_text_);
+                selection_.text_into(context_, pending_copy_text_);
             }
             if (!pending_copy_text_.empty())
             {
@@ -160,8 +161,9 @@ class real_window_app
     void select_cells(std::size_t anchor_x, std::size_t anchor_y, std::size_t caret_x, std::size_t caret_y)
     {
         std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-        context_.state().set_selection(anchor_x, anchor_y, caret_x, caret_y, context_.screen().width(),
-                                       context_.screen().height());
+        selection_.select_virtual_range(context_, anchor_x, anchor_y, caret_x, caret_y,
+                                        corehost::console::selection_mode::block);
+        shared_.bump_damage();
     }
 
     void request_stop() noexcept
@@ -691,29 +693,15 @@ class real_window_app
         apply_window_opacity(hwnd);
     }
 
-    [[nodiscard]] bool has_selection() const noexcept
-    {
-        // 选区可能只存在于窗口的虚拟坐标里（滚动到历史时 console_state 只能
-        // 表示可见行，无法承载历史行），复制必须两处都看。
-        return virtual_selection_.active || context_.state().selection().active;
-    }
-
-    void clear_selections() noexcept
-    {
-        context_.state().clear_selection();
-        virtual_selection_.active = false;
-    }
-
     [[nodiscard]] bool copy_selection_or_interrupt() noexcept
     {
         if (context_.screen().alternate_active())
         {
             return false;
         }
-        if (has_selection())
+        if (selection_.has_selection(context_))
         {
-            LOG2("copy shortcut virtual_selection=%d kernel_selection=%d", virtual_selection_.active ? 1 : 0,
-                 context_.state().selection().active ? 1 : 0);
+            LOG2("copy shortcut has selection");
             pending_clipboard_ = clipboard_action::copy;
             return true;
         }
@@ -737,9 +725,9 @@ class real_window_app
 
     void prepare_selection_copy()
     {
-        (void)selection_text_into(pending_copy_text_);
+        selection_.text_into(context_, pending_copy_text_);
         pending_clipboard_ = clipboard_action::copy;
-        clear_selections();
+        selection_.clear(context_, window_.handle());
     }
 
     void handle_right_click()
@@ -747,7 +735,7 @@ class real_window_app
         switch (config_.mouse.right_click)
         {
         case config::right_click_action::automatic:
-            if (has_selection())
+            if (selection_.has_selection(context_))
             {
                 prepare_selection_copy();
             }
@@ -757,7 +745,7 @@ class real_window_app
             }
             break;
         case config::right_click_action::copy:
-            if (has_selection())
+            if (selection_.has_selection(context_))
             {
                 prepare_selection_copy();
             }
@@ -975,7 +963,10 @@ class real_window_app
             {
                 if (quick_edit_active())
                 {
-                    update_selection(event);
+                    selection_.on_mouse(context_, renderer_, config_.mouse,
+                                        interop::unpack_window_extent(client_size_.load(std::memory_order_relaxed)),
+                                        dpi_, window_.handle(), event.mouse_x, event.mouse_y, event.button_down,
+                                        event.moved);
                 }
             }
             else if (quick_edit_active() && !event.button_down && !event.moved)
@@ -1011,6 +1002,9 @@ class real_window_app
             return false;
         case window_input_event::kind::timer:
             (void)handle_scroll_timer();
+            selection_.on_auto_scroll_timer(context_, renderer_, config_.mouse,
+                                            interop::unpack_window_extent(client_size_.load(std::memory_order_relaxed)),
+                                            dpi_, window_.handle());
             return false;
         case window_input_event::kind::close:
             // 用户关闭窗口：控制台线程的主循环等的是 quit_event_，这里直接置位，
@@ -1567,181 +1561,11 @@ class real_window_app
                 std::min<std::int32_t>(static_cast<std::int32_t>(rows) - 1, cell.y)};
     }
 
-    void update_selection(const window_input_event &event)
-    {
-        RECT client{};
-        if (::GetClientRect(window_.handle(), &client) == FALSE)
-        {
-            return;
-        }
-        const auto client_width = static_cast<std::size_t>(client.right - client.left);
-        const auto client_height = static_cast<std::size_t>(client.bottom - client.top);
-        if (client_width == 0 || client_height == 0)
-        {
-            return;
-        }
-
-        const auto columns = context_.screen().width();
-        const auto rows = context_.screen().height();
-        const auto [cell_x, cell_y] = cell_at_mouse(event, columns, rows);
-        const auto presented = renderer_.presented_scroll();
-        const auto scroll_row = std::min(presented.row, presented.history);
-        const auto view_top = presented.history - scroll_row;
-        const auto virtual_y =
-            std::min<std::size_t>(static_cast<std::size_t>(presented.history) + rows - 1, view_top + cell_y);
-
-        if (event.button_down && !event.moved && !selecting_)
-        {
-            const auto now = ::GetTickCount64();
-            const bool same = cell_x == last_click_x_ && cell_y == last_click_y_ &&
-                              now - last_click_time_ <= static_cast<std::uint64_t>(::GetDoubleClickTime());
-            click_count_ = same ? click_count_ + 1 : 1;
-            last_click_time_ = now;
-            last_click_x_ = interop::to_column_count(static_cast<std::size_t>(cell_x));
-            last_click_y_ = interop::to_row_count(static_cast<std::size_t>(cell_y));
-            if (click_count_ == 2)
-            {
-                select_word(cell_x, virtual_y);
-                return;
-            }
-            if (click_count_ >= 3)
-            {
-                virtual_selection_ = {.active = true,
-                                      .mode = corehost::console::selection_mode::line,
-                                      .anchor_x = 0,
-                                      .anchor_y = interop::to_virtual_row_index(virtual_y),
-                                      .caret_x = interop::to_column_count(columns - 1),
-                                      .caret_y = interop::to_virtual_row_index(virtual_y)};
-                sync_selection_to_kernel();
-                click_count_ = 0;
-                return;
-            }
-            virtual_selection_ = {.active = false,
-                                  .mode = corehost::console::selection_mode::text,
-                                  .anchor_x = interop::to_column_count(cell_x),
-                                  .anchor_y = interop::to_virtual_row_index(virtual_y),
-                                  .caret_x = interop::to_column_count(cell_x),
-                                  .caret_y = interop::to_virtual_row_index(virtual_y)};
-            selection_anchor_pixel_x_ = event.mouse_x;
-            selecting_ = true;
-            sync_selection_to_kernel();
-        }
-        if (!event.button_down)
-        {
-            selecting_ = false;
-        }
-        if (selecting_ && event.moved)
-        {
-            const auto layout = renderer_.presented_layout(dpi_);
-            const auto cell_width = std::max(1, static_cast<int>(std::ceil(layout.cell_width())));
-            const auto threshold = (cell_width + 1) / 2;
-            const auto distance = std::abs(static_cast<int>(event.mouse_x) - selection_anchor_pixel_x_);
-            virtual_selection_.active = distance >= threshold;
-            virtual_selection_.mode = corehost::console::selection_mode::text;
-            if (distance < cell_width)
-            {
-                virtual_selection_.caret_x = virtual_selection_.anchor_x;
-                virtual_selection_.caret_y = virtual_selection_.anchor_y;
-            }
-            else
-            {
-                virtual_selection_.caret_x = interop::to_column_count(cell_x);
-                virtual_selection_.caret_y = interop::to_virtual_row_index(virtual_y);
-            }
-            sync_selection_to_kernel();
-        }
-    }
-
-    void sync_selection_to_kernel()
-    {
-        const auto history = context_.screen().history_size();
-        if (virtual_selection_.active && virtual_selection_.anchor_y >= history &&
-            virtual_selection_.caret_y >= history)
-        {
-            context_.state().set_selection(virtual_selection_.anchor_x, virtual_selection_.anchor_y - history,
-                                           virtual_selection_.caret_x, virtual_selection_.caret_y - history,
-                                           context_.screen().width(), context_.screen().height(),
-                                           virtual_selection_.mode);
-        }
-        else
-        {
-            context_.state().clear_selection();
-        }
-    }
-
     void deliver_ctrl_event(DWORD event) noexcept
     {
         LOG2("deliver ctrl event=%u processes=%zu", event, processes_.size());
         session_.cancel_pending_api();
         control_.deliver(processes_, event, window_.handle());
-    }
-
-    // A cell is part of a word when it exists and is not blank. Member helpers so
-    // select_word carries no captured state.
-    [[nodiscard]] bool is_word_at(std::size_t column, std::size_t virtual_y, std::size_t history) const noexcept
-    {
-        if (virtual_y < history)
-        {
-            const auto line = context_.screen().history_line(virtual_y);
-            const auto cell = column < line.size() ? line[column] : screen::cell::blank(screen::default_cell_style);
-            return !cell.is_blank() && cell.primary() != u' ';
-        }
-        const auto cell = context_.screen().at(column, virtual_y - history);
-        return !cell.is_blank() && cell.primary() != u' ';
-    }
-
-    void select_word(std::size_t x, std::size_t virtual_y)
-    {
-        const auto columns = context_.screen().width();
-        const auto history = context_.screen().history_size();
-        if (!is_word_at(x, virtual_y, history))
-        {
-            return;
-        }
-        auto begin = x;
-        auto end = x;
-        while (begin > 0 && is_word_at(begin - 1, virtual_y, history))
-        {
-            --begin;
-        }
-        while (end + 1 < columns && is_word_at(end + 1, virtual_y, history))
-        {
-            ++end;
-        }
-        virtual_selection_ = {.active = true,
-                              .mode = corehost::console::selection_mode::text,
-                              .anchor_x = interop::to_column_count(begin),
-                              .anchor_y = interop::to_virtual_row_index(virtual_y),
-                              .caret_x = interop::to_column_count(end),
-                              .caret_y = interop::to_virtual_row_index(virtual_y)};
-        sync_selection_to_kernel();
-    }
-
-    // 锁内：把选区文本取出来（纯内存）。写剪贴板在锁外做，见 commit_copy。
-    // The caller owns the buffer so repeated copies retain its capacity.
-    bool selection_text_into(std::u16string &text)
-    {
-        text.clear();
-        if (virtual_selection_.active)
-        {
-            // 选区包含历史行：console_state 只描述可见区，必须用窗口的虚拟坐标取文本。
-            console::selection_text_into(context_.screen(), virtual_selection_, text);
-        }
-        else if (context_.state().selection().active)
-        {
-            context_.state().selected_text_into(context_.screen(), text);
-        }
-        else
-        {
-            return false;
-        }
-        if (text.empty())
-        {
-            LOG2("copy shortcut produced empty text");
-            return false;
-        }
-        LOG2("copy shortcut text length=%zu", text.size());
-        return true;
     }
 
     // 锁外：真正的剪贴板写入。OpenClipboard 会被其它进程阻塞，不能在锁内。
@@ -1759,7 +1583,7 @@ class real_window_app
     // 锁内：把剪贴板文本展开成按键事件喂进输入队列（纯内存）。
     void apply_clipboard_text(const std::u16string &text)
     {
-        clear_selections();
+        selection_.clear(context_, window_.handle());
         for (const auto character : text)
         {
             context_.input().push(consoleinput::input_event{consoleinput::key_from_text_character(character)});
@@ -1774,15 +1598,12 @@ class real_window_app
         static_cast<real_window_app *>(context)->renderer_.scroll_by_rows(rows);
     }
 
-    // UIA 的选区落到控制台状态。坐标是"历史 + 可见行"的虚拟行号，
-    // console_state 只描述可见区，因此历史部分被夹到第 0 行。
+    // UIA 的选区坐标是“历史 + 可见行”的虚拟行号，统一交给 window_selection 保存。
     static void uia_select(void *context, std::size_t anchor_x, std::size_t anchor_y, std::size_t caret_x,
                            std::size_t caret_y)
     {
         auto *self = static_cast<real_window_app *>(context);
-        const auto history = self->context_.screen().history_size();
-        self->select_cells(anchor_x, anchor_y > history ? anchor_y - history : 0, caret_x,
-                           caret_y > history ? caret_y - history : 0);
+        self->select_cells(anchor_x, anchor_y, caret_x, caret_y);
     }
 
     bool sync_renderer_view(renderer_view &view)
@@ -1809,7 +1630,7 @@ class real_window_app
         input.composition = std::u16string_view{composition_.data(), composition_.size()};
         input.focused = focused_;
         input.client_size = interop::unpack_window_extent(client_size_.load(std::memory_order_relaxed));
-        input.selection_override = virtual_selection_.active ? &virtual_selection_ : nullptr;
+        input.selection_override = selection_.renderer_override();
 
         const bool changed = view.sync_from(input);
         view.set_scrollbar_hovered(scrollbar_hovered_);
@@ -1877,6 +1698,7 @@ class real_window_app
             scrollbar_focused_ = false;
             dragging_scrollbar_ = false;
             stop_scroll_repeat();
+            selection_.on_alternate_screen_changed(window_.handle());
         }
 
         if (config_.accessibility.uia_enable && notify_text_change)
@@ -1959,16 +1781,10 @@ class real_window_app
     winrt::com_ptr<IRawElementProviderSimple> uia_provider_;
     winrt::com_ptr<IUiaEvents> uia_events_;
     window_clipboard clipboard_;
-    interop::column_count last_click_x_{};
-    interop::row_count last_click_y_{};
-    std::uint64_t last_click_time_{};
+    window_selection selection_;
     std::uint64_t bell_count_{};
     std::atomic<std::uint32_t> client_size_{};
     UINT dpi_{96};
-    int click_count_{};
-    corehost::console::selection_range virtual_selection_{};
-    bool selecting_{};
-    interop::window_offset selection_anchor_pixel_x_{};
     interop::window_offset drag_last_y_{};
     bool focused_{true};
     bool alternate_active_{};

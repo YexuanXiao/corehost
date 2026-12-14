@@ -17,6 +17,7 @@
 #include <UIAutomationCore.h>
 #include <UIAutomationCoreApi.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -366,18 +367,10 @@ class real_window_source
         MSG message{};
         for (;;)
         {
-
-            if (::PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE) == FALSE)
-            {
-                ::WaitMessage();
-                continue;
-            }
-
-            if (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) == FALSE)
-            {
-                continue;
-            }
-            if (message.message == WM_QUIT)
+            // GetMessage is required so a due WM_TIMER can wake an otherwise
+            // idle window thread; PeekMessage/WaitMessage does not wake for
+            // timers (selection auto-scroll and scrollbar repeat).
+            if (::GetMessageW(&message, nullptr, 0, 0) <= 0)
             {
                 break;
             }
@@ -553,12 +546,20 @@ class real_window_source
             return 0;
         }
         case WM_MOUSELEAVE: {
+            POINT point{};
+            (void)::GetCursorPos(&point);
+            (void)::ScreenToClient(hwnd, &point);
             window_input_event event;
             event.type = window_input_event::kind::mouse;
             event.button = window_input_event::mouse_button::left;
-            event.mouse_x = -1;
-            event.mouse_y = -1;
+            event.mouse_x = static_cast<interop::window_offset>(
+                std::clamp<LONG>(point.x, std::numeric_limits<interop::window_offset>::min(),
+                                 std::numeric_limits<interop::window_offset>::max()));
+            event.mouse_y = static_cast<interop::window_offset>(
+                std::clamp<LONG>(point.y, std::numeric_limits<interop::window_offset>::min(),
+                                 std::numeric_limits<interop::window_offset>::max()));
             event.moved = true;
+            event.button_down = (::GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
             self->deliver(std::move(event));
             return 0;
         }

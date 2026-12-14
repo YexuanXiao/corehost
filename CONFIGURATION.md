@@ -411,23 +411,23 @@ Parsed but selection is not copied automatically.
 
 ## selection_double_click
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `mouse.selection_double_click`
 - **Type**: boolean
 - **Allowed values**: true / false
 - **Default**: true
 
-Parsed but not consulted.
+Enable double-click word selection in QuickEdit. When disabled, the second click starts a normal selection and the click count still advances for triple-click.
 
 ## selection_triple_click
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `mouse.selection_triple_click`
 - **Type**: boolean
 - **Allowed values**: true / false
 - **Default**: true
 
-Parsed but not consulted.
+Enable triple-click line selection in QuickEdit. Triple-click is evaluated independently of the double-click action. When disabled, the third click starts a normal selection.
 
 ## selection_trim_block
 
@@ -467,23 +467,23 @@ Middle button pastes the clipboard.
 
 ## selection_auto_scroll_interval_ms
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `mouse.selection_auto_scroll_interval_ms`
 - **Type**: dword
 - **Allowed values**: milliseconds, `0` .. `4294967295`
 - **Default**: `40`
 
-Parsed but not consulted.
+Repeat interval in milliseconds for automatic scrolling while dragging a QuickEdit text selection. The first step toward the edge is immediate; subsequent steps occur at this interval and move one row each. A value of 0 disables automatic scrolling, including the initial step.
 
 ## selection_auto_scroll_edge_rows
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `mouse.selection_auto_scroll_edge_rows`
 - **Type**: dword
 - **Allowed values**: `0` .. `4294967295` rows
 - **Default**: `1`
 
-Parsed but not consulted.
+Number of visible rows at the top and bottom that trigger automatic scrolling while dragging a QuickEdit text selection. The pointer also triggers scrolling when it leaves the client area while the left button is captured. Scrolling moves toward the pointer side, is disabled on the alternate screen, and the effective edge band is capped at half the viewport height. A value of 0 disables automatic scrolling.
 
 ---
 
