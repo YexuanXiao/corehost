@@ -24,8 +24,6 @@ Environment:
 
 #pragma once
 
-#include "..\NT\ntioapi_x.h"
-
 //
 // Messages that can be received by servers, used in CD_IO_DESCRIPTOR::Function.
 //

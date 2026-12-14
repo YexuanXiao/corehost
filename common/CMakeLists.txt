@@ -24,21 +24,13 @@ target_sources(common
                 com/register.hpp
                 ntapi/condrv.hpp
                 ntapi/conwinuserrefs.h
-                os/Console/ConIoSrv.h
                 os/Console/conapi.h
                 os/Console/condrv.h
                 os/Console/conmsgl1.h
                 os/Console/conmsgl2.h
                 os/Console/conmsgl3.h
-                os/Console/csrmsg.h
                 os/Console/ntcon.h
-                os/Console/ntcsrdll.h
-                os/Console/ntcsrmsg.h
-                os/Console/ntlpcapi.h
                 os/Console/winconp.h
-                os/NT/ntioapi_x.h
-                os/telemetry/ProjectTelemetry.h
-                os/Win32K/winuserp.h
                 shell/shell.hpp
                 utility/assert.hpp
                 utility/cast.hpp
