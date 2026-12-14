@@ -131,7 +131,7 @@ class real_window_app
             if (pending_copy_text_.empty())
             {
                 std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-                (void)selection_.text_into(context_, pending_copy_text_);
+                selection_.text_into(context_, pending_copy_text_);
             }
             if (!pending_copy_text_.empty())
             {
@@ -725,7 +725,7 @@ class real_window_app
 
     void prepare_selection_copy()
     {
-        (void)selection_.text_into(context_, pending_copy_text_);
+        selection_.text_into(context_, pending_copy_text_);
         pending_clipboard_ = clipboard_action::copy;
         selection_.clear(context_, window_.handle());
     }

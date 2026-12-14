@@ -174,7 +174,7 @@ class window_selection final
         return virtual_selection_.active || context.state().selection().active;
     }
 
-    bool text_into(corehost::console::console_context &context, std::u16string &text) const
+    void text_into(corehost::console::console_context &context, std::u16string &text) const
     {
         text.clear();
         if (virtual_selection_.active)
@@ -185,17 +185,7 @@ class window_selection final
         {
             context.state().selected_text_into(context.screen(), text);
         }
-        else
-        {
-            return false;
-        }
-        if (text.empty())
-        {
-            LOG2("copy shortcut produced empty text");
-            return false;
-        }
         LOG2("copy shortcut text length=%zu", text.size());
-        return true;
     }
 
     [[nodiscard]] const corehost::console::selection_range *renderer_override() const noexcept
