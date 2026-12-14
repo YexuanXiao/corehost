@@ -381,8 +381,7 @@ class d3d12_window_renderer
             return result;
         }
         srv_allocator_.initialize(srv_heap_);
-        if (const auto result = text_atlas_.reserve_descriptors(srv_allocator_);
-            result != device_result::success)
+        if (const auto result = text_atlas_.reserve_descriptors(srv_allocator_); result != device_result::success)
         {
             return result;
         }
