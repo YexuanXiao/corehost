@@ -51,7 +51,7 @@ int main()
         std::u16string command_line{u"cmd.exe /c echo hello"};
         constexpr char16_t title_text[] = u"defterm-test";
         const win32::u16cstring_view title_view{title_text, std::size(title_text) - 1};
-        corehost::window::window_client_process client{server.view(), title_view, command_line, config};
+        corehost::window::window_client_process client{server.view(), title_view, command_line, {}};
         const auto wait = win32::wait_one(client.process(), 15000);
         if (!wait.signaled())
         {

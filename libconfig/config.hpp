@@ -233,7 +233,6 @@ struct window_behavior_config
     surface_scope backdrop_scope{default_surface_scope};
     surface_scope opacity_scope{default_surface_scope};
     bool shadow{true};
-    bool inherit_working_directory{true};
     bool allow_move_resize{true};
     std::uint8_t opacity{default_opacity};
 };

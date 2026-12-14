@@ -35,6 +35,82 @@ namespace win32
 //       std::wcout << sv << u'\n';
 //   }
 // ============================================================================
+// Canonical Windows argv quoting. The size/write pair lets callers reserve
+// and fill a buffer without creating a temporary quoted string.
+[[nodiscard]] inline std::size_t quoted_argument_size(std::u16string_view value) noexcept
+{
+    std::size_t size = 2;
+    std::size_t backslashes = 0;
+
+    for (const auto character : value)
+    {
+        if (character == u'\\')
+        {
+            ++backslashes;
+            continue;
+        }
+
+        if (character == u'"')
+        {
+            size += backslashes * 2 + 2;
+            backslashes = 0;
+            continue;
+        }
+
+        size += backslashes + 1;
+        backslashes = 0;
+    }
+
+    size += backslashes * 2;
+    return size;
+}
+
+inline void write_quoted_argument(char16_t *output, std::u16string_view value) noexcept
+{
+    auto *out = output;
+    *out++ = u'"';
+    std::size_t backslashes = 0;
+
+    for (const auto character : value)
+    {
+        if (character == u'\\')
+        {
+            ++backslashes;
+            continue;
+        }
+
+        if (character == u'"')
+        {
+            for (std::size_t i = 0; i < backslashes * 2 + 1; ++i)
+            {
+                *out++ = u'\\';
+            }
+            *out++ = u'"';
+            backslashes = 0;
+            continue;
+        }
+
+        for (std::size_t i = 0; i < backslashes; ++i)
+        {
+            *out++ = u'\\';
+        }
+        backslashes = 0;
+        *out++ = character;
+    }
+
+    for (std::size_t i = 0; i < backslashes * 2; ++i)
+    {
+        *out++ = u'\\';
+    }
+    *out++ = u'"';
+}
+
+inline void append_quoted_argument(std::u16string &output, std::u16string_view value)
+{
+    const auto offset = output.size();
+    output.resize(offset + quoted_argument_size(value));
+    write_quoted_argument(output.data() + offset, value);
+}
 class command_line_view
 {
     win32::u16cstring_view cmdline_; // 原始命令行（NUL 结尾视图，不拥有数据）

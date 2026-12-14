@@ -145,6 +145,35 @@ void copy_string(win32::u16cstring_view value, LPWSTR *output)
     return path;
 }
 
+// Quote one argv element using the CreateProcessW/MSVCRT rules. Backslashes
+// before a quote are doubled, and trailing backslashes are doubled before the
+// closing quote, so a directory root such as C:\ survives intact.
+void append_quoted_argument(std::u16string &command_line, std::u16string_view value)
+{
+    command_line.push_back(u'"');
+    std::size_t backslashes = 0;
+    for (const char16_t character : value)
+    {
+        if (character == u'\\')
+        {
+            ++backslashes;
+            continue;
+        }
+        if (character == u'"')
+        {
+            command_line.append(backslashes * 2 + 1, u'\\');
+            command_line.push_back(u'"');
+            backslashes = 0;
+            continue;
+        }
+        command_line.append(backslashes, u'\\');
+        backslashes = 0;
+        command_line.push_back(character);
+    }
+    command_line.append(backslashes * 2, u'\\');
+    command_line.push_back(u'"');
+}
+
 bool is_os_directory(IShellItem &item)
 {
     const SFGAOF mask = SFGAO_FILESYSTEM | SFGAO_FOLDER;
@@ -184,10 +213,11 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
         }
 
         std::u16string command_line;
-        command_line.reserve(executable.size() + 2);
-        command_line.push_back(u'"');
-        command_line.append(executable);
-        command_line.push_back(u'"');
+        command_line.reserve(executable.size() + 32);
+        append_quoted_argument(command_line, executable);
+        const auto directory_view = corehost::utility::as_u16(std::wstring_view{directory.get()});
+        command_line.append(u" --workingDirectory ");
+        append_quoted_argument(command_line, directory_view);
 
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
@@ -197,7 +227,7 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
         win32::process_information process{};
         const auto created = ::CreateProcessW(reinterpret_cast<LPCWSTR>(executable.c_str()),
                                               reinterpret_cast<LPWSTR>(command_line.data()), nullptr, nullptr, FALSE,
-                                              CREATE_UNICODE_ENVIRONMENT, nullptr, directory.get(), &startup,
+                                              CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr, &startup,
                                               reinterpret_cast<PPROCESS_INFORMATION>(&process));
         winrt::check_hresult(created ? S_OK : HRESULT_FROM_WIN32(::GetLastError()));
         return S_OK;
