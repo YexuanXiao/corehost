@@ -45,7 +45,7 @@ namespace ntpath
         result.assign(nt_unc_prefix);
         result.append(path.c_str() + 2, path.size() - 2);
     }
-    else if (path.size() >= 3 && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/'))
+    else if (path.size() >= 3 && path[1] == L':' && (path[2] == L'\\'))
     {
         result.assign(nt_prefix);
         result.append(path.c_str(), path.size());
