@@ -84,7 +84,7 @@ class window_client_process
     // command_line 以可写引用传入：CreateProcessW 会就地修改它，而所有权
     // 属于调用方的 launch_guard（启动失败时用它做提示）。
     window_client_process(win32::handle_view server, win32::u16cstring_view title, std::u16string &command_line,
-                          std::u16string_view working_directory_override, const config::corehost_config &config)
+                          win32::u16cstring_view working_directory_override, const config::corehost_config &config)
     {
         assert(!command_line.empty());
 
@@ -100,11 +100,20 @@ class window_client_process
             win32::throw_last_error();
         }
 
-        const auto working_directory = details::extended_length_path(
-            working_directory_override.empty()
-                ? (config.window_behavior.inherit_working_directory ? details::current_directory()
-                                                                    : details::profile_directory())
-                : std::u16string{working_directory_override});
+        std::u16string working_directory;
+        if (!working_directory_override.empty())
+        {
+            working_directory.assign(working_directory_override.data(), working_directory_override.size());
+        }
+        else if (config.window_behavior.inherit_working_directory)
+        {
+            working_directory = details::current_directory();
+        }
+        else
+        {
+            working_directory = details::profile_directory();
+        }
+        working_directory = details::extended_length_path(std::move(working_directory));
 
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = sizeof(startup);

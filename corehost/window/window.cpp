@@ -20,7 +20,7 @@
 namespace corehost::window
 {
 void window_entry(win32::u16cstring_view title, std::u16string client_command_line,
-                  std::u16string_view working_directory, const config::corehost_config &config)
+                  win32::u16cstring_view working_directory, const config::corehost_config &config)
 {
 
     auto server = condrv::create_server_handle();

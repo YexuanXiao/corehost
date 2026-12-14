@@ -225,12 +225,27 @@ class console_arguments
             if (token == client_commandline_arg)
             {
                 // 跳过 "--"
-                _client_command_line = parser.remain();
+                const auto remainder = parser.remain();
+                if (remainder.empty())
+                {
+                    _client_command_line = {};
+                }
+                else
+                {
+                    _client_command_line = win32::u16cstring_view{remainder.data(), remainder.size()};
+                }
                 return;
             }
 
             // ---- 未知 token -> 隐式客户端负载-------------------------------
-            _client_command_line = remaining;
+            if (remaining.empty())
+            {
+                _client_command_line = {};
+            }
+            else
+            {
+                _client_command_line = win32::u16cstring_view{remaining.data(), remaining.size()};
+            }
             return;
         }
     }
@@ -268,13 +283,13 @@ class console_arguments
     {
         return _signal_handle;
     }
-    [[nodiscard]] const std::u16string_view client_command_line() const noexcept
+    [[nodiscard]] win32::u16cstring_view client_command_line() const noexcept
     {
         return _client_command_line;
     }
-    [[nodiscard]] const std::u16string_view working_directory() const noexcept
+    [[nodiscard]] win32::u16cstring_view working_directory() const noexcept
     {
-        return _working_directory;
+        return win32::u16cstring_view{_working_directory.data(), _working_directory.size()};
     }
     [[nodiscard]] const std::u16string_view original_command_line() const noexcept
     {
@@ -334,7 +349,7 @@ class console_arguments
         return *value;
     }
 
-    std::u16string_view _client_command_line;
+    win32::u16cstring_view _client_command_line;
     std::u16string _working_directory;
     std::u16string_view _original_command_line;
 
