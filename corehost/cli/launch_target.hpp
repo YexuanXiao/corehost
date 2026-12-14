@@ -4,9 +4,9 @@
 #include <string_view>
 #include <utility>
 
-#include "win32/command_line.hpp"
 #include "libconfig/config.hpp"
 #include "shell/shell.hpp"
+#include "win32/string.hpp"
 
 namespace corehost::cli
 {
@@ -21,13 +21,15 @@ struct launch_target
     launch_target(win32::u16cstring_view client_command_line, config::launch_config &&launch,
                   win32::u16cstring_view requested_working_directory)
     {
-        const auto detected_shell = resolve_launch_source(client_command_line, std::move(launch));
-        apply_working_directory(detected_shell, requested_working_directory);
+        resolve_launch_source(client_command_line, std::move(launch));
+        if (!requested_working_directory.empty())
+        {
+            working_directory = requested_working_directory;
+        }
     }
 
   private:
-    [[nodiscard]] shell::shell_kind resolve_launch_source(win32::u16cstring_view client_command_line,
-                                                          config::launch_config &&launch)
+    void resolve_launch_source(win32::u16cstring_view client_command_line, config::launch_config &&launch)
     {
         title = std::move(launch.default_shell_title);
 
@@ -38,7 +40,7 @@ struct launch_target
             {
                 title.assign(client_command_line.data(), client_command_line.size());
             }
-            return shell::shell_kind::other;
+            return;
         }
 
         if (!launch.default_shell_path.empty())
@@ -54,7 +56,7 @@ struct launch_target
             {
                 title.assign(detected.name.data(), detected.name.size());
             }
-            return detected.kind;
+            return;
         }
 
         if (title.empty())
@@ -62,24 +64,6 @@ struct launch_target
             auto detected = shell::get_shell();
             title.assign(detected.name.data(), detected.name.size());
         }
-        return shell::shell_kind::other;
-    }
-
-    void apply_working_directory(shell::shell_kind detected_shell, win32::u16cstring_view requested_working_directory)
-    {
-        if (requested_working_directory.empty())
-        {
-            return;
-        }
-
-        if (detected_shell == shell::shell_kind::pwsh)
-        {
-            command_line.append(u" -WorkingDirectory ");
-            win32::append_quoted_argument(command_line, requested_working_directory);
-            return;
-        }
-
-        working_directory = requested_working_directory;
     }
 };
 } // namespace corehost::cli
