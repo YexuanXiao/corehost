@@ -113,6 +113,16 @@ class renderer_presenter
         renderer_.reset();
     }
 
+    // Healthy shutdown must wait for the last submitted frame before reset()
+    // releases the upload arena. Device recovery and failed initialization use
+    // reset() directly because the completion fence may no longer be usable.
+    d3d12ui::device_result shutdown() noexcept
+    {
+        const auto result = renderer_.wait_for_gpu_idle();
+        renderer_.reset();
+        return result;
+    }
+
   private:
     void apply_clear_color(const config::console_palette &palette)
     {

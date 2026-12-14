@@ -93,6 +93,9 @@ class d3d12_window_renderer
         return device_result::success;
     }
 
+    // Forced teardown for device loss and failed initialization. Normal
+    // shutdown must call wait_for_gpu_idle() first so the arena buffers are not
+    // released while the last submitted frame still reads them.
     void reset() noexcept
     {
         initialized_ = false;
@@ -270,6 +273,16 @@ class d3d12_window_renderer
              duration(record_end, render_end), duration(render_start, render_end), use_dirty_rect ? 1 : 0);
 #endif
         return present_result;
+    }
+
+    // Healthy shutdown: the upload arena is still referenced by the last
+    // submitted frame until the frame fence completes. Lost-device teardown
+    // must call reset() directly because the fence may never complete.
+    device_result wait_for_gpu_idle()
+    {
+        assert(initialized_);
+        assert(!frame_open_);
+        return frame_.wait_previous();
     }
 
   private:

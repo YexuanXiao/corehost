@@ -875,6 +875,7 @@ class renderer_view_worker
         bool first_frame = true;
         bool force_full_redraw = false;
         bool clock_driven = false;
+        bool device_lost = false;
 
         for (;;)
         {
@@ -967,6 +968,7 @@ class renderer_view_worker
                     break;
                 }
                 LOG2("device lost detected");
+                device_lost = true;
                 if (!presenter_.recover_device(window_, text_, glyphs_, config_.font, palette(),
                                                thread_host_.stop_event()))
                 {
@@ -976,12 +978,24 @@ class renderer_view_worker
                     (void)::PostMessageW(window_, WM_CLOSE, 0, 0);
                     break;
                 }
+                device_lost = false;
                 cursor_dirty = true;
                 first_frame = true;
             }
         }
 
-        presenter_.reset();
+        if (device_lost)
+        {
+            presenter_.reset();
+        }
+        else
+        {
+            const auto shutdown_result = presenter_.shutdown();
+            if (shutdown_result != d3d12ui::device_result::success)
+            {
+                LOG2("renderer shutdown wait failed result=%u", static_cast<unsigned>(shutdown_result));
+            }
+        }
     }
     [[nodiscard]] const config::console_palette &palette() const noexcept
     {
