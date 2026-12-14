@@ -132,3 +132,17 @@ add_executable(test_scroll_repaint_rows
 target_link_libraries(test_scroll_repaint_rows PRIVATE libcorewindow)
 add_test(NAME Window.ScrollRepaintRows COMMAND test_scroll_repaint_rows)
 set_tests_properties(Window.ScrollRepaintRows PROPERTIES LABELS "window" TIMEOUT 30)
+
+add_executable(test_selection_auto_scroll
+    test_selection_auto_scroll.cpp
+)
+target_link_libraries(test_selection_auto_scroll PRIVATE libcorewindow)
+add_test(NAME Window.SelectionAutoScroll COMMAND test_selection_auto_scroll)
+set_tests_properties(Window.SelectionAutoScroll PROPERTIES LABELS "window" TIMEOUT 30)
+
+add_executable(test_window_selection
+    test_window_selection.cpp
+)
+target_link_libraries(test_window_selection PRIVATE libcorewindow libconsole)
+add_test(NAME Window.Selection COMMAND test_window_selection)
+set_tests_properties(Window.Selection PROPERTIES LABELS "window" TIMEOUT 30)

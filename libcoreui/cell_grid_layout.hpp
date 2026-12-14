@@ -1,6 +1,7 @@
 #pragma once
 
 #include "libinterop/cell_geometry.hpp"
+#include "libinterop/render_geometry.hpp"
 
 #include <algorithm>
 #include <cassert>
