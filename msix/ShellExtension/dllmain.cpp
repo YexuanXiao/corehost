@@ -1,5 +1,7 @@
+#include "ntapi/path.hpp"
 #include "shell/shell.hpp"
 #include "utility/abi_string.hpp"
+#include "win32/handle.hpp"
 #include "win32/process_information.hpp"
 #include "win32/string.hpp"
 
@@ -8,10 +10,12 @@
 #include <Shlwapi.h>
 #include <shobjidl_core.h>
 #include <winrt/base.h>
+#include <winternl.h>
 
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -141,6 +145,63 @@ void copy_string(win32::u16cstring_view value, LPWSTR *output)
     return path;
 }
 
+// NtCreateFile with FILE_DIRECTORY_FILE fails with STATUS_NOT_A_DIRECTORY
+// before returning a handle when the target is not a directory. The caller
+// supplies the already-converted NT path.
+[[nodiscard]] bool is_nt_directory(win32::wcstring_view nt_path)
+{
+    UNICODE_STRING nt_name{
+        .Length = static_cast<USHORT>(nt_path.size() * sizeof(wchar_t)),
+        .MaximumLength = static_cast<USHORT>(nt_path.size() * sizeof(wchar_t)),
+        .Buffer = const_cast<wchar_t *>(nt_path.c_str()),
+    };
+
+    OBJECT_ATTRIBUTES attributes{};
+    InitializeObjectAttributes(&attributes, &nt_name, OBJ_CASE_INSENSITIVE, nullptr, nullptr);
+
+    IO_STATUS_BLOCK status_block{};
+    win32::handle handle;
+    const auto status =
+        ::NtCreateFile(handle.put(), FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attributes, &status_block, nullptr,
+                       FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+                       FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
+    return NT_SUCCESS(status);
+}
+
+[[nodiscard]] [[nodiscard]] bool is_win32_network_path(std::wstring_view path) noexcept
+{
+    // Win32 形式下，以 \\ 开头即为 UNC 网络路径
+    // 要求 \\ 之后至少有一个非反斜杠字符（服务器名），排除 \\ 和 \\\ 这类无效输入
+    return path.size() > 2 && path[0] == L'\\' && path[1] == L'\\' && path[2] != L'\\';
+}
+
+[[nodiscard]] bool is_nt_directory(IShellItem &item)
+{
+    // 此电脑、网络、回收站、控制面板、库等虚拟文件夹在这里返回 E_INVALIDARG 或空串
+    cotaskmem_string path;
+    if (item.GetDisplayName(SIGDN_FILESYSPATH, path.put()) != S_OK || path.get() == nullptr || *path.get() == L'\0')
+    {
+        return false;
+    }
+
+    // UNC/SMB 直接放行，避免网络慢查。
+    const std::wstring_view path_view{path.get()};
+    if (is_win32_network_path(path_view))
+    {
+        return true;
+    }
+
+    // 只接受绝对路径；dos_to_nt_path 会拒绝相对路径和已经是 NT 路径的输入。
+    auto nt_path = ntpath::dos_to_nt_path(path.get());
+    if (nt_path.empty())
+    {
+        return false;
+    }
+
+    // 本地路径：NtCreateFile + FILE_DIRECTORY_FILE，非目录直接失败
+    return is_nt_directory(win32::wcstring_view{nt_path.data(), nt_path.size()});
+}
+
 struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
     : winrt::implements<open_corehost_here, IExplorerCommand, IObjectWithSite>
 {
@@ -157,8 +218,7 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
     HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray *items, IBindCtx *) override
     try
     {
-        winrt::com_ptr<IShellItem> item;
-        winrt::check_hresult(location_from_selection_or_site(items, item.put()));
+        const auto item = location_from_selection_or_site(items);
         if (!item)
         {
             return S_FALSE;
@@ -226,15 +286,31 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
             return E_POINTER;
         }
 
-        winrt::com_ptr<IShellItem> item;
-        winrt::check_hresult(location_from_selection_or_site(items, item.put()));
+        *state = ECS_HIDDEN;
 
-        SFGAOF attributes{};
-        if (item)
+        DWORD count = 0;
+        if (items != nullptr)
         {
-            winrt::check_hresult(item->GetAttributes(SFGAO_FILESYSTEM, &attributes));
+            winrt::check_hresult(items->GetCount(&count));
         }
-        *state = item ? ECS_ENABLED : ECS_HIDDEN;
+
+        if (count != 0)
+        {
+            for (DWORD i = 0; i < count; ++i)
+            {
+                winrt::com_ptr<IShellItem> item;
+                winrt::check_hresult(items->GetItemAt(i, item.put()));
+                if (!is_nt_directory(*item.get()))
+                {
+                    return S_OK;
+                }
+            }
+            *state = ECS_ENABLED;
+            return S_OK;
+        }
+
+        const auto folder = location_from_site();
+        *state = folder && is_nt_directory(*folder.get()) ? ECS_ENABLED : ECS_HIDDEN;
         return S_OK;
     }
     catch (...)
@@ -315,68 +391,43 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
     }
 
   private:
-    HRESULT location_from_site(IShellItem **location)
-    try
+    [[nodiscard]] winrt::com_ptr<IShellItem> location_from_site()
     {
-        if (location == nullptr)
-        {
-            return E_POINTER;
-        }
-        *location = nullptr;
         if (!site_)
         {
-            return S_FALSE;
+            return {};
         }
 
         auto service_provider = site_.try_as<IServiceProvider>();
         if (!service_provider)
         {
-            return E_NOINTERFACE;
+            return {};
         }
 
         winrt::com_ptr<IFolderView> folder_view;
         winrt::check_hresult(service_provider->QueryService(SID_SFolderView, IID_PPV_ARGS(folder_view.put())));
-        winrt::check_hresult(folder_view->GetFolder(IID_PPV_ARGS(location)));
-        return S_OK;
-    }
-    catch (...)
-    {
-        return winrt::to_hresult();
+
+        winrt::com_ptr<IShellItem> folder;
+        winrt::check_hresult(folder_view->GetFolder(IID_PPV_ARGS(folder.put())));
+        return folder;
     }
 
-    HRESULT location_from_selection_or_site(IShellItemArray *items, IShellItem **location)
-    try
+    [[nodiscard]] winrt::com_ptr<IShellItem> location_from_selection_or_site(IShellItemArray *items)
     {
-        if (location == nullptr)
+        DWORD count = 0;
+        if (items != nullptr)
         {
-            return E_POINTER;
-        }
-        *location = nullptr;
-
-        winrt::com_ptr<IShellItem> item;
-        if (items)
-        {
-            DWORD count = 0;
             winrt::check_hresult(items->GetCount(&count));
-            if (count != 0)
-            {
-                winrt::check_hresult(items->GetItemAt(0, item.put()));
-            }
         }
-        if (!item)
+
+        if (count != 0)
         {
-            winrt::check_hresult(location_from_site(item.put()));
+            winrt::com_ptr<IShellItem> item;
+            winrt::check_hresult(items->GetItemAt(0, item.put()));
+            return item;
         }
-        if (!item)
-        {
-            return S_FALSE;
-        }
-        *location = item.detach();
-        return S_OK;
-    }
-    catch (...)
-    {
-        return winrt::to_hresult();
+
+        return location_from_site();
     }
 
     winrt::com_ptr<IUnknown> site_;
