@@ -325,10 +325,16 @@ class renderer_view_worker
 
     bool prepare_incremental_scroll()
     {
+        const auto fraction = scroll_.fraction();
+        // A fractional row offset changes the screen-row to virtual-row
+        // mapping, so the cached selection layer is still valid only for
+        // whole-row scrolling. Whole-row selection auto-scroll can use the
+        // incremental path; changed selection rows are rebuilt separately
+        // from selection_dirty_rows_.
         if (!frame_scroll_changed_ || !scroll_snapshot_valid_ || frame_resized_ || frame_dpi_changed_ ||
-            frame_changed_ || view_.selection().active || !transient_rows_.empty() ||
-            row_quads_.size() != frame_rows_ || row_cache_.dirty_full() || glyphs_.needs_reset() ||
-            glyphs_.scalar_cache_generation() != glyph_scalar_generation_ ||
+            frame_changed_ || (view_.selection().active && (fraction != 0.0f || last_scroll_fraction_ != 0.0f)) ||
+            !transient_rows_.empty() || row_quads_.size() != frame_rows_ || row_cache_.dirty_full() ||
+            glyphs_.needs_reset() || glyphs_.scalar_cache_generation() != glyph_scalar_generation_ ||
             glyphs_.color_generation() != glyph_color_generation_)
         {
             return false;
@@ -340,7 +346,6 @@ class renderer_view_worker
         }
         const auto current_row = scroll_.current_row();
         const auto delta = static_cast<int>(current_row) - static_cast<int>(last_scroll_row_);
-        const auto fraction = scroll_.fraction();
         // fraction 非零时多覆盖一行（extra），它参与屏幕行→虚拟行的映射，
         // 所以重排量与像素平移都必须计入它的增减。
         const auto shift = scroll_row_shift(delta, fraction, last_scroll_fraction_);

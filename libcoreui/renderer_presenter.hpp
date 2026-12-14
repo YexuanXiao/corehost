@@ -81,6 +81,10 @@ class renderer_presenter
         {
             renderer_.set_present_dirty_rect(*dirty);
         }
+        if (const auto result = renderer_.begin_frame(); result != d3d12ui::device_result::success)
+        {
+            return result;
+        }
         if (const auto result = renderer_atlas_submit::submit(renderer_, glyphs, content, scrollbar, cursor);
             result != d3d12ui::device_result::success)
         {

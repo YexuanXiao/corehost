@@ -6,17 +6,23 @@
 #include "utility/log.hpp"
 #include "win32/event.hpp"
 #include "d3d12_result.hpp"
-#include "d3d12_composition_layers.hpp"
-#include "d3d12_pipelines.hpp"
+#include "d3d12_device.hpp"
+#include "d3d12_descriptor_allocator.hpp"
+#include "d3d12_descriptor_heap.hpp"
+#include "d3d12_image_atlas.hpp"
+#include "d3d12_image_pipeline.hpp"
 #include "d3d12_quad_types.hpp"
-#include "d3d12_text_quad_draw.hpp"
-#include "d3d12_image_cache.hpp"
-#include "d3d12_image_draw.hpp"
+#include "d3d12_text_atlas.hpp"
+#include "d3d12_text_pipeline.hpp"
 #include "d3d12_texture_upload.hpp"
+#include "d3d12_window_target.hpp"
 #include "libinterop/window_geometry.hpp"
-#include "d3d12_text_textures.hpp"
-#include "d3d12_command_context.hpp"
+#include "d3d12_command_queue.hpp"
+#include "d3d12_frame_context.hpp"
+#include "d3d12_upload_arena.hpp"
+#include "d3d12_quad_buffer.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <chrono>
@@ -35,6 +41,7 @@ class d3d12_window_renderer
 {
   public:
     static constexpr std::size_t quad_layer_count = 3;
+    static constexpr UINT srv_descriptor_capacity = 2048;
 
     d3d12_window_renderer() = default;
 
@@ -72,7 +79,13 @@ class d3d12_window_renderer
 
         if (const auto result = create_device(); result != device_result::success)
             return result;
-        if (const auto result = create_text_pipeline(); result != device_result::success)
+        if (const auto result = queue_.initialize(device_.get()); result != device_result::success)
+            return result;
+        if (const auto result = frame_.initialize(device_.get(), queue_); result != device_result::success)
+            return result;
+        if (const auto result = upload_arena_.initialize(device_.get()); result != device_result::success)
+            return result;
+        if (const auto result = create_pipelines(); result != device_result::success)
             return result;
         if (const auto result = create_swapchain(); result != device_result::success)
             return result;
@@ -83,34 +96,59 @@ class d3d12_window_renderer
     void reset() noexcept
     {
         initialized_ = false;
+        frame_open_ = false;
+        quad_buffer_.reset();
         images_.reset();
-        text_textures_.reset();
-        uploader_.reset();
-        pipelines_.reset();
-        layers_.reset();
-        commands_.reset();
+        text_atlas_.reset();
+        upload_arena_.reset();
+        text_pipeline_.reset();
+        image_pipeline_.reset();
+        srv_allocator_.reset();
+        srv_heap_.reset();
+        window_target_.reset();
+        frame_.reset();
+        queue_.reset();
         text_quad_layers_.fill({});
         color_quad_layers_.fill({});
         image_quad_layers_.fill({});
-        device_ = {};
+        device_.reset();
         size_ = {};
         dirty_rect_ = {};
     }
 
-    device_result set_text_texture(std::span<const std::uint8_t> alpha, interop::texture_extent size)
+    device_result begin_frame()
     {
         if (!initialized_)
         {
             return device_result::failed;
+        }
+        if (frame_open_)
+        {
+            return device_result::success;
+        }
+        if (const auto result = frame_.begin(); result != device_result::success)
+        {
+            return result;
+        }
+        upload_arena_.begin_frame();
+        frame_open_ = true;
+        return device_result::success;
+    }
+
+    device_result set_text_texture(std::span<const std::uint8_t> alpha, interop::texture_extent size)
+    {
+        if (const auto result = begin_frame(); result != device_result::success)
+        {
+            return result;
         }
         return upload_text_texture(alpha, false, size);
     }
 
     device_result set_color_text_texture(std::span<const std::uint8_t> rgba, interop::texture_extent size)
     {
-        if (!initialized_)
+        if (const auto result = begin_frame(); result != device_result::success)
         {
-            return device_result::failed;
+            return result;
         }
         return upload_text_texture(rgba, true, size);
     }
@@ -148,16 +186,17 @@ class d3d12_window_renderer
     device_result set_image_texture(std::uint32_t texture_id, std::span<const std::uint8_t> rgba,
                                     interop::image_extent size)
     {
-        if (!initialized_)
+        if (const auto result = begin_frame(); result != device_result::success)
         {
-            return device_result::failed;
+            return result;
         }
-        return images_.upload(device_.get(), commands_, uploader_, texture_id, rgba, size);
+        return images_.upload(device_.get(), frame_.recorder(), uploader_, upload_arena_, srv_heap_, srv_allocator_,
+                              texture_id, rgba, size);
     }
 
     void remove_image_texture(std::uint32_t texture_id)
     {
-        images_.remove(texture_id);
+        images_.remove(texture_id, srv_allocator_);
     }
 
     void set_text_correction(float grayscale_enhanced_contrast, const std::array<float, 4> &gamma_ratios) noexcept
@@ -174,9 +213,10 @@ class d3d12_window_renderer
             return device_result::success;
         }
 
-        if (const auto result = wait_for_gpu(); result != device_result::success)
+        assert(!frame_open_);
+        if (const auto result = frame_.wait_previous(); result != device_result::success)
             return result;
-        if (const auto result = layers_.resize(size); result != device_result::success)
+        if (const auto result = window_target_.resize(size); result != device_result::success)
             return result;
         size_ = size;
         return device_result::success;
@@ -188,23 +228,35 @@ class d3d12_window_renderer
         {
             return device_result::success;
         }
+        if (const auto result = begin_frame(); result != device_result::success)
+        {
+            return result;
+        }
         UINT index{};
         D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
 #if COREHOST_LOG_LEVEL >= 1 && !defined(COREHOST_DISABLE_LOG)
         const auto render_start = std::chrono::steady_clock::now();
 #endif
-        const auto record_result = commands_.record(
-            [&](ID3D12GraphicsCommandList *command_list) { return encode_frame(command_list, rtv, index); });
+        auto &recorder = frame_.recorder();
+        const auto record_result = encode_frame(recorder, rtv, index);
         if (record_result != device_result::success)
         {
+            frame_.abort();
+            frame_open_ = false;
             return record_result;
         }
 #if COREHOST_LOG_LEVEL >= 1 && !defined(COREHOST_DISABLE_LOG)
         const auto record_end = std::chrono::steady_clock::now();
 #endif
+        const auto submit_result = frame_.submit();
+        frame_open_ = false;
+        if (submit_result != device_result::success)
+        {
+            return submit_result;
+        }
 
         const bool use_dirty_rect = dirty_rect_.left < dirty_rect_.right && dirty_rect_.top < dirty_rect_.bottom;
-        const auto present_result = layers_.present(index, use_dirty_rect ? &dirty_rect_ : nullptr);
+        const auto present_result = window_target_.present(index, use_dirty_rect ? &dirty_rect_ : nullptr);
         if (present_result == device_result::success)
         {
             dirty_rect_ = {};
@@ -221,9 +273,10 @@ class d3d12_window_renderer
     }
 
   private:
-    device_result encode_frame(ID3D12GraphicsCommandList *command_list, D3D12_CPU_DESCRIPTOR_HANDLE &rtv, UINT &index)
+    device_result encode_frame(d3d12_frame_recorder &recorder, D3D12_CPU_DESCRIPTOR_HANDLE &rtv, UINT &index)
     {
-        if (const auto result = layers_.begin_frame(command_list, rtv, index); result != device_result::success)
+        auto *command_list = recorder.command_list();
+        if (const auto result = window_target_.begin_frame(command_list, rtv, index); result != device_result::success)
         {
             return result;
         }
@@ -231,22 +284,51 @@ class d3d12_window_renderer
         configure_frame(command_list, rtv);
         const auto width = static_cast<UINT>(size_.width);
         const auto height = static_cast<UINT>(size_.height);
-        for (const auto layer : text_quad_layers_)
+        if (const auto result = quad_buffer_.upload(upload_arena_, text_quad_layers_, static_cast<float>(width),
+                                                    static_cast<float>(height));
+            result != device_result::success)
         {
-            draw_text_quads(command_list, width, height, pipelines_, layer, grayscale_enhanced_contrast_,
-                            gamma_ratios_);
+            return result;
         }
+        const auto text_views = quad_buffer_.views();
+        UINT glyph_descriptor{};
+        const bool has_glyph_descriptor = text_atlas_.glyph_descriptor(glyph_descriptor);
+        for (std::size_t layer_index = 0; layer_index < text_quad_layers_.size(); ++layer_index)
+        {
+            const auto count = static_cast<UINT>(text_quad_layers_[layer_index].size());
+            if (count == 0)
+            {
+                continue;
+            }
+            assert(layer_index < text_views.size());
+            if (!has_glyph_descriptor)
+            {
+                return device_result::failed;
+            }
+            text_pipeline_.draw(recorder, srv_heap_, glyph_descriptor, text_views[layer_index], count,
+                                grayscale_enhanced_contrast_, gamma_ratios_);
+        }
+        UINT color_descriptor{};
+        const bool has_color_descriptor = text_atlas_.color_descriptor(color_descriptor);
         for (const auto layer : color_quad_layers_)
         {
-            draw_color_quads(command_list, width, height, pipelines_, layer, grayscale_enhanced_contrast_,
-                             gamma_ratios_);
+            if (layer.empty())
+            {
+                continue;
+            }
+            if (!has_color_descriptor)
+            {
+                return device_result::failed;
+            }
+            image_pipeline_.draw_color(recorder, srv_heap_, color_descriptor, layer, width, height,
+                                       grayscale_enhanced_contrast_, gamma_ratios_);
         }
         for (const auto layer : image_quad_layers_)
         {
-            draw_image_quads(command_list, width, height, pipelines_, images_, layer, grayscale_enhanced_contrast_,
-                             gamma_ratios_);
+            image_pipeline_.draw_images(recorder, srv_heap_, images_, layer, width, height,
+                                        grayscale_enhanced_contrast_, gamma_ratios_);
         }
-        layers_.end_frame(command_list, index);
+        window_target_.end_frame(command_list, index);
         return device_result::success;
     }
 
@@ -266,44 +348,52 @@ class d3d12_window_renderer
     {
         if (color_alpha)
         {
-            return text_textures_.upload_color(device_.get(), commands_, uploader_, pipelines_, pixels, size);
+            return text_atlas_.upload_color(device_.get(), frame_.recorder(), uploader_, upload_arena_, srv_heap_,
+                                            srv_allocator_, pixels, size);
         }
-        return text_textures_.upload_text(device_.get(), commands_, uploader_, pipelines_, pixels, size);
+        return text_atlas_.upload_text(device_.get(), frame_.recorder(), uploader_, upload_arena_, srv_heap_,
+                                       srv_allocator_, pixels, size);
     }
-    device_result wait_for_gpu()
-    {
-        return commands_.wait();
-    }
-
     device_result create_device()
     {
-        if (const auto result =
-                check_result(::D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(device_.put())));
+        return device_.initialize();
+    }
+
+    device_result create_pipelines()
+    {
+        if (const auto result = srv_heap_.initialize(device_.get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                                                     srv_descriptor_capacity, true);
             result != device_result::success)
         {
             return result;
         }
-        return commands_.initialize(device_.get());
-    }
-
-    device_result create_text_pipeline()
-    {
-        return pipelines_.initialize(device_.get());
+        srv_allocator_.initialize(srv_heap_);
+        if (const auto result = text_pipeline_.initialize(device_.get()); result != device_result::success)
+        {
+            return result;
+        }
+        return image_pipeline_.initialize(device_.get());
     }
 
     device_result create_swapchain()
     {
-        return layers_.initialize(window_, device_.get(), commands_);
+        return window_target_.initialize(window_, device_.get(), queue_);
     }
 
     // GPU resource modules are released in reverse dependency order.
-    winrt::com_ptr<ID3D12Device> device_;
-    d3d12_command_context commands_;
-    d3d12_pipelines pipelines_;
-    d3d12_composition_layers layers_;
-    d3d12_image_cache images_;
-    d3d12_text_textures text_textures_;
+    d3d12_device device_;
+    d3d12_command_queue queue_;
+    d3d12_frame_context frame_;
+    d3d12_upload_arena upload_arena_;
+    d3d12_descriptor_heap srv_heap_;
+    d3d12_descriptor_allocator srv_allocator_;
+    d3d12_text_pipeline text_pipeline_;
+    d3d12_image_pipeline image_pipeline_;
+    d3d12_window_target window_target_;
+    d3d12_image_atlas images_;
+    d3d12_text_atlas text_atlas_;
     d3d12_texture_uploader uploader_;
+    d3d12_quad_buffer quad_buffer_;
     std::array<std::span<const text_quad>, quad_layer_count> text_quad_layers_{};
     std::array<std::span<const text_quad>, quad_layer_count> color_quad_layers_{};
     std::array<std::span<const image_quad>, quad_layer_count> image_quad_layers_{};
@@ -312,6 +402,7 @@ class d3d12_window_renderer
     HWND window_{};
     interop::window_extent size_{};
     bool initialized_{};
+    bool frame_open_{};
     RECT dirty_rect_{};
     float clear_color_[4]{0.015f, 0.015f, 0.02f, 1.0f};
     float grayscale_enhanced_contrast_{};
