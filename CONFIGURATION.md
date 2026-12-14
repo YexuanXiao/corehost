@@ -681,6 +681,16 @@ Initial window position.
 
 Show the window shadow. When false, DWM non-client rendering is disabled.
 
+## inherit_working_directory
+
+- **Implemented**: Yes
+- **Value name**: `window.inherit_working_directory`
+- **Type**: boolean
+- **Allowed values**: true / false
+- **Default**: true
+
+Launch the client in CoreHost's current directory instead of the profile.
+
 ## allow_move_resize
 
 - **Implemented**: No (read only)

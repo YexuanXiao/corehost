@@ -11,17 +11,10 @@
 
 namespace shell
 {
-enum class shell_kind
-{
-    other,
-    pwsh,
-};
-
 struct get_shell_result
 {
     win32::u16cstring_view name;
     std::u16string path;
-    shell_kind kind{shell_kind::other};
 };
 
 namespace details
@@ -105,7 +98,7 @@ inline get_shell_result get_shell() noexcept
         pwsh_path.append(pwsh_suffix);
 
         if (file_exists(pwsh_path))
-            return {u"PowerShell", std::move(pwsh_path), shell_kind::pwsh};
+            return {u"PowerShell", std::move(pwsh_path)};
     }
 
     details::known_folder_path system_dir(FOLDERID_System);

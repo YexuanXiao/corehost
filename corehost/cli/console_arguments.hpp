@@ -21,7 +21,6 @@ enum class parse_error : int
     missing_server_value,
     duplicate_signal_handle,
     missing_signal_value,
-    missing_working_directory_value,
     missing_width_value,
     invalid_size_value,
     missing_height_value,
@@ -35,7 +34,6 @@ inline constexpr std::u16string_view vt_mode_arg = u"--vtmode";
 inline constexpr std::u16string_view headless_arg = u"--headless";
 inline constexpr std::u16string_view server_handle_arg = u"--server";
 inline constexpr std::u16string_view signal_handle_arg = u"--signal";
-inline constexpr std::u16string_view working_directory_arg = u"--workingDirectory";
 inline constexpr std::u16string_view handle_prefix = u"0x";
 inline constexpr std::u16string_view client_commandline_arg = u"--";
 inline constexpr std::u16string_view force_v1_arg = u"-ForceV1";
@@ -109,14 +107,6 @@ class console_arguments
                 if (!sigval.starts_with(handle_prefix))
                     throw parse_error::invalid_handle_value;
                 _signal_handle = parse_handle_value(sigval.substr(2));
-                continue;
-            }
-
-            if (token == working_directory_arg)
-            {
-                if (parser.done())
-                    throw parse_error::missing_working_directory_value;
-                _working_directory = parser.next();
                 continue;
             }
 
@@ -225,27 +215,12 @@ class console_arguments
             if (token == client_commandline_arg)
             {
                 // 跳过 "--"
-                const auto remainder = parser.remain();
-                if (remainder.empty())
-                {
-                    _client_command_line = {};
-                }
-                else
-                {
-                    _client_command_line = win32::u16cstring_view{remainder.data(), remainder.size()};
-                }
+                _client_command_line = parser.remain();
                 return;
             }
 
             // ---- 未知 token -> 隐式客户端负载-------------------------------
-            if (remaining.empty())
-            {
-                _client_command_line = {};
-            }
-            else
-            {
-                _client_command_line = win32::u16cstring_view{remaining.data(), remaining.size()};
-            }
+            _client_command_line = remaining;
             return;
         }
     }
@@ -283,13 +258,9 @@ class console_arguments
     {
         return _signal_handle;
     }
-    [[nodiscard]] win32::u16cstring_view client_command_line() const noexcept
+    [[nodiscard]] const std::u16string_view client_command_line() const noexcept
     {
         return _client_command_line;
-    }
-    [[nodiscard]] win32::u16cstring_view working_directory() const noexcept
-    {
-        return win32::u16cstring_view{_working_directory.data(), _working_directory.size()};
     }
     [[nodiscard]] const std::u16string_view original_command_line() const noexcept
     {
@@ -349,8 +320,7 @@ class console_arguments
         return *value;
     }
 
-    win32::u16cstring_view _client_command_line;
-    std::u16string _working_directory;
+    std::u16string_view _client_command_line;
     std::u16string_view _original_command_line;
 
     corehost::config::text_measurement _text_measurement{};

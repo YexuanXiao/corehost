@@ -20,7 +20,7 @@
 namespace corehost::window
 {
 void window_entry(win32::u16cstring_view title, std::u16string client_command_line,
-                  win32::u16cstring_view working_directory, const config::corehost_config &config)
+                  const config::corehost_config &config)
 {
 
     auto server = condrv::create_server_handle();
@@ -58,7 +58,7 @@ void window_entry(win32::u16cstring_view title, std::u16string client_command_li
     // 失败会一路抛到入口，由入口统一记录并退出，窗口随 app 析构而关闭。
     launch_guard lguard{client_command_line};
 
-    window_client_process client{server.view(), title, client_command_line, working_directory};
+    window_client_process client{server.view(), title, client_command_line, config};
     lguard.release();
 
     LOG2("window_entry app wait");
