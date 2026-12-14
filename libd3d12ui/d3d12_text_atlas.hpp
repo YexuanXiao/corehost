@@ -27,15 +27,31 @@ class d3d12_text_atlas final
     d3d12_text_atlas(const d3d12_text_atlas &) = delete;
     d3d12_text_atlas &operator=(const d3d12_text_atlas &) = delete;
 
-    device_result upload_text(ID3D12Device *device, d3d12_frame_recorder &recorder, d3d12_texture_uploader &uploader,
-                              d3d12_upload_arena &arena, d3d12_descriptor_heap &heap,
-                              d3d12_descriptor_allocator &allocator, std::span<const std::uint8_t> alpha,
-                              interop::texture_extent size)
+    // Text descriptors are reserved during renderer creation, before any image
+    // upload can consume the shared descriptor pool. Uploads only reuse these
+    // fixed slots.
+    device_result reserve_descriptors(d3d12_descriptor_allocator &allocator)
     {
-        if (!ensure_descriptor(allocator, glyph_descriptor_, glyph_descriptor_valid_))
+        assert(!glyph_descriptor_valid_ && !color_descriptor_valid_);
+        if (!allocator.allocate(glyph_descriptor_))
         {
             return device_result::failed;
         }
+        if (!allocator.allocate(color_descriptor_))
+        {
+            allocator.release(glyph_descriptor_);
+            return device_result::failed;
+        }
+        glyph_descriptor_valid_ = true;
+        color_descriptor_valid_ = true;
+        return device_result::success;
+    }
+
+    device_result upload_text(ID3D12Device *device, d3d12_frame_recorder &recorder, d3d12_texture_uploader &uploader,
+                              d3d12_upload_arena &arena, d3d12_descriptor_heap &heap,
+                              std::span<const std::uint8_t> alpha, interop::texture_extent size)
+    {
+        assert(glyph_descriptor_valid_);
         bool reused = false;
         const auto result =
             uploader.upload(device, recorder, arena, DXGI_FORMAT_R8_UNORM, 1, alpha, size, glyph_texture_, reused);
@@ -52,13 +68,9 @@ class d3d12_text_atlas final
 
     device_result upload_color(ID3D12Device *device, d3d12_frame_recorder &recorder, d3d12_texture_uploader &uploader,
                                d3d12_upload_arena &arena, d3d12_descriptor_heap &heap,
-                               d3d12_descriptor_allocator &allocator, std::span<const std::uint8_t> rgba,
-                               interop::texture_extent size)
+                               std::span<const std::uint8_t> rgba, interop::texture_extent size)
     {
-        if (!ensure_descriptor(allocator, color_descriptor_, color_descriptor_valid_))
-        {
-            return device_result::failed;
-        }
+        assert(color_descriptor_valid_);
         bool reused = false;
         const auto result =
             uploader.upload(device, recorder, arena, DXGI_FORMAT_R8G8B8A8_UNORM, 4, rgba, size, color_texture_, reused);
@@ -75,7 +87,7 @@ class d3d12_text_atlas final
 
     [[nodiscard]] bool glyph_descriptor(UINT &index) const noexcept
     {
-        if (!glyph_descriptor_valid_)
+        if (!glyph_descriptor_valid_ || !glyph_texture_)
         {
             return false;
         }
@@ -85,7 +97,7 @@ class d3d12_text_atlas final
 
     [[nodiscard]] bool color_descriptor(UINT &index) const noexcept
     {
-        if (!color_descriptor_valid_)
+        if (!color_descriptor_valid_ || !color_texture_)
         {
             return false;
         }
@@ -102,21 +114,6 @@ class d3d12_text_atlas final
     }
 
   private:
-    [[nodiscard]] static bool ensure_descriptor(d3d12_descriptor_allocator &allocator, UINT &index,
-                                                bool &valid) noexcept
-    {
-        if (valid)
-        {
-            return true;
-        }
-        if (!allocator.allocate(index))
-        {
-            return false;
-        }
-        valid = true;
-        return true;
-    }
-
     static void write_srv(ID3D12Device *device, d3d12_descriptor_heap &heap, UINT index, ID3D12Resource *texture,
                           DXGI_FORMAT format) noexcept
     {

@@ -362,10 +362,10 @@ class d3d12_window_renderer
         if (color_alpha)
         {
             return text_atlas_.upload_color(device_.get(), frame_.recorder(), uploader_, upload_arena_, srv_heap_,
-                                            srv_allocator_, pixels, size);
+                                            pixels, size);
         }
-        return text_atlas_.upload_text(device_.get(), frame_.recorder(), uploader_, upload_arena_, srv_heap_,
-                                       srv_allocator_, pixels, size);
+        return text_atlas_.upload_text(device_.get(), frame_.recorder(), uploader_, upload_arena_, srv_heap_, pixels,
+                                       size);
     }
     device_result create_device()
     {
@@ -381,6 +381,11 @@ class d3d12_window_renderer
             return result;
         }
         srv_allocator_.initialize(srv_heap_);
+        if (const auto result = text_atlas_.reserve_descriptors(srv_allocator_);
+            result != device_result::success)
+        {
+            return result;
+        }
         if (const auto result = text_pipeline_.initialize(device_.get()); result != device_result::success)
         {
             return result;
