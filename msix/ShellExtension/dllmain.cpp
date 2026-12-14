@@ -1,5 +1,7 @@
+#include "ntapi/path.hpp"
 #include "shell/shell.hpp"
 #include "utility/abi_string.hpp"
+#include "win32/handle.hpp"
 #include "win32/process_information.hpp"
 #include "win32/string.hpp"
 
@@ -8,6 +10,7 @@
 #include <Shlwapi.h>
 #include <shobjidl_core.h>
 #include <winrt/base.h>
+#include <winternl.h>
 
 #include <atomic>
 #include <cstdint>
@@ -171,6 +174,13 @@ void append_quoted_argument(std::u16string &command_line, std::u16string_view va
     command_line.push_back(u'"');
 }
 
+bool is_os_directory(IShellItem &item)
+{
+    const SFGAOF mask = SFGAO_FILESYSTEM | SFGAO_FOLDER;
+    SFGAOF attrs = 0;
+    return SUCCEEDED(item.GetAttributes(mask, &attrs)) && (attrs & mask) == mask;
+}
+
 struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
     : winrt::implements<open_corehost_here, IExplorerCommand, IObjectWithSite>
 {
@@ -187,8 +197,7 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
     HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray *items, IBindCtx *) override
     try
     {
-        winrt::com_ptr<IShellItem> item;
-        winrt::check_hresult(location_from_selection_or_site(items, item.put()));
+        const auto item = location_from_selection_or_site(items);
         if (!item)
         {
             return S_FALSE;
@@ -249,23 +258,36 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
         return winrt::to_hresult();
     }
 
-    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray *items, BOOL, EXPCMDSTATE *state) override
+    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray *items, BOOL /*fOkToBeSlow*/, EXPCMDSTATE *state) override
     try
     {
         if (state == nullptr)
-        {
             return E_POINTER;
-        }
+        *state = ECS_HIDDEN;
 
-        winrt::com_ptr<IShellItem> item;
-        winrt::check_hresult(location_from_selection_or_site(items, item.put()));
-
-        SFGAOF attributes{};
-        if (item)
+        DWORD count = 0;
+        if (items != nullptr)
         {
-            winrt::check_hresult(item->GetAttributes(SFGAO_FILESYSTEM, &attributes));
+            winrt::check_hresult(items->GetCount(&count));
         }
-        *state = item ? ECS_ENABLED : ECS_HIDDEN;
+
+        if (count > 1)
+            return S_OK;
+
+        // 背景
+        if (count == 0)
+        {
+            const auto folder = location_from_site();
+            if (!folder)
+                return S_OK;
+            *state = is_os_directory(*folder.get()) ? ECS_ENABLED : ECS_HIDDEN;
+            return S_OK;
+        }
+
+        // 单选
+        winrt::com_ptr<IShellItem> item;
+        winrt::check_hresult(items->GetItemAt(0, item.put()));
+        *state = is_os_directory(*item.get()) ? ECS_ENABLED : ECS_HIDDEN;
         return S_OK;
     }
     catch (...)
@@ -346,68 +368,43 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
     }
 
   private:
-    HRESULT location_from_site(IShellItem **location)
-    try
+    [[nodiscard]] winrt::com_ptr<IShellItem> location_from_site()
     {
-        if (location == nullptr)
-        {
-            return E_POINTER;
-        }
-        *location = nullptr;
         if (!site_)
         {
-            return S_FALSE;
+            return {};
         }
 
         auto service_provider = site_.try_as<IServiceProvider>();
         if (!service_provider)
         {
-            return E_NOINTERFACE;
+            return {};
         }
 
         winrt::com_ptr<IFolderView> folder_view;
         winrt::check_hresult(service_provider->QueryService(SID_SFolderView, IID_PPV_ARGS(folder_view.put())));
-        winrt::check_hresult(folder_view->GetFolder(IID_PPV_ARGS(location)));
-        return S_OK;
-    }
-    catch (...)
-    {
-        return winrt::to_hresult();
+
+        winrt::com_ptr<IShellItem> folder;
+        winrt::check_hresult(folder_view->GetFolder(IID_PPV_ARGS(folder.put())));
+        return folder;
     }
 
-    HRESULT location_from_selection_or_site(IShellItemArray *items, IShellItem **location)
-    try
+    [[nodiscard]] winrt::com_ptr<IShellItem> location_from_selection_or_site(IShellItemArray *items)
     {
-        if (location == nullptr)
+        DWORD count = 0;
+        if (items != nullptr)
         {
-            return E_POINTER;
-        }
-        *location = nullptr;
-
-        winrt::com_ptr<IShellItem> item;
-        if (items)
-        {
-            DWORD count = 0;
             winrt::check_hresult(items->GetCount(&count));
-            if (count != 0)
-            {
-                winrt::check_hresult(items->GetItemAt(0, item.put()));
-            }
         }
-        if (!item)
+
+        if (count != 0)
         {
-            winrt::check_hresult(location_from_site(item.put()));
+            winrt::com_ptr<IShellItem> item;
+            winrt::check_hresult(items->GetItemAt(0, item.put()));
+            return item;
         }
-        if (!item)
-        {
-            return S_FALSE;
-        }
-        *location = item.detach();
-        return S_OK;
-    }
-    catch (...)
-    {
-        return winrt::to_hresult();
+
+        return location_from_site();
     }
 
     winrt::com_ptr<IUnknown> site_;
