@@ -38,7 +38,7 @@ int main()
     try
     {
         std::u16string command_line = u"cmd.exe /c echo hello";
-        corehost::window::window_client_process client{server.view(), u"test", command_line, {}, config};
+        corehost::window::window_client_process client{server.view(), u"test", command_line, {}};
         const auto wait = win32::wait_one(client.process(), 5000);
         if (!wait.signaled())
         {

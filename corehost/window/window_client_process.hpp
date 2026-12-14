@@ -26,27 +26,12 @@ namespace corehost::window
 
 namespace details
 {
-[[nodiscard]] inline std::u16string current_directory()
-{
-    std::u16string result;
-    const auto required = ::GetCurrentDirectoryW(0, nullptr);
-    if (required == 0)
-    {
-        return result;
-    }
-    result.resize_and_overwrite(required, [](char16_t *data, size_t capacity) {
-        return static_cast<size_t>(
-            ::GetCurrentDirectoryW(static_cast<DWORD>(capacity), reinterpret_cast<wchar_t *>(data)));
-    });
-    return result;
-}
-
 [[nodiscard]] inline std::u16string profile_directory()
 {
     PWSTR raw = nullptr;
     if (FAILED(::SHGetKnownFolderPath(FOLDERID_Profile, KF_FLAG_DEFAULT, nullptr, &raw)))
     {
-        return current_directory();
+        return {};
     }
     std::u16string result{utility::as_u16(std::wstring_view{raw})};
     ::CoTaskMemFree(raw);
@@ -73,6 +58,19 @@ namespace details
     path.insert(0, u"\\\\?\\");
     return path;
 }
+[[nodiscard]] inline std::u16string resolve_working_directory(win32::u16cstring_view requested)
+{
+    std::u16string result;
+    if (!requested.empty())
+    {
+        result.assign(requested.data(), requested.size());
+    }
+    else
+    {
+        result = profile_directory();
+    }
+    return extended_length_path(std::move(result));
+}
 } // namespace details
 
 // Launches the console client after the in-process ConDrv server and console
@@ -84,7 +82,7 @@ class window_client_process
     // command_line 以可写引用传入：CreateProcessW 会就地修改它，而所有权
     // 属于调用方的 launch_guard（启动失败时用它做提示）。
     window_client_process(win32::handle_view server, win32::u16cstring_view title, std::u16string &command_line,
-                          win32::u16cstring_view working_directory_override, const config::corehost_config &config)
+                          win32::u16cstring_view working_directory_override)
     {
         assert(!command_line.empty());
 
@@ -104,10 +102,6 @@ class window_client_process
         if (!working_directory_override.empty())
         {
             working_directory.assign(working_directory_override.data(), working_directory_override.size());
-        }
-        else if (config.window_behavior.inherit_working_directory)
-        {
-            working_directory = details::current_directory();
         }
         else
         {

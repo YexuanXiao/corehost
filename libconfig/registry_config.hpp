@@ -490,7 +490,6 @@ inline corehost_config load_config_from_registry() noexcept
     read_signed(source, u"window.position_x", config.window_behavior.position_x);
     read_signed(source, u"window.position_y", config.window_behavior.position_y);
     source.boolean(u"window.shadow", config.window_behavior.shadow);
-    source.boolean(u"window.inherit_working_directory", config.window_behavior.inherit_working_directory);
     source.boolean(u"window.allow_move_resize", config.window_behavior.allow_move_resize);
 
     read_signed(source, u"scrollback.lines", config.scrollback.lines);
