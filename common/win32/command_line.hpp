@@ -52,7 +52,7 @@ namespace win32
 
         if (character == u'"')
         {
-            size += backslashes * 2 + 1;
+            size += backslashes * 2 + 2;
             backslashes = 0;
             continue;
         }
@@ -81,7 +81,7 @@ inline void write_quoted_argument(char16_t *output, std::u16string_view value) n
 
         if (character == u'"')
         {
-            for (std::size_t i = 0; i < backslashes * 2; ++i)
+            for (std::size_t i = 0; i < backslashes * 2 + 1; ++i)
             {
                 *out++ = u'\\';
             }

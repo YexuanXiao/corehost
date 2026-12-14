@@ -110,6 +110,27 @@ int main()
         }
     }
 
+    // 9) Embedded quotes and trailing backslashes must round-trip through the
+    // same argument parser used by the consumer.
+    {
+        std::u16string encoded = u"pwsh.exe ";
+        win32::append_quoted_argument(encoded, u"a\"b");
+        check(encoded == u"pwsh.exe \"a\\\"b\"", "embedded quote is escaped");
+        win32::command_line_view parser{
+            win32::u16cstring_view{encoded.data(), encoded.size()}};
+        (void)parser.next();
+        check(parser.next() == u"a\"b", "embedded quote round-trips");
+    }
+    {
+        std::u16string encoded = u"pwsh.exe ";
+        win32::append_quoted_argument(encoded, u"C:\\dir\\");
+        check(encoded == u"pwsh.exe \"C:\\dir\\\\\"", "trailing backslash is doubled");
+        win32::command_line_view parser{
+            win32::u16cstring_view{encoded.data(), encoded.size()}};
+        (void)parser.next();
+        check(parser.next() == u"C:\\dir\\", "trailing backslash round-trips");
+    }
+
     if (failures != 0)
     {
         std::fprintf(stderr, "%d failures\n", failures);
