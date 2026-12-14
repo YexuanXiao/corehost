@@ -23,7 +23,6 @@ target_sources(common
                 com/com_ptr.hpp
                 com/register.hpp
                 ntapi/condrv.hpp
-                ntapi/path.hpp
                 ntapi/conwinuserrefs.h
                 os/Console/ConIoSrv.h
                 os/Console/conapi.h

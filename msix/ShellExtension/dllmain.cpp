@@ -145,61 +145,11 @@ void copy_string(win32::u16cstring_view value, LPWSTR *output)
     return path;
 }
 
-// NtCreateFile with FILE_DIRECTORY_FILE fails with STATUS_NOT_A_DIRECTORY
-// before returning a handle when the target is not a directory. The caller
-// supplies the already-converted NT path.
-[[nodiscard]] bool is_nt_directory(win32::wcstring_view nt_path)
+bool is_os_directory(IShellItem &item)
 {
-    UNICODE_STRING nt_name{
-        .Length = static_cast<USHORT>(nt_path.size() * sizeof(wchar_t)),
-        .MaximumLength = static_cast<USHORT>(nt_path.size() * sizeof(wchar_t)),
-        .Buffer = const_cast<wchar_t *>(nt_path.c_str()),
-    };
-
-    OBJECT_ATTRIBUTES attributes{};
-    InitializeObjectAttributes(&attributes, &nt_name, OBJ_CASE_INSENSITIVE, nullptr, nullptr);
-
-    IO_STATUS_BLOCK status_block{};
-    win32::handle handle;
-    const auto status =
-        ::NtCreateFile(handle.put(), FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attributes, &status_block, nullptr,
-                       FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-                       FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
-    return NT_SUCCESS(status);
-}
-
-[[nodiscard]] [[nodiscard]] bool is_win32_network_path(std::wstring_view path) noexcept
-{
-    // Win32 形式下，以 \\ 开头即为 UNC 网络路径
-    // 要求 \\ 之后至少有一个非反斜杠字符（服务器名），排除 \\ 和 \\\ 这类无效输入
-    return path.size() > 2 && path[0] == L'\\' && path[1] == L'\\' && path[2] != L'\\';
-}
-
-[[nodiscard]] bool is_nt_directory(IShellItem &item)
-{
-    // 此电脑、网络、回收站、控制面板、库等虚拟文件夹在这里返回 E_INVALIDARG 或空串
-    cotaskmem_string path;
-    if (item.GetDisplayName(SIGDN_FILESYSPATH, path.put()) != S_OK || path.get() == nullptr || *path.get() == L'\0')
-    {
-        return false;
-    }
-
-    // UNC/SMB 直接放行，避免网络慢查。
-    const std::wstring_view path_view{path.get()};
-    if (is_win32_network_path(path_view))
-    {
-        return true;
-    }
-
-    // 只接受绝对路径；dos_to_nt_path 会拒绝相对路径和已经是 NT 路径的输入。
-    auto nt_path = ntpath::dos_to_nt_path(path.get());
-    if (nt_path.empty())
-    {
-        return false;
-    }
-
-    // 本地路径：NtCreateFile + FILE_DIRECTORY_FILE，非目录直接失败
-    return is_nt_directory(win32::wcstring_view{nt_path.data(), nt_path.size()});
+    const SFGAOF mask = SFGAO_FILESYSTEM | SFGAO_FOLDER;
+    SFGAOF attrs = 0;
+    return SUCCEEDED(item.GetAttributes(mask, &attrs)) && (attrs & mask) == mask;
 }
 
 struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
@@ -278,14 +228,11 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
         return winrt::to_hresult();
     }
 
-    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray *items, BOOL, EXPCMDSTATE *state) override
+    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray *items, BOOL /*fOkToBeSlow*/, EXPCMDSTATE *state) override
     try
     {
         if (state == nullptr)
-        {
             return E_POINTER;
-        }
-
         *state = ECS_HIDDEN;
 
         DWORD count = 0;
@@ -294,23 +241,23 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
             winrt::check_hresult(items->GetCount(&count));
         }
 
-        if (count != 0)
+        if (count > 1)
+            return S_OK;
+
+        // 背景
+        if (count == 0)
         {
-            for (DWORD i = 0; i < count; ++i)
-            {
-                winrt::com_ptr<IShellItem> item;
-                winrt::check_hresult(items->GetItemAt(i, item.put()));
-                if (!is_nt_directory(*item.get()))
-                {
-                    return S_OK;
-                }
-            }
-            *state = ECS_ENABLED;
+            const auto folder = location_from_site();
+            if (!folder)
+                return S_OK;
+            *state = is_real_filesystem_folder(*folder.get()) ? ECS_ENABLED : ECS_HIDDEN;
             return S_OK;
         }
 
-        const auto folder = location_from_site();
-        *state = folder && is_nt_directory(*folder.get()) ? ECS_ENABLED : ECS_HIDDEN;
+        // 单选
+        winrt::com_ptr<IShellItem> item;
+        winrt::check_hresult(items->GetItemAt(0, item.put()));
+        *state = is_real_filesystem_folder(*item.get()) ? ECS_ENABLED : ECS_HIDDEN;
         return S_OK;
     }
     catch (...)
