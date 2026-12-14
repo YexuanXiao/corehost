@@ -67,6 +67,13 @@ target_link_libraries(test_renderer_blink_timeout PRIVATE libcoreui)
 add_test(NAME Window.RendererBlinkTimeout COMMAND test_renderer_blink_timeout)
 set_tests_properties(Window.RendererBlinkTimeout PROPERTIES LABELS "window" TIMEOUT 30)
 
+add_executable(test_scroll_state_snap
+    test_scroll_state_snap.cpp
+)
+target_link_libraries(test_scroll_state_snap PRIVATE libcoreui)
+add_test(NAME Window.ScrollStateSnap COMMAND test_scroll_state_snap)
+set_tests_properties(Window.ScrollStateSnap PROPERTIES LABELS "window" TIMEOUT 30)
+
 add_executable(test_log_no_side_effects
     test_log_no_side_effects.cpp
 )

@@ -8,12 +8,29 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 
 namespace corehost::window
 {
+// A residual below the row-cache threshold must not be published as an
+// unsnapped position: painting and selection invalidation both map screen rows
+// through the published integer-row offset. Snap it once, before either sees it.
+[[nodiscard]] inline interop::scroll_render snap_near_zero_scroll_pixels(interop::scroll_render pixels,
+                                                                         interop::scroll_render row_height) noexcept
+{
+    assert(row_height > 0.0 && pixels >= 0.0);
+    const auto whole = static_cast<std::size_t>(pixels / row_height);
+    const auto residual = pixels - static_cast<interop::scroll_render>(whole) * row_height;
+    if (residual <= 0.01)
+    {
+        return static_cast<interop::scroll_render>(whole) * row_height;
+    }
+    return pixels;
+}
+
 // Owns viewport scroll offset and pending wheel/drag/row requests. Scrollbar
 // animation and drawing live in renderer_scrollbar_state/renderer.
 class renderer_scroll_state
@@ -138,6 +155,7 @@ class renderer_scroll_state
         preserve_history_position(view, row_height);
         const auto history = view.history_size();
         update_bounds(view, row_height, history);
+        view.set_scroll_pixels(snap_near_zero_scroll_pixels(view.scroll_pixels(), row_height));
         const auto pixels = view.scroll_pixels();
         const auto changed = resized || first_update_ || std::abs(pixels - pixels_) > 0.01 || history != history_size_;
         if (!changed)
