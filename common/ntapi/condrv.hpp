@@ -6,6 +6,8 @@
 #include "win32/hresult.hpp"
 #include "win32/string.hpp"
 
+#define FILE_SYNCHRONOUS_IO_NONALERT            0x00000020
+
 namespace condrv
 {
 // PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE is defined by conhost's private
