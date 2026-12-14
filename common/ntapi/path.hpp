@@ -19,7 +19,7 @@ namespace ntpath
     constexpr std::wstring_view extended_prefix = L"\\\\?\\";
     constexpr std::wstring_view extended_unc_prefix = L"\\\\?\\UNC\\";
     constexpr std::wstring_view device_prefix = L"\\\\.\\";
-    constexpr std::size_t max_unicode_chars = 332767uz;
+    constexpr std::size_t max_unicode_chars = 32767uz;
 
     assert(!path.empty());
 
