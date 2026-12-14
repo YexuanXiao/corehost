@@ -22,11 +22,7 @@ inline void client_entry(win32::u16cstring_view title, std::u16string client_com
     // 守卫只记视图，因此下面不能把 client_command_line 移走。
     window::launch_guard guard{client_command_line};
 
-    LPCWSTR current_directory = nullptr;
-    if (!working_directory.empty())
-    {
-        current_directory = corehost::utility::as_win32_c_str(working_directory);
-    }
+    auto current_directory = working_directory.empty() ? nullptr : corehost::utility::as_win32_c_str(working_directory);
 
     // 返回后 pi 析构 → CloseHandle(hThread) + CloseHandle(hProcess) → 进程退出
     win32::process_information pi{};
