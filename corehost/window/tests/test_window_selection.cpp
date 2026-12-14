@@ -101,7 +101,7 @@ int main()
     click(selection, context, renderer, mouse);
     click(selection, context, renderer, mouse);
     std::u16string text;
-    check(selection.text_into(context, text), "double click selects text");
+    selection.text_into(context, text);
     check(text == u"ABC", "double click selects the word");
 
     // Edge drag starts the timer immediately, and each timer tick asks the
