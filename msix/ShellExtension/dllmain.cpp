@@ -250,14 +250,14 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
             const auto folder = location_from_site();
             if (!folder)
                 return S_OK;
-            *state = is_real_filesystem_folder(*folder.get()) ? ECS_ENABLED : ECS_HIDDEN;
+            *state = is_os_directory(*folder.get()) ? ECS_ENABLED : ECS_HIDDEN;
             return S_OK;
         }
 
         // 单选
         winrt::com_ptr<IShellItem> item;
         winrt::check_hresult(items->GetItemAt(0, item.put()));
-        *state = is_real_filesystem_folder(*item.get()) ? ECS_ENABLED : ECS_HIDDEN;
+        *state = is_os_directory(*item.get()) ? ECS_ENABLED : ECS_HIDDEN;
         return S_OK;
     }
     catch (...)
