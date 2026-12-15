@@ -6,7 +6,6 @@
 //     沿用交上来的 \Input/\Output 句柄接管会话；
 //   * client：自己开一个新控制台并启动目标程序，把渲染交给系统。
 //
-// 窗口版专有的 defterm 和 --window 形态不在这里。
 
 #include <Windows.h>
 
@@ -45,7 +44,6 @@ int __stdcall wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
     {
         // 非窗口版本只有这一种 COM 形态：out-of-proc 握手，CONNECT 已经由 inbox
         // conhost 受理过，\Input/\Output 直接沿用交上来的那对句柄。
-        // 窗口版的 --window 形态（window_com_server_entry）不在这里。
         auto handoff = corehost::comserver::com_server_entry();
         if (!handoff.server.valid())
         {
@@ -86,7 +84,8 @@ int __stdcall wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
 
     // 余下的形态就是 client：开一个新控制台并启动目标程序。
     auto config = corehost::config::load_config_from_registry();
-    corehost::cli::launch_target target{args.client_command_line(), std::move(config.launch), args.working_directory()};
-    corehost::client::client_entry(target.title, std::move(target.command_line), target.working_directory);
+    corehost::cli::launch_target target{args.client_command_line(), std::move(config.launch),
+                                        args.starting_directory()};
+    corehost::client::client_entry(target.title, std::move(target.command_line), target.starting_directory);
     return 0;
 }

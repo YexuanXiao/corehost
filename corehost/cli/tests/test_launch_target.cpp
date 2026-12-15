@@ -1,5 +1,5 @@
 // 启动目标决策：显式命令行 → 注册表默认 shell → shell::get_shell() 探测，
-// 工作目录统一通过 launch_target::working_directory 传给进程创建。
+// 工作目录统一通过 launch_target::starting_directory 传给进程创建。
 #include "launch_target.hpp"
 #include "win32/command_line.hpp"
 
@@ -39,7 +39,7 @@ int main()
         const auto target = launch_target{u"cmd.exe /c echo hi", std::move(config.launch), {}};
         check(target.command_line == u"cmd.exe /c echo hi", "explicit command line wins");
         check(target.title == u"Configured", "configured title is used");
-        check(target.working_directory.empty(), "no working directory override");
+        check(target.starting_directory.empty(), "no working directory override");
         check(config.launch.default_shell_title.empty(), "title ownership moved out of the config");
     }
 
@@ -82,7 +82,7 @@ int main()
         auto config = make_config();
         const auto target = launch_target{u"pwsh.exe -NoLogo", std::move(config.launch), u"..\\src"};
         check(target.command_line == u"pwsh.exe -NoLogo", "explicit pwsh command line preserved");
-        check(target.working_directory == u"..\\src", "explicit pwsh uses working directory override");
+        check(target.starting_directory == u"..\\src", "explicit pwsh uses working directory override");
     }
 
     // 7) 注册表 pwsh.exe：命令行保持原样。
@@ -90,7 +90,7 @@ int main()
         auto config = make_config(u"C:\\configured\\pwsh.exe", u"Configured");
         const auto target = launch_target{{}, std::move(config.launch), u"..\\src"};
         check(target.command_line == u"C:\\configured\\pwsh.exe", "registry pwsh command line preserved");
-        check(target.working_directory == u"..\\src", "registry pwsh uses working directory override");
+        check(target.starting_directory == u"..\\src", "registry pwsh uses working directory override");
     }
 
     // 8) 探测到默认 shell：命令行不加参，工作目录统一走进程创建。
@@ -99,7 +99,7 @@ int main()
         auto config = make_config();
         const auto target = launch_target{{}, std::move(config.launch), u"..\\src"};
         check(target.command_line == detected.path, "detected shell command line unchanged");
-        check(target.working_directory == u"..\\src", "detected shell uses working directory override");
+        check(target.starting_directory == u"..\\src", "detected shell uses working directory override");
     }
 
     // 9) Embedded quotes and trailing backslashes must round-trip through the
