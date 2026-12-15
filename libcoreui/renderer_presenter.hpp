@@ -81,6 +81,10 @@ class renderer_presenter
         {
             renderer_.set_present_dirty_rect(*dirty);
         }
+        if (const auto result = renderer_.begin_frame(); result != d3d12ui::device_result::success)
+        {
+            return result;
+        }
         if (const auto result = renderer_atlas_submit::submit(renderer_, glyphs, content, scrollbar, cursor);
             result != d3d12ui::device_result::success)
         {
@@ -107,6 +111,16 @@ class renderer_presenter
     void reset() noexcept
     {
         renderer_.reset();
+    }
+
+    // Healthy shutdown must wait for the last submitted frame before reset()
+    // releases the upload arena. Device recovery and failed initialization use
+    // reset() directly because the completion fence may no longer be usable.
+    d3d12ui::device_result shutdown() noexcept
+    {
+        const auto result = renderer_.wait_for_gpu_idle();
+        renderer_.reset();
+        return result;
     }
 
   private:
