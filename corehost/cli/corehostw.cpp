@@ -101,7 +101,8 @@ int __stdcall wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
     }
 
     auto config = corehost::config::load_config_from_registry();
-    corehost::cli::launch_target target{args.client_command_line(), std::move(config.launch), args.working_directory()};
-    corehost::window::window_entry(target.title, std::move(target.command_line), target.working_directory, config);
+    corehost::cli::launch_target target{args.client_command_line(), std::move(config.launch),
+                                        args.starting_directory()};
+    corehost::window::window_entry(target.title, std::move(target.command_line), target.starting_directory, config);
     return 0;
 }

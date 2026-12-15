@@ -21,7 +21,7 @@ enum class parse_error : int
     missing_server_value,
     duplicate_signal_handle,
     missing_signal_value,
-    missing_working_directory_value,
+    missing_starting_directory_value,
     missing_width_value,
     invalid_size_value,
     missing_height_value,
@@ -31,14 +31,17 @@ enum class parse_error : int
     missing_text_measurement_value,
 };
 
+// 尽可能重用WindowsTerminal/conhost已有的命令行参数而不重新发明
+
 inline constexpr std::u16string_view vt_mode_arg = u"--vtmode";
 inline constexpr std::u16string_view headless_arg = u"--headless";
 inline constexpr std::u16string_view server_handle_arg = u"--server";
 inline constexpr std::u16string_view signal_handle_arg = u"--signal";
-inline constexpr std::u16string_view working_directory_arg = u"--workingDirectory";
+inline constexpr std::u16string_view starting_directory_arg = u"--startingDirectory";
 inline constexpr std::u16string_view handle_prefix = u"0x";
 inline constexpr std::u16string_view client_commandline_arg = u"--";
 inline constexpr std::u16string_view force_v1_arg = u"-ForceV1";
+// -ForceNoHandoff 的实际作用是打开窗口，而不进行后续委托。
 inline constexpr std::u16string_view force_no_handoff_arg = u"-ForceNoHandoff";
 inline constexpr std::u16string_view filepath_leader_prefix = u"\\??\\";
 inline constexpr std::u16string_view width_arg = u"--width";
@@ -47,7 +50,6 @@ inline constexpr std::u16string_view inherit_cursor_arg = u"--inheritcursor";
 inline constexpr std::u16string_view feature_arg = u"--feature";
 inline constexpr std::u16string_view feature_pty_arg = u"pty";
 inline constexpr std::u16string_view com_server_arg = u"-Embedding";
-inline constexpr std::u16string_view window_arg = u"--window";
 inline constexpr std::u16string_view register_arg = u"--register";
 inline constexpr std::u16string_view unregister_arg = u"--unregister";
 inline constexpr std::u16string_view ambiguous_is_wide_arg = u"--ambiguousIsWide";
@@ -112,11 +114,11 @@ class console_arguments
                 continue;
             }
 
-            if (token == working_directory_arg)
+            if (token == starting_directory_arg)
             {
                 if (parser.done())
-                    throw parse_error::missing_working_directory_value;
-                _working_directory = parser.next();
+                    throw parse_error::missing_starting_directory_value;
+                _starting_directory = parser.next();
                 continue;
             }
 
@@ -127,17 +129,14 @@ class console_arguments
             }
             if (token == force_no_handoff_arg)
             {
+                // 它们的效果实际一致
+                _window = true;
                 _force_no_handoff = true;
                 continue;
             }
             if (token == com_server_arg)
             {
                 _run_as_com_server = true;
-                continue;
-            }
-            if (token == window_arg)
-            {
-                _window = true;
                 continue;
             }
             if (token == register_arg)
@@ -287,9 +286,9 @@ class console_arguments
     {
         return _client_command_line;
     }
-    [[nodiscard]] win32::u16cstring_view working_directory() const noexcept
+    [[nodiscard]] win32::u16cstring_view starting_directory() const noexcept
     {
-        return win32::u16cstring_view{_working_directory.data(), _working_directory.size()};
+        return win32::u16cstring_view{_starting_directory.data(), _starting_directory.size()};
     }
     [[nodiscard]] const std::u16string_view original_command_line() const noexcept
     {
@@ -350,7 +349,7 @@ class console_arguments
     }
 
     win32::u16cstring_view _client_command_line;
-    std::u16string _working_directory;
+    std::u16string _starting_directory;
     std::u16string_view _original_command_line;
 
     corehost::config::text_measurement _text_measurement{};

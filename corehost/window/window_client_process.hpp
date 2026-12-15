@@ -58,7 +58,7 @@ namespace details
     path.insert(0, u"\\\\?\\");
     return path;
 }
-[[nodiscard]] inline std::u16string resolve_working_directory(win32::u16cstring_view requested)
+[[nodiscard]] inline std::u16string resolve_starting_directory(win32::u16cstring_view requested)
 {
     std::u16string result;
     if (!requested.empty())
@@ -82,7 +82,7 @@ class window_client_process
     // command_line 以可写引用传入：CreateProcessW 会就地修改它，而所有权
     // 属于调用方的 launch_guard（启动失败时用它做提示）。
     window_client_process(win32::handle_view server, win32::u16cstring_view title, std::u16string &command_line,
-                          win32::u16cstring_view working_directory_override)
+                          win32::u16cstring_view starting_directory_override)
     {
         assert(!command_line.empty());
 
@@ -98,16 +98,16 @@ class window_client_process
             win32::throw_last_error();
         }
 
-        std::u16string working_directory;
-        if (!working_directory_override.empty())
+        std::u16string starting_directory;
+        if (!starting_directory_override.empty())
         {
-            working_directory.assign(working_directory_override.data(), working_directory_override.size());
+            starting_directory.assign(starting_directory_override.data(), starting_directory_override.size());
         }
         else
         {
-            working_directory = details::profile_directory();
+            starting_directory = details::profile_directory();
         }
-        working_directory = details::extended_length_path(std::move(working_directory));
+        starting_directory = details::extended_length_path(std::move(starting_directory));
 
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = sizeof(startup);
@@ -139,7 +139,7 @@ class window_client_process
 
         if (::CreateProcessW(nullptr, reinterpret_cast<LPWSTR>(command_line.data()), nullptr, nullptr, TRUE,
                              EXTENDED_STARTUPINFO_PRESENT, nullptr,
-                             reinterpret_cast<LPCWSTR>(working_directory.c_str()), &startup.StartupInfo,
+                             reinterpret_cast<LPCWSTR>(starting_directory.c_str()), &startup.StartupInfo,
                              reinterpret_cast<PPROCESS_INFORMATION>(&process_)) == FALSE)
         {
             win32::throw_last_error();

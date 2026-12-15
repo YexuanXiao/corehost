@@ -14,17 +14,17 @@ struct launch_target
 {
     std::u16string title;
     std::u16string command_line;
-    win32::u16cstring_view working_directory;
+    win32::u16cstring_view starting_directory;
 
     launch_target() = delete;
 
     launch_target(win32::u16cstring_view client_command_line, config::launch_config &&launch,
-                  win32::u16cstring_view requested_working_directory)
+                  win32::u16cstring_view requested_starting_directory)
     {
         resolve_launch_source(client_command_line, std::move(launch));
-        if (!requested_working_directory.empty())
+        if (!requested_starting_directory.empty())
         {
-            working_directory = requested_working_directory;
+            starting_directory = requested_starting_directory;
         }
     }
 

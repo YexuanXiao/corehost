@@ -216,7 +216,7 @@ struct __declspec(uuid(COREHOST_CLSID_SHELL_COMMAND_STR)) open_corehost_here
         command_line.reserve(executable.size() + 32);
         append_quoted_argument(command_line, executable);
         const auto directory_view = corehost::utility::as_u16(std::wstring_view{directory.get()});
-        command_line.append(u" --workingDirectory ");
+        command_line.append(u" --startingDirectory ");
         append_quoted_argument(command_line, directory_view);
 
         STARTUPINFOW startup{};

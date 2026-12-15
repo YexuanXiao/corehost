@@ -67,7 +67,7 @@ inline void set_default_terminal(bool register_default, bool unregister_default)
         command.reserve(module_path.size() + 12);
         command.push_back(u'"');
         command.append(module_path);
-        command.append(u"\" --window");
+        command.append(u"\" -ForceNoHandoff");
         ::RegSetValueExW(local_server.get(), nullptr, 0, REG_SZ, reinterpret_cast<const BYTE *>(command.data()),
                          static_cast<DWORD>((command.size() + 1) * sizeof(char16_t)));
     }
