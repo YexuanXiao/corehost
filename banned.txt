@@ -7,3 +7,4 @@ std::to_string
 std::function
 std::bitset
 goto
+std::vector<bool>
