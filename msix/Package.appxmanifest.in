@@ -142,7 +142,7 @@
           <com:ComServer>
             <com:ExeServer DisplayName="CoreHost default console"
               Executable="corehostw.exe"
-              Arguments="--window">
+              Arguments="-ForceNoHandoff">
               <com:Class Id="@COREHOST_CLSID_CONSOLE@" />
             </com:ExeServer>
             <com:SurrogateServer DisplayName="CoreHost shell context menu">
