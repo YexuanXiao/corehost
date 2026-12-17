@@ -13,11 +13,13 @@
 
 struct kernel_view_provider
 {
-    explicit kernel_view_provider(corehost::console::console_kernel *value) : kernel{value}
+    explicit kernel_view_provider(corehost::console::console_kernel *value, float row_height)
+        : kernel{value}, row_height{row_height}
     {
     }
 
     corehost::console::console_kernel *kernel;
+    float row_height;
 
     bool provide(corehost::window::renderer_view &view, corehost::window::renderer_composition_state &)
     {
@@ -36,7 +38,7 @@ struct kernel_view_provider
     [[nodiscard]] corehost::window::window_scroll_snapshot provide_scroll_snapshot() noexcept
     {
         corehost::window::window_scroll_snapshot result{};
-        result.row_height = 20.0f;
+        result.row_height = row_height;
         return result;
     }
 
@@ -82,10 +84,12 @@ int main()
     }
 
     win32::event damage{win32::create_tag, true, false};
-    kernel_view_provider provider{&kernel};
-    corehost::window::renderer_view_worker<kernel_view_provider> worker{config, provider, damage.view()};
     corehost::uitext::text_engine expected_engine{config};
     const auto expected_metrics = expected_engine.metrics();
+    const auto row_height = expected_metrics.ascent + expected_metrics.descent + expected_metrics.line_gap;
+    // Debug builds assert that the provider's row height matches text_engine.
+    kernel_view_provider provider{&kernel, row_height};
+    corehost::window::renderer_view_worker<kernel_view_provider> worker{config, provider, damage.view()};
     const auto initial_metrics = worker.initial_metrics();
     if (initial_metrics.ascent != expected_metrics.ascent || initial_metrics.descent != expected_metrics.descent ||
         initial_metrics.line_gap != expected_metrics.line_gap || initial_metrics.advance != expected_metrics.advance)
