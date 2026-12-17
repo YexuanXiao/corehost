@@ -14,6 +14,7 @@ namespace corehost::interop
 using column_count = std::uint16_t;
 using row_count = std::uint16_t;
 using compact_column_count = std::uint16_t;
+using cell_count = std::uint64_t; // 64-bit because columns * rows * 2 can exceed 32 bits
 
 struct cell_extent
 {

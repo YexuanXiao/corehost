@@ -7,9 +7,9 @@ target_include_directories(libcoreui INTERFACE
 
 target_link_libraries(libcoreui INTERFACE
     libconsole
-    # renderer_config.hpp and several renderer headers include config.hpp, so
-    # this belongs in the link graph rather than as a raw include path: a bare
-    # path bypasses the target's own dependencies and definitions.
+    # Several renderer headers include config.hpp, so this belongs in the link
+    # graph rather than as a raw include path: a bare path bypasses the target's
+    # own dependencies and definitions.
     libconfig
     libd3d12ui
     libinterop

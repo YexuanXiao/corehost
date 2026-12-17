@@ -12,15 +12,17 @@ int main()
 {
     try
     {
-        constexpr DWRITE_UNICODE_RANGE latin{0x20, 0x7E};
-        constexpr DWRITE_UNICODE_RANGE emoji{0x1F300, 0x1FAFF};
-        const std::array<corehost::uitext::font_fallback_entry, 4> families{
-            corehost::uitext::font_fallback_entry{u"Cascadia Code"},
-            corehost::uitext::font_fallback_entry{u"Consolas", latin},
-            corehost::uitext::font_fallback_entry{u"Segoe UI Emoji", emoji},
-            corehost::uitext::font_fallback_entry{u"Segoe UI Symbol"},
-        };
-        corehost::uitext::text_engine engine{families, 16.0f};
+        constexpr corehost::config::unicode_range latin{0x20, 0x7E};
+        constexpr corehost::config::unicode_range emoji{0x1F300, 0x1FAFF};
+        corehost::config::corehost_config settings;
+        auto &fallbacks = settings.font.family_fallback_list;
+        fallbacks.count = 4;
+        fallbacks.entries[0] = corehost::config::font_fallback{u"Cascadia Code"};
+        fallbacks.entries[1] = corehost::config::font_fallback{u"Consolas", latin};
+        fallbacks.entries[2] = corehost::config::font_fallback{u"Segoe UI Emoji", emoji};
+        fallbacks.entries[3] = corehost::config::font_fallback{u"Segoe UI Symbol"};
+        settings.font.lang_id = u"en-US";
+        corehost::uitext::text_engine engine{settings};
         std::vector<corehost::uitext::glyph_bitmap> standard_glyphs;
         engine.rasterize(u"A", standard_glyphs);
         if (standard_glyphs.empty() || !standard_glyphs.front().standard_font)
@@ -47,15 +49,6 @@ int main()
         if (metrics.advance <= 0.0f || metrics.ascent <= 0.0f || metrics.descent < 0.0f)
         {
             std::fprintf(stderr, "invalid text metrics\n");
-            return EXIT_FAILURE;
-        }
-
-        corehost::uitext::text_engine ligature_engine{families, 16.0f, true};
-        std::vector<corehost::uitext::glyph_bitmap> ligature_glyphs;
-        ligature_engine.rasterize(u"fi", ligature_glyphs);
-        if (ligature_glyphs.empty() || ligature_glyphs.front().width <= 0)
-        {
-            std::fprintf(stderr, "ligature rasterization failed\\n");
             return EXIT_FAILURE;
         }
 
@@ -117,13 +110,13 @@ int main()
         }
 
         std::vector<corehost::uitext::glyph_bitmap> italic_glyphs;
-        engine.rasterize(u"i", italic_glyphs, false, true);
+        engine.rasterize(u"i", italic_glyphs, corehost::uitext::font_style::italic);
         if (italic_glyphs.empty() || italic_glyphs.front().width <= 0)
         {
             std::fprintf(stderr, "italic rasterization failed\\n");
             return EXIT_FAILURE;
         }
-        auto *italic_region = atlas.find_or_add_transient(u"fi", false, true);
+        auto *italic_region = atlas.find_or_add_transient(u"fi", corehost::uitext::font_style::italic);
         if (italic_region == nullptr)
         {
             std::fprintf(stderr, "italic atlas failed\\n");
@@ -150,9 +143,19 @@ int main()
         }
         atlas.clear_dirty();
 
+        const auto *regular_m = atlas.find_or_add(u'M');
+        const auto *bold_m = atlas.find_or_add(u'M', corehost::uitext::font_style::bold);
+        const auto *italic_m = atlas.find_or_add(u'M', corehost::uitext::font_style::italic);
+        if (regular_m == nullptr || bold_m == nullptr || italic_m == nullptr || regular_m == bold_m ||
+            bold_m == italic_m || regular_m == italic_m)
+        {
+            std::fprintf(stderr, "glyph style cache keys failed\n");
+            return EXIT_FAILURE;
+        }
+
         std::vector<corehost::uitext::glyph_bitmap> glyphs;
-        const auto *bold = atlas.find_or_add_transient(u"M", true);
-        const auto *bold_again = atlas.find_or_add_transient(u"M", true);
+        const auto *bold = atlas.find_or_add_transient(u"M", corehost::uitext::font_style::bold);
+        const auto *bold_again = atlas.find_or_add_transient(u"M", corehost::uitext::font_style::bold);
         if (bold == nullptr || bold != bold_again || bold->width == 0 || bold->height == 0)
         {
             std::fprintf(stderr, "bold cell atlas failed\n");
@@ -167,7 +170,9 @@ int main()
         }
 
         std::vector<corehost::uitext::atlas_region> shaped_runs;
-        if (!atlas.find_or_add_transient_runs(u"\u0633\u0644\u0627\u0645", false, shaped_runs) || shaped_runs.empty())
+        if (!atlas.find_or_add_transient_runs(u"\u0633\u0644\u0627\u0645", corehost::uitext::font_style::regular,
+                                              shaped_runs) ||
+            shaped_runs.empty())
         {
             std::fprintf(stderr, "shaped transient run failed\n");
             return EXIT_FAILURE;
@@ -218,7 +223,7 @@ int main()
             return EXIT_FAILURE;
         }
 
-        engine.rasterize(u"M", glyphs, true);
+        engine.rasterize(u"M", glyphs, corehost::uitext::font_style::bold);
         if (glyphs.empty() || glyphs.front().alpha.empty())
         {
             std::fprintf(stderr, "bold rasterization failed\n");
@@ -226,17 +231,39 @@ int main()
         }
 
         corehost::uitext::color_cell_atlas color_atlas{engine};
-        const auto color_layers = color_atlas.find_or_add(u"\U0001F600");
+        const auto color_layers = color_atlas.find_or_add(u"\U0001F600", {}, 0xCCCCCC);
         if (color_layers.empty())
         {
             std::fprintf(stderr, "color glyph atlas failed\n");
             return EXIT_FAILURE;
         }
         const auto color_layer_count = color_layers.size();
-        const auto repeated_color_layers = color_atlas.find_or_add(u"\U0001F600");
+        const auto repeated_color_layers = color_atlas.find_or_add(u"\U0001F600", {}, 0xCCCCCC);
         if (repeated_color_layers.size() != color_layer_count)
         {
             std::fprintf(stderr, "color glyph atlas returned stale layers\n");
+            return EXIT_FAILURE;
+        }
+        const auto mixed_layers = color_atlas.find_or_add(u"\U0001F600A", {}, 0x112233);
+        bool found_monochrome = false;
+        bool foreground_correct = true;
+        for (const auto &layer : mixed_layers)
+        {
+            if (layer.kind)
+            {
+                continue;
+            }
+            found_monochrome = true;
+            const auto pixel_x = static_cast<std::size_t>(layer.x) + layer.width / 2;
+            const auto pixel_y = static_cast<std::size_t>(layer.y) + layer.height / 2;
+            const auto index = (pixel_y * color_atlas.size() + pixel_x) * 4;
+            const auto pixels = color_atlas.pixels();
+            foreground_correct = pixels[index] == 0x11 && pixels[index + 1] == 0x22 && pixels[index + 2] == 0x33;
+            break;
+        }
+        if (!found_monochrome || !foreground_correct)
+        {
+            std::fprintf(stderr, "color atlas did not preserve monochrome foreground\n");
             return EXIT_FAILURE;
         }
 
@@ -247,14 +274,20 @@ int main()
             return EXIT_FAILURE;
         }
 
-        const auto base_advance = engine.metrics().advance;
-        engine.set_size(32.0f);
-        if (engine.metrics().advance <= base_advance)
+        const auto base_dpi_advance = engine.metrics().advance;
+        engine.set_dpi(192);
+        if (engine.metrics().advance <= base_dpi_advance)
         {
-            std::fprintf(stderr, "DPI size scaling failed\n");
+            std::fprintf(stderr, "DPI font scaling failed\n");
             return EXIT_FAILURE;
         }
-        engine.set_size(16.0f);
+        engine.rasterize(u"M", glyphs);
+        if (glyphs.empty())
+        {
+            std::fprintf(stderr, "high DPI glyph rasterization failed\n");
+            return EXIT_FAILURE;
+        }
+        engine.set_dpi(96);
     }
     catch (...)
     {

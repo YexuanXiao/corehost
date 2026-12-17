@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <span>
 #include <string>
@@ -27,6 +28,34 @@ struct color_atlas_region
 };
 
 static_assert(sizeof(color_atlas_region) == 16);
+
+struct color_cache_key
+{
+    std::u16string text;
+    std::vector<text_color_span> colors;
+    std::uint32_t foreground{no_glyph_color};
+
+    friend bool operator==(const color_cache_key &, const color_cache_key &) = default;
+};
+
+struct color_cache_key_hash
+{
+    [[nodiscard]] std::size_t operator()(const color_cache_key &value) const noexcept
+    {
+        auto result = std::hash<std::u16string>{}(value.text);
+        const auto mix = [](std::size_t seed, std::size_t part) noexcept {
+            return seed ^ (part + 0x9e3779b9u + (seed << 6) + (seed >> 2));
+        };
+        for (const auto &span : value.colors)
+        {
+            result = mix(result, std::hash<std::uint32_t>{}(span.offset));
+            result = mix(result, std::hash<std::uint32_t>{}(span.length));
+            result = mix(result, std::hash<std::uint32_t>{}(span.color));
+        }
+        result = mix(result, std::hash<std::uint32_t>{}(value.foreground));
+        return result;
+    }
+};
 
 // RGBA atlas for color glyph layers. This atlas is intentionally separate from
 // cell_atlas: it never stores monochrome cell glyphs and does not cache
@@ -96,18 +125,21 @@ class color_cell_atlas
         dirty_ = true;
     }
 
-    [[nodiscard]] std::span<const color_atlas_region> find_or_add(std::u16string_view text)
+    [[nodiscard]] std::span<const color_atlas_region> find_or_add(std::u16string_view text,
+                                                                  std::span<const text_color_span> colors,
+                                                                  std::uint32_t foreground)
     {
         if (text.empty())
         {
             return {};
         }
 
-        // Rasterizing every cluster through the color path is very expensive
-        // for ordinary CJK/Indic/Arabic clusters. Remember which clusters
-        // have no color layers so repeated row paints can skip that work.
-        const std::u16string key{text};
-        if (monochrome_.find(key) != monochrome_.end())
+        // Rasterizing every text run through the color path is expensive for
+        // ordinary CJK/Indic/Arabic runs. Remember which complete strings have
+        // no color layers so repeated row paints can skip that work.
+        color_cache_key key{std::u16string{text}, std::vector<text_color_span>{colors.begin(), colors.end()},
+                            foreground};
+        if (monochrome_.find(key.text) != monochrome_.end())
         {
             return {};
         }
@@ -137,7 +169,7 @@ class color_cell_atlas
         }
         else
         {
-            engine_.rasterize_color(text, scratch_);
+            engine_.rasterize_color(text, scratch_, colors, foreground);
             bool has_color = false;
             for (const auto &layer : scratch_)
             {
@@ -147,11 +179,11 @@ class color_cell_atlas
             {
                 if (monochrome_.size() < monochrome_cache_limit)
                 {
-                    monochrome_.emplace(text.data(), text.size());
+                    monochrome_.emplace(key.text);
                 }
                 return {};
             }
-            cache_color_layers(text);
+            cache_color_layers(key);
         }
         auto &regions = regions_;
         const auto first_region = regions.size();
@@ -229,7 +261,7 @@ class color_cell_atlas
 
         std::vector<color_atlas_region> cached_region_list{regions.begin() + static_cast<std::ptrdiff_t>(first_region),
                                                            regions.end()};
-        const auto inserted = region_cache_.emplace(key, std::move(cached_region_list));
+        const auto inserted = region_cache_.emplace(std::move(key), std::move(cached_region_list));
         return inserted.first->second;
     }
 
@@ -316,7 +348,7 @@ class color_cell_atlas
     static constexpr std::size_t monochrome_cache_limit = 4096;
     static constexpr std::size_t color_cache_limit = 1024;
 
-    void cache_color_layers(std::u16string_view text)
+    void cache_color_layers(const color_cache_key &key)
     {
         if (color_cache_.size() >= color_cache_limit)
         {
@@ -337,7 +369,7 @@ class color_cell_atlas
             cached.kind = layer.kind;
             layers.push_back(std::move(cached));
         }
-        color_cache_.emplace(std::u16string{text}, std::move(layers));
+        color_cache_.emplace(key, std::move(layers));
     }
 
     text_engine &engine_;
@@ -346,8 +378,8 @@ class color_cell_atlas
     std::vector<color_atlas_region> regions_;
     std::vector<color_glyph_bitmap> scratch_;
     std::unordered_set<std::u16string> monochrome_;
-    std::unordered_map<std::u16string, std::vector<cached_color_layer>> color_cache_;
-    std::unordered_map<std::u16string, std::vector<color_atlas_region>> region_cache_;
+    std::unordered_map<color_cache_key, std::vector<cached_color_layer>, color_cache_key_hash> color_cache_;
+    std::unordered_map<color_cache_key, std::vector<color_atlas_region>, color_cache_key_hash> region_cache_;
     std::uint32_t shelf_x_{};
     std::uint32_t shelf_y_{1};
     std::uint32_t shelf_height_{};

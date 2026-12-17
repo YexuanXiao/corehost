@@ -37,51 +37,49 @@ class console_server_frame_pump
         pending_api_ = ingress_.pending_api();
     }
 
-    [[nodiscard]] bool complete_pending()
+    void complete_pending()
     {
         if (!pending_message_)
         {
-            return false;
+            return;
         }
 
         if (pending_api_)
         {
             if (!ingress_.handle(*pending_message_))
             {
-                return false;
+                return;
             }
         }
         else if (!ingress_.complete_pending())
         {
-            return false;
+            return;
         }
 
         pending_message_ = nullptr;
         pending_api_ = false;
         complete(pending_completion_);
         pending_completion_ = {};
-        return true;
     }
 
     [[nodiscard]] bool pending() const noexcept
     {
         return pending_message_ != nullptr;
     }
-    [[nodiscard]] bool cancel_pending_api()
+    void cancel_pending_api()
     {
         if (!pending_message_ || !pending_api_)
         {
-            return false;
+            return;
         }
         if (!ingress_.cancel_api(*pending_message_))
         {
-            return false;
+            return;
         }
         pending_message_ = nullptr;
         pending_api_ = false;
         complete(pending_completion_);
         pending_completion_ = {};
-        return true;
     }
 
   private:

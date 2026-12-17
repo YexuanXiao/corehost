@@ -2,8 +2,8 @@
 
 #include "libconfig/config.hpp"
 #include "libconsole/console_context.hpp"
+#include "cell_grid_layout.hpp"
 #include "libinterop/cell_geometry.hpp"
-#include "libinterop/window_geometry.hpp"
 #include "selection_auto_scroll.hpp"
 #include "utility/log.hpp"
 
@@ -19,23 +19,23 @@
 namespace corehost::window
 {
 // Owns the window's quick-edit selection state machine. Callers hold the
-// console lock while invoking the interaction methods; this class stores no
-// context, renderer, config, client-size, DPI or window references.
+// console lock while invoking the interaction methods; layout and presented
+// scroll are passed in by the caller, and the selection module stores no
+// context, scroll, config, client-size, DPI or window references.
 class window_selection final
 {
   public:
     window_selection() = default;
 
-    template <typename Renderer>
-    void on_mouse(corehost::console::console_context &context, Renderer &renderer, const config::mouse_config &mouse,
-                  interop::window_extent client_size, UINT dpi, HWND window, interop::window_offset x,
-                  interop::window_offset y, bool button_down, bool moved)
+    template <typename ScrollTarget>
+    void on_mouse(corehost::console::console_context &context, ScrollTarget &scroll, const cell_grid_layout &layout,
+                  interop::virtual_row_index presented_row, interop::history_row_count presented_history,
+                  const config::corehost_config &config, interop::dip_extent client_size, HWND window, interop::dip x,
+                  interop::dip y, bool button_down, bool moved)
     {
         selection_mouse_x_ = x;
         selection_mouse_y_ = y;
-        const auto client_width = static_cast<std::size_t>(std::max<interop::window_dimension>(0, client_size.width));
-        const auto client_height = static_cast<std::size_t>(std::max<interop::window_dimension>(0, client_size.height));
-        if (client_width == 0 || client_height == 0)
+        if (client_size.width <= 0.0f || client_size.height <= 0.0f)
         {
             stop_auto_scroll(window);
             return;
@@ -44,18 +44,15 @@ class window_selection final
         const auto columns = context.screen().width();
         const auto rows = context.screen().height();
         assert(columns != 0 && rows != 0);
-        const auto layout = renderer.presented_layout(dpi);
-        const auto cell =
-            layout.cell_at(static_cast<float>(std::max<int>(0, x)), static_cast<float>(std::max<int>(0, y)));
+        const auto cell = layout.cell_at(std::max(0.0f, x), std::max(0.0f, y));
         const auto cell_x =
             static_cast<std::int32_t>(std::min<std::size_t>(static_cast<std::size_t>(columns) - 1, cell.x));
         const auto cell_y =
             static_cast<std::int32_t>(std::min<std::size_t>(static_cast<std::size_t>(rows) - 1, cell.y));
 
-        const auto presented = renderer.presented_scroll();
-        const auto scroll_row = std::min(presented.row, presented.history);
-        const auto view_top = presented.history - scroll_row;
-        const auto virtual_y = std::min<std::size_t>(static_cast<std::size_t>(presented.history) + rows - 1,
+        const auto scroll_row = std::min(presented_row, presented_history);
+        const auto view_top = presented_history - scroll_row;
+        const auto virtual_y = std::min<std::size_t>(static_cast<std::size_t>(presented_history) + rows - 1,
                                                      static_cast<std::size_t>(view_top) + cell_y);
 
         if (button_down && !moved && !selecting_)
@@ -68,14 +65,14 @@ class window_selection final
             last_click_x_ = interop::to_column_count(static_cast<std::size_t>(cell_x));
             last_click_y_ = interop::to_row_count(static_cast<std::size_t>(cell_y));
 
-            if (click_count_ == 2 && mouse.selection_double_click)
+            if (click_count_ == 2 && config.mouse.selection_double_click)
             {
                 select_word(context, static_cast<std::size_t>(cell_x), virtual_y);
                 return;
             }
             if (click_count_ >= 3)
             {
-                if (mouse.selection_triple_click)
+                if (config.mouse.selection_triple_click)
                 {
                     virtual_selection_ = {.active = true,
                                           .mode = corehost::console::selection_mode::line,
@@ -96,8 +93,8 @@ class window_selection final
                                   .anchor_y = interop::to_virtual_row_index(virtual_y),
                                   .caret_x = interop::to_column_count(static_cast<std::size_t>(cell_x)),
                                   .caret_y = interop::to_virtual_row_index(virtual_y)};
-            selection_anchor_pixel_x_ = x;
-            selection_anchor_pixel_y_ = y;
+            selection_anchor_x_ = x;
+            selection_anchor_y_ = y;
             selecting_ = true;
             sync_to_kernel(context);
         }
@@ -109,8 +106,8 @@ class window_selection final
         {
             const auto cell_width = std::max(1, static_cast<int>(std::ceil(layout.cell_width())));
             const auto threshold = static_cast<float>((cell_width + 1) / 2);
-            const auto dx = static_cast<float>(x - selection_anchor_pixel_x_);
-            const auto dy = static_cast<float>(y - selection_anchor_pixel_y_);
+            const auto dx = x - selection_anchor_x_;
+            const auto dy = y - selection_anchor_y_;
             const auto distance_squared = dx * dx + dy * dy;
             virtual_selection_.active = distance_squared >= threshold * threshold;
             virtual_selection_.mode = corehost::console::selection_mode::text;
@@ -126,21 +123,22 @@ class window_selection final
             }
             sync_to_kernel(context);
         }
-        update_auto_scroll_state(context, renderer, mouse, client_size, layout.cell_height(), window);
+        update_auto_scroll_state(context, scroll, config, client_size, layout.cell_height(), window);
     }
 
-    template <typename Renderer>
-    void on_auto_scroll_timer(corehost::console::console_context &context, Renderer &renderer,
-                              const config::mouse_config &mouse, interop::window_extent client_size, UINT dpi,
-                              HWND window)
+    template <typename ScrollTarget>
+    void on_auto_scroll_timer(corehost::console::console_context &context, ScrollTarget &scroll,
+                              const cell_grid_layout &layout, interop::virtual_row_index presented_row,
+                              interop::history_row_count presented_history, const config::corehost_config &config,
+                              interop::dip_extent client_size, HWND window)
     {
         if (auto_scroll_timer_ == 0)
         {
             return;
         }
         const auto previous_direction = auto_scroll_direction_;
-        on_mouse(context, renderer, mouse, client_size, dpi, window, selection_mouse_x_, selection_mouse_y_, true,
-                 true);
+        on_mouse(context, scroll, layout, presented_row, presented_history, config, client_size, window,
+                 selection_mouse_x_, selection_mouse_y_, true, true);
         if (auto_scroll_timer_ == 0 || auto_scroll_direction_ == selection_auto_scroll_direction::none)
         {
             return;
@@ -149,7 +147,7 @@ class window_selection final
         // an unchanged direction needs this timer's one-row request.
         if (auto_scroll_direction_ == previous_direction)
         {
-            request_auto_scroll(renderer, auto_scroll_direction_);
+            request_auto_scroll(scroll, auto_scroll_direction_);
         }
     }
 
@@ -225,24 +223,24 @@ class window_selection final
 
   private:
     [[nodiscard]] selection_auto_scroll_direction auto_scroll_direction(
-        const corehost::console::console_context &context, const config::mouse_config &mouse,
-        interop::window_extent client_size, float cell_height) const noexcept
+        const corehost::console::console_context &context, const config::corehost_config &config,
+        interop::dip_extent client_size, float cell_height) const noexcept
     {
         if (!selecting_ || !virtual_selection_.active || context.screen().alternate_active() ||
-            mouse.selection_auto_scroll_interval_ms == 0 || mouse.selection_auto_scroll_edge_rows == 0)
+            config.mouse.selection_auto_scroll_interval_ms == 0 || config.mouse.selection_auto_scroll_edge_rows == 0)
         {
             return selection_auto_scroll_direction::none;
         }
         return selection_auto_scroll_at(selection_mouse_y_, client_size.height, cell_height,
-                                        mouse.selection_auto_scroll_edge_rows);
+                                        config.mouse.selection_auto_scroll_edge_rows);
     }
 
-    template <typename Renderer>
-    void update_auto_scroll_state(corehost::console::console_context &context, Renderer &renderer,
-                                  const config::mouse_config &mouse, interop::window_extent client_size,
+    template <typename ScrollTarget>
+    void update_auto_scroll_state(corehost::console::console_context &context, ScrollTarget &scroll,
+                                  const config::corehost_config &config, interop::dip_extent client_size,
                                   float cell_height, HWND window)
     {
-        const auto direction = auto_scroll_direction(context, mouse, client_size, cell_height);
+        const auto direction = auto_scroll_direction(context, config, client_size, cell_height);
         if (direction == selection_auto_scroll_direction::none)
         {
             stop_auto_scroll(window);
@@ -253,8 +251,8 @@ class window_selection final
         if (auto_scroll_timer_ == 0)
         {
             assert(window != nullptr);
-            auto_scroll_timer_ =
-                ::SetTimer(window, selection_auto_scroll_timer_id, mouse.selection_auto_scroll_interval_ms, nullptr);
+            auto_scroll_timer_ = ::SetTimer(window, selection_auto_scroll_timer_id,
+                                            config.mouse.selection_auto_scroll_interval_ms, nullptr);
             if (auto_scroll_timer_ == 0)
             {
                 auto_scroll_direction_ = selection_auto_scroll_direction::none;
@@ -263,20 +261,20 @@ class window_selection final
         }
         if (direction_changed)
         {
-            request_auto_scroll(renderer, direction);
+            request_auto_scroll(scroll, direction);
         }
     }
 
-    template <typename Renderer>
-    static void request_auto_scroll(Renderer &renderer, selection_auto_scroll_direction direction) noexcept
+    template <typename ScrollTarget>
+    static void request_auto_scroll(ScrollTarget &scroll, selection_auto_scroll_direction direction) noexcept
     {
         if (direction == selection_auto_scroll_direction::up)
         {
-            renderer.scroll_by_rows(1.0);
+            scroll.scroll_by_rows(1.0);
         }
         else if (direction == selection_auto_scroll_direction::down)
         {
-            renderer.scroll_by_rows(-1.0);
+            scroll.scroll_by_rows(-1.0);
         }
     }
 
@@ -351,10 +349,10 @@ class window_selection final
 
     corehost::console::selection_range virtual_selection_{};
     bool selecting_{};
-    interop::window_offset selection_anchor_pixel_x_{};
-    interop::window_offset selection_anchor_pixel_y_{};
-    interop::window_offset selection_mouse_x_{};
-    interop::window_offset selection_mouse_y_{};
+    interop::dip selection_anchor_x_{};
+    interop::dip selection_anchor_y_{};
+    interop::dip selection_mouse_x_{};
+    interop::dip selection_mouse_y_{};
 
     interop::column_count last_click_x_{};
     interop::row_count last_click_y_{};

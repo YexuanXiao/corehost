@@ -5,6 +5,7 @@
 #include "libscreen/screen_buffer.hpp"
 #include "utility/raw_buffer.hpp"
 #include "libscrollbar/scrollbar.hpp"
+#include "libinterop/render_geometry.hpp"
 
 #include <array>
 #include <cmath>
@@ -74,8 +75,8 @@ static bool point_in_polygon(const std::array<mask_point, 64> &points, int count
     bool inside = false;
     for (int i = 0, j = count - 1; i < count; j = i++)
     {
-        const auto &a = points[static_cast<std::size_t>(i)];
-        const auto &b = points[static_cast<std::size_t>(j)];
+        const auto &a = points[static_cast<interop::array_index>(i)];
+        const auto &b = points[static_cast<interop::array_index>(j)];
         if (((a.y > y) != (b.y > y)) && (x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x))
         {
             inside = !inside;
@@ -117,12 +118,12 @@ static std::array<std::uint8_t, scrollbar::mask_size * scrollbar::mask_size> mak
                                       current.y + (previous.y - current.y) * radius / previous_length};
         const auto end = mask_point{current.x + (next.x - current.x) * radius / next_length,
                                     current.y + (next.y - current.y) * radius / next_length};
-        polygon[static_cast<std::size_t>(count++)] = start;
+        polygon[static_cast<interop::array_index>(count++)] = start;
         for (int step = 1; step <= 12; ++step)
         {
             const auto t = static_cast<interop::render>(step) / 12.0f;
             const auto one_minus = 1.0f - t;
-            polygon[static_cast<std::size_t>(count++)] =
+            polygon[static_cast<interop::array_index>(count++)] =
                 mask_point{one_minus * one_minus * start.x + 2.0f * one_minus * t * current.x + t * t * end.x,
                            one_minus * one_minus * start.y + 2.0f * one_minus * t * current.y + t * t * end.y};
         }
@@ -135,7 +136,7 @@ static std::array<std::uint8_t, scrollbar::mask_size * scrollbar::mask_size> mak
         {
             const auto px = static_cast<interop::render>(x) + 0.5f;
             const auto py = static_cast<interop::render>(y) + 0.5f;
-            mask[static_cast<std::size_t>(y) * width + x] = point_in_polygon(polygon, count, px, py) ? 255 : 0;
+            mask[static_cast<interop::array_index>(y) * width + x] = point_in_polygon(polygon, count, px, py) ? 255 : 0;
         }
     }
     if (down)
@@ -144,8 +145,8 @@ static std::array<std::uint8_t, scrollbar::mask_size * scrollbar::mask_size> mak
         {
             for (int x = 0; x < width; ++x)
             {
-                std::swap(mask[static_cast<std::size_t>(y) * width + x],
-                          mask[static_cast<std::size_t>(height - 1 - y) * width + x]);
+                std::swap(mask[static_cast<interop::array_index>(y) * width + x],
+                          mask[static_cast<interop::array_index>(height - 1 - y) * width + x]);
             }
         }
     }
@@ -175,7 +176,7 @@ static std::array<std::uint8_t, scrollbar::mask_size * scrollbar::mask_size> mak
                     covered += std::hypot(px - cx, py - cy) <= radius ? 1 : 0;
                 }
             }
-            mask[static_cast<std::size_t>(y) * size + x] =
+            mask[static_cast<interop::array_index>(y) * size + x] =
                 static_cast<std::uint8_t>(covered * 255 / (samples * samples));
         }
     }

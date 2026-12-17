@@ -95,7 +95,66 @@ class image_table
         return found == bitmaps_.end() ? nullptr : &found->second;
     }
 
+    // Mirrors fragment placement and bitmap generations from source while
+    // preserving the fragment-id index contract used by cell references.
+    void synchronize_from(const image_table &source)
+    {
+        if (layout_matches(source))
+        {
+            update_pixels_from(source);
+            return;
+        }
+        rebuild_from(source);
+    }
+
   private:
+    [[nodiscard]] bool layout_matches(const image_table &source) const noexcept
+    {
+        if (fragments_.size() != source.fragments_.size())
+        {
+            return false;
+        }
+        for (std::uint32_t id = 1; id < source.fragments_.size(); ++id)
+        {
+            if (!(fragments_[id] == source.fragments_[id]))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void update_pixels_from(const image_table &source)
+    {
+        for (std::uint32_t id = 1; id < source.fragments_.size(); ++id)
+        {
+            const auto &fragment = source.fragments_[id];
+            if (generation(fragment.image_id) == source.generation(fragment.image_id))
+            {
+                continue;
+            }
+            if (const auto *pixels = source.pixels(fragment.image_id); pixels != nullptr)
+            {
+                set_pixels(fragment.image_id, *pixels);
+            }
+        }
+    }
+
+    void rebuild_from(const image_table &source)
+    {
+        *this = image_table{};
+        for (std::uint32_t id = 1; id < source.fragments_.size(); ++id)
+        {
+            const auto &fragment = source.fragments_[id];
+            const auto target_id = intern(fragment);
+            assert(target_id == id);
+            if (const auto *pixels = source.pixels(fragment.image_id); pixels != nullptr)
+            {
+                set_pixels(fragment.image_id, *pixels);
+            }
+        }
+    }
+
     utility::raw_byte_vector<image_fragment> fragments_{{}};
     std::flat_map<image_fragment, std::uint32_t> ids_;
     std::flat_map<std::uint32_t, image_pixels> bitmaps_;

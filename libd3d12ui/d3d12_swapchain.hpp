@@ -105,6 +105,41 @@ class d3d12_swapchain final
         command_list->ResourceBarrier(1, &barrier);
     }
 
+    // Composition-swapchain copy path. The persistent content texture is the
+    // complete frame; the swapchain buffer is only a presentable copy target.
+    device_result begin_copy_frame(ID3D12GraphicsCommandList *command_list, ID3D12Resource *&buffer, UINT &index)
+    {
+        assert(valid_);
+        if (!valid_)
+        {
+            return device_result::failed;
+        }
+        index = swapchain_->GetCurrentBackBufferIndex();
+        assert(index < 2);
+        auto &target = backbuffers_[index];
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = target.get();
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore =
+            initialized_[index] ? D3D12_RESOURCE_STATE_PRESENT : D3D12_RESOURCE_STATE_COMMON;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+        command_list->ResourceBarrier(1, &barrier);
+        buffer = target.get();
+        return device_result::success;
+    }
+
+    void end_copy_frame(ID3D12GraphicsCommandList *command_list, UINT index)
+    {
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = backbuffers_[index].get();
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+        command_list->ResourceBarrier(1, &barrier);
+    }
+
     device_result present(UINT index, const RECT *dirty)
     {
         DXGI_PRESENT_PARAMETERS parameters{};
@@ -122,7 +157,7 @@ class d3d12_swapchain final
 #if COREHOST_LOG_LEVEL >= 1 && !defined(COREHOST_DISABLE_LOG)
         const auto present_start = std::chrono::steady_clock::now();
 #endif
-        const auto classified = check_result(swapchain->Present1(1, 0, &parameters));
+        const auto classified = check_result(swapchain->Present1(0, 0, &parameters));
 #if COREHOST_LOG_LEVEL >= 1 && !defined(COREHOST_DISABLE_LOG)
         const auto present_ms =
             std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - present_start).count();

@@ -139,19 +139,17 @@ class cancellable_read
         return _stop.load(std::memory_order_acquire);
     }
 
-    // Cancels the reader's blocking ReadFile if it is inside one.
-    // Returns true when a cancellation request was issued. Returns
-    // false when the reader is not inside ReadFile (it either has not
-    // entered yet or already left); the caller then waits for the
-    // "in read" event again instead of re-checking on a timer.
-    [[nodiscard]] bool cancel_pending(win32::handle_view reader_thread) const
+    // Cancels the reader's blocking ReadFile if it is inside one. A false
+    // result is a normal race (not in ReadFile yet or already left); the
+    // caller continues waiting for the reader or its in-read event.
+    void cancel_pending(win32::handle_view reader_thread) const
     {
         if (::CancelSynchronousIo(reader_thread.get()) != FALSE)
-            return true;
+            return;
 
         const auto err = win32::get_last_error();
         if (err == win32::error::not_found)
-            return false;
+            return;
 
         win32::throw_last_error(err);
     }
@@ -181,7 +179,7 @@ class cancellable_read
             // index 1: the reader just entered ReadFile; cancel it. If it
             // completed normally in the meantime, the next wait simply
             // observes either the thread exit or the next read.
-            (void)cancel_pending(reader_thread.view());
+            cancel_pending(reader_thread.view());
         }
     }
 

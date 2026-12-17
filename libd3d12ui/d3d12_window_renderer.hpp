@@ -17,6 +17,7 @@
 #include "d3d12_texture_upload.hpp"
 #include "d3d12_window_target.hpp"
 #include "libinterop/window_geometry.hpp"
+#include "libinterop/dpi.hpp"
 #include "d3d12_command_queue.hpp"
 #include "d3d12_frame_context.hpp"
 #include "d3d12_upload_arena.hpp"
@@ -26,10 +27,14 @@
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace corehost::d3d12ui
 {
@@ -45,11 +50,6 @@ class d3d12_window_renderer
 
     d3d12_window_renderer() = default;
 
-    explicit d3d12_window_renderer(HWND window)
-    {
-        initialize(window);
-    }
-
     ~d3d12_window_renderer()
     {
         reset();
@@ -58,12 +58,14 @@ class d3d12_window_renderer
     d3d12_window_renderer(const d3d12_window_renderer &) = delete;
     d3d12_window_renderer &operator=(const d3d12_window_renderer &) = delete;
 
-    device_result initialize(HWND window)
+    device_result initialize(HWND window, UINT dpi)
     {
         assert(window != nullptr);
         assert(!initialized_);
+        assert(dpi != 0);
 
         window_ = window;
+        dpi_ = dpi;
 
         RECT client{};
         if (::GetClientRect(window_, &client) == FALSE)
@@ -100,6 +102,7 @@ class d3d12_window_renderer
     {
         initialized_ = false;
         frame_open_ = false;
+        composition_initialized_ = false;
         quad_buffer_.reset();
         images_.reset();
         text_atlas_.reset();
@@ -116,7 +119,6 @@ class d3d12_window_renderer
         image_quad_layers_.fill({});
         device_.reset();
         size_ = {};
-        dirty_rect_ = {};
     }
 
     device_result begin_frame()
@@ -162,11 +164,6 @@ class d3d12_window_renderer
         clear_color_[1] = g;
         clear_color_[2] = b;
         clear_color_[3] = a;
-    }
-
-    void set_present_dirty_rect(const RECT &rect) noexcept
-    {
-        dirty_rect_ = rect;
     }
 
     // Borrowed frame spans. The caller keeps the owning quad caches alive until
@@ -219,13 +216,19 @@ class d3d12_window_renderer
         assert(!frame_open_);
         if (const auto result = frame_.wait_previous(); result != device_result::success)
             return result;
-        if (const auto result = window_target_.resize(size); result != device_result::success)
-            return result;
+        // The renderer is configured for the content window, not the visible
+        // client area. The worker recomputes the content extent and calls
+        // configure_content() before presenting the next content frame.
         size_ = size;
         return device_result::success;
     }
 
     device_result render()
+    {
+        return render_content();
+    }
+
+    device_result render_content(std::span<const std::pair<UINT, UINT>> row_bands = {})
     {
         if (!initialized_)
         {
@@ -235,13 +238,12 @@ class d3d12_window_renderer
         {
             return result;
         }
-        UINT index{};
-        D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+        UINT buffer_index{};
+        auto &recorder = frame_.recorder();
 #if COREHOST_LOG_LEVEL >= 1 && !defined(COREHOST_DISABLE_LOG)
         const auto render_start = std::chrono::steady_clock::now();
 #endif
-        auto &recorder = frame_.recorder();
-        const auto record_result = encode_frame(recorder, rtv, index);
+        const auto record_result = encode_content(recorder, buffer_index, row_bands);
         if (record_result != device_result::success)
         {
             frame_.abort();
@@ -251,28 +253,72 @@ class d3d12_window_renderer
 #if COREHOST_LOG_LEVEL >= 1 && !defined(COREHOST_DISABLE_LOG)
         const auto record_end = std::chrono::steady_clock::now();
 #endif
-        const auto submit_result = frame_.submit();
-        frame_open_ = false;
-        if (submit_result != device_result::success)
+        if (const auto submit_result = frame_.submit(); submit_result != device_result::success)
         {
+            frame_open_ = false;
             return submit_result;
         }
-
-        const bool use_dirty_rect = dirty_rect_.left < dirty_rect_.right && dirty_rect_.top < dirty_rect_.bottom;
-        const auto present_result = window_target_.present(index, use_dirty_rect ? &dirty_rect_ : nullptr);
-        if (present_result == device_result::success)
-        {
-            dirty_rect_ = {};
-        }
+        frame_open_ = false;
+        const auto present_result = window_target_.content().present(buffer_index);
 #if COREHOST_LOG_LEVEL >= 1 && !defined(COREHOST_DISABLE_LOG)
         const auto render_end = std::chrono::steady_clock::now();
         const auto duration = [](auto begin, auto end) {
             return std::chrono::duration<float, std::milli>(end - begin).count();
         };
-        LOG2("render record=%.3f present=%.3f total=%.3f dirty=%d", duration(render_start, record_end),
-             duration(record_end, render_end), duration(render_start, render_end), use_dirty_rect ? 1 : 0);
+        LOG2("content render record=%.3f present=%.3f total=%.3f", duration(render_start, record_end),
+             duration(record_end, render_end), duration(render_start, render_end));
 #endif
         return present_result;
+    }
+
+    device_result render_overlay(bool track, interop::window_extent extent)
+    {
+        if (!initialized_)
+        {
+            return device_result::success;
+        }
+        if (const auto result = begin_frame(); result != device_result::success)
+        {
+            return result;
+        }
+        auto &target = track ? window_target_.track() : window_target_.thumb();
+        UINT index{};
+        auto &recorder = frame_.recorder();
+        auto *command_list = recorder.command_list();
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+        if (const auto result = target.begin_frame(command_list, rtv, index); result != device_result::success)
+        {
+            frame_.abort();
+            frame_open_ = false;
+            return result;
+        }
+        const float transparent[4]{0.0f, 0.0f, 0.0f, 0.0f};
+        command_list->ClearRenderTargetView(rtv, transparent, 0, nullptr);
+        configure_frame(command_list, rtv, static_cast<UINT>(extent.width), static_cast<UINT>(extent.height));
+        if (const auto result = quad_buffer_.upload(upload_arena_, text_quad_layers_, static_cast<float>(extent.width),
+                                                    static_cast<float>(extent.height));
+            result != device_result::success)
+        {
+            frame_.abort();
+            frame_open_ = false;
+            return result;
+        }
+        if (const auto result =
+                draw_layers(recorder, static_cast<UINT>(extent.width), static_cast<UINT>(extent.height));
+            result != device_result::success)
+        {
+            frame_.abort();
+            frame_open_ = false;
+            return result;
+        }
+        target.end_frame(command_list, index);
+        if (const auto submit_result = frame_.submit(); submit_result != device_result::success)
+        {
+            frame_open_ = false;
+            return submit_result;
+        }
+        frame_open_ = false;
+        return target.present(index, nullptr);
     }
 
     // Healthy shutdown: the upload arena is still referenced by the last
@@ -286,23 +332,69 @@ class d3d12_window_renderer
     }
 
   private:
-    device_result encode_frame(d3d12_frame_recorder &recorder, D3D12_CPU_DESCRIPTOR_HANDLE &rtv, UINT &index)
+    device_result encode_content(d3d12_frame_recorder &recorder, UINT &buffer_index,
+                                 std::span<const std::pair<UINT, UINT>> row_bands)
     {
         auto *command_list = recorder.command_list();
-        if (const auto result = window_target_.begin_frame(command_list, rtv, index); result != device_result::success)
-        {
-            return result;
-        }
-        command_list->ClearRenderTargetView(rtv, clear_color_, 0, nullptr);
-        configure_frame(command_list, rtv);
+        auto &surface = window_target_.content();
+        surface.begin_content(command_list);
+        const auto rtv = surface.rtv();
         const auto width = static_cast<UINT>(size_.width);
         const auto height = static_cast<UINT>(size_.height);
+        const D3D12_RECT full_rect{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+        D3D12_RECT copy_rect = full_rect;
+        draw_rects_.clear();
+        if (draw_rects_.capacity() < row_bands.size())
+        {
+            draw_rects_.reserve(row_bands.size());
+        }
+        for (const auto &[begin, end] : row_bands)
+        {
+            D3D12_RECT rect{0, static_cast<LONG>(std::min<UINT>(begin, height)), static_cast<LONG>(width),
+                            static_cast<LONG>(std::min<UINT>(end, height))};
+            assert(rect.top < rect.bottom);
+            draw_rects_.push_back(rect);
+        }
+        if (draw_rects_.empty())
+        {
+            command_list->ClearRenderTargetView(rtv, clear_color_, 0, nullptr);
+            configure_frame(command_list, rtv, width, height);
+        }
+        else
+        {
+            command_list->ClearRenderTargetView(rtv, clear_color_, static_cast<UINT>(draw_rects_.size()),
+                                                draw_rects_.data());
+            copy_rect = draw_rects_.size() == 1 ? draw_rects_.front() : full_rect;
+        }
         if (const auto result = quad_buffer_.upload(upload_arena_, text_quad_layers_, static_cast<float>(width),
                                                     static_cast<float>(height));
             result != device_result::success)
         {
             return result;
         }
+        if (draw_rects_.empty())
+        {
+            if (const auto result = draw_layers(recorder, width, height); result != device_result::success)
+            {
+                return result;
+            }
+        }
+        else
+        {
+            for (const auto &rect : draw_rects_)
+            {
+                configure_frame(command_list, rtv, width, height, &rect);
+                if (const auto result = draw_layers(recorder, width, height); result != device_result::success)
+                {
+                    return result;
+                }
+            }
+        }
+        return surface.end_content(command_list, buffer_index, copy_rect);
+    }
+
+    device_result draw_layers(d3d12_frame_recorder &recorder, UINT width, UINT height)
+    {
         const auto text_views = quad_buffer_.views();
         UINT glyph_descriptor{};
         const bool has_glyph_descriptor = text_atlas_.glyph_descriptor(glyph_descriptor);
@@ -341,18 +433,16 @@ class d3d12_window_renderer
             image_pipeline_.draw_images(recorder, srv_heap_, images_, layer, width, height,
                                         grayscale_enhanced_contrast_, gamma_ratios_);
         }
-        window_target_.end_frame(command_list, index);
         return device_result::success;
     }
 
-    void configure_frame(ID3D12GraphicsCommandList *command_list, D3D12_CPU_DESCRIPTOR_HANDLE rtv) const
+    void configure_frame(ID3D12GraphicsCommandList *command_list, D3D12_CPU_DESCRIPTOR_HANDLE rtv, UINT width,
+                         UINT height, const D3D12_RECT *scissor = nullptr) const
     {
-        const auto width = static_cast<UINT>(size_.width);
-        const auto height = static_cast<UINT>(size_.height);
         D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
-        D3D12_RECT scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+        D3D12_RECT full_scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
         command_list->RSSetViewports(1, &viewport);
-        command_list->RSSetScissorRects(1, &scissor);
+        command_list->RSSetScissorRects(1, scissor != nullptr ? scissor : &full_scissor);
         command_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     }
 
@@ -394,9 +484,56 @@ class d3d12_window_renderer
 
     device_result create_swapchain()
     {
-        return window_target_.initialize(window_, device_.get(), queue_);
+        const auto bar_width =
+            static_cast<unsigned>(std::max(1.0, std::round(16.0 * corehost::interop::dpi_scale(dpi_))));
+        return window_target_.initialize(window_, device_.get(), queue_, size_, size_, bar_width);
     }
 
+  public:
+    device_result configure_content(interop::window_extent client, interop::window_extent content, unsigned bar_width)
+    {
+        if (!initialized_ || frame_open_)
+        {
+            return device_result::failed;
+        }
+        if (const auto result = frame_.wait_previous(); result != device_result::success)
+        {
+            return result;
+        }
+        const auto result = window_target_.begin_configure(client, content, bar_width);
+        if (result == device_result::success)
+        {
+            size_ = content;
+            composition_initialized_ = false;
+        }
+        return result;
+    }
+
+    void update_composition(const content_view_state &view, float thumb_y, bool scrollbar_visible) noexcept
+    {
+        if (window_target_.pending_configure())
+        {
+            window_target_.adopt_configure();
+            composition_initialized_ = false;
+        }
+        if (composition_initialized_ && composition_view_ == view && composition_thumb_y_ == thumb_y &&
+            composition_scrollbar_visible_ == scrollbar_visible)
+        {
+            return;
+        }
+        auto &composition = window_target_.composition();
+        composition.set_content_view(view);
+        composition.set_scrollbar_visible(scrollbar_visible);
+        composition.set_thumb_y(thumb_y);
+        composition.commit();
+        window_target_.finish_configure();
+        composition_view_ = view;
+        composition_thumb_y_ = thumb_y;
+        composition_scrollbar_visible_ = scrollbar_visible;
+        composition_initialized_ = true;
+    }
+
+  private:
     // GPU resource modules are released in reverse dependency order.
     d3d12_device device_;
     d3d12_command_queue queue_;
@@ -417,10 +554,15 @@ class d3d12_window_renderer
 
     // Frame-local presentation state.
     HWND window_{};
+    UINT dpi_{};
     interop::window_extent size_{};
     bool initialized_{};
     bool frame_open_{};
-    RECT dirty_rect_{};
+    bool composition_initialized_{};
+    content_view_state composition_view_{};
+    float composition_thumb_y_{};
+    bool composition_scrollbar_visible_{};
+    std::vector<D3D12_RECT> draw_rects_;
     float clear_color_[4]{0.015f, 0.015f, 0.02f, 1.0f};
     float grayscale_enhanced_contrast_{};
     std::array<float, 4> gamma_ratios_{};

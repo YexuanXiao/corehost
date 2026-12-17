@@ -50,14 +50,6 @@ enum class client_exit_policy : std::uint8_t
     return exit_code != 0;
 }
 
-[[nodiscard]] constexpr bool keeps_window_on_client_exit(client_exit_policy policy, bool abnormal_exit,
-                                                         bool has_read_input) noexcept
-{
-    return has_flag(policy, client_exit_policy::open_always) ||
-           (abnormal_exit && has_flag(policy, client_exit_policy::open_on_error)) ||
-           (has_read_input && has_flag(policy, client_exit_policy::open_on_readed_input));
-}
-
 [[nodiscard]] inline bool parse_client_exit_policy(std::u16string_view value, client_exit_policy &result) noexcept
 {
     static constexpr std::pair<std::u16string_view, client_exit_policy> names[]{

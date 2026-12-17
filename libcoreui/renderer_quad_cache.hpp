@@ -2,6 +2,7 @@
 
 #include "libd3d12ui/d3d12_window_renderer.hpp"
 #include "renderer_quad_utils.hpp"
+#include "libinterop/render_geometry.hpp"
 #include "utility/raw_buffer.hpp"
 
 #include <cstddef>
@@ -15,7 +16,7 @@ class renderer_quad_cache
   public:
     using text_quad = d3d12ui::text_quad;
 
-    void begin_frame() noexcept
+    void clear() noexcept
     {
         text_.clear();
         color_.clear();
@@ -75,19 +76,19 @@ class renderer_quad_cache
         return image_;
     }
 
-    [[nodiscard]] std::size_t text_count() const noexcept
+    [[nodiscard]] interop::element_count text_count() const noexcept
     {
-        return text_.size();
+        return static_cast<interop::element_count>(text_.size());
     }
 
-    [[nodiscard]] std::size_t color_count() const noexcept
+    [[nodiscard]] interop::element_count color_count() const noexcept
     {
-        return color_.size();
+        return static_cast<interop::element_count>(color_.size());
     }
 
-    [[nodiscard]] std::size_t image_count() const noexcept
+    [[nodiscard]] interop::element_count image_count() const noexcept
     {
-        return image_.size();
+        return static_cast<interop::element_count>(image_.size());
     }
 
     void translate_y(interop::render delta) noexcept

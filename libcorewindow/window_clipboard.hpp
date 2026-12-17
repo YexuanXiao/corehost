@@ -19,7 +19,7 @@ namespace corehost::window
 class window_clipboard
 {
   public:
-    explicit window_clipboard(const config::corehost_config &config) noexcept : config_{config.clipboard}
+    explicit window_clipboard(const config::corehost_config &config) noexcept : config_{config}
     {
     }
 
@@ -54,7 +54,7 @@ class window_clipboard
             return std::nullopt;
         }
 
-        const bool wrap = bracketed && config_.bracketed_paste;
+        const bool wrap = bracketed && config_.clipboard.bracketed_paste;
         std::u16string result;
         result.reserve(view.size() + (wrap ? 12 : 0));
         if (wrap)
@@ -91,7 +91,7 @@ class window_clipboard
     }
 
   private:
-    const config::clipboard_config &config_;
+    const config::corehost_config &config_;
 };
 
 } // namespace corehost::window

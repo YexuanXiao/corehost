@@ -3,10 +3,11 @@
 #include <Windows.h>
 #include <combaseapi.h>
 
-#include "libcoreui/renderer_view.hpp"
+#include "cell_grid_layout.hpp"
+#include "libconsole/console_context.hpp"
+#include "libscreen/screen_buffer.hpp"
 #include "utility/log.hpp"
 #include "utility/raw_buffer.hpp"
-#include "win32/srwlock.hpp"
 
 #include <UIAutomationCore.h>
 #include <UIAutomationCoreApi.h>
@@ -16,8 +17,7 @@
 #include <winrt/base.h>
 
 #include <algorithm>
-#include <mutex>
-#include <shared_mutex>
+#include <cassert>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -95,6 +95,34 @@ struct uia_scroll_target
     void *context{};
     void (*rows)(void *, double){};
     void (*select)(void *, std::size_t, std::size_t, std::size_t, std::size_t){};
+    void (*presented_layout)(void *, cell_grid_layout &){};
+    void (*presented_scroll)(void *, interop::virtual_row_index &, interop::history_row_count &){};
+};
+
+struct uia_text_snapshot
+{
+    std::u16string text;
+    utility::raw_byte_vector<std::size_t> row_offsets;
+    utility::raw_byte_vector<std::size_t> row_lengths;
+    std::size_t history{};
+    std::size_t visible_rows{};
+    std::size_t width{};
+    corehost::console::selection_range selection{};
+    screen::coord cursor{};
+};
+
+struct uia_document_metrics
+{
+    std::size_t history{};
+    std::size_t visible_rows{};
+    std::size_t width{};
+};
+
+struct uia_document_target
+{
+    void *context{};
+    void (*snapshot)(void *, uia_text_snapshot &){};
+    void (*metrics)(void *, uia_document_metrics &){};
 };
 
 class uia_provider
@@ -102,9 +130,8 @@ class uia_provider
                                IRawElementProviderFragmentRoot, ITextProvider, IScrollProvider, IUiaEvents>
 {
   public:
-    uia_provider(HWND window, renderer_view &document, win32::srwlock &document_mutex,
-                 uia_scroll_target scroll) noexcept
-        : window_{window}, document_{document}, document_mutex_{document_mutex}, scroll_{scroll}
+    uia_provider(HWND window, uia_document_target document, uia_scroll_target scroll) noexcept
+        : window_{window}, document_{document}, scroll_{scroll}
     {
     }
 
@@ -145,12 +172,7 @@ class uia_provider
     HRESULT STDMETHODCALLTYPE NotifyTextChanged() override;
     HRESULT STDMETHODCALLTYPE NotifySelectionChanged() override;
 
-    struct text_snapshot
-    {
-        std::u16string text;
-        utility::raw_byte_vector<std::size_t> row_offsets;
-        utility::raw_byte_vector<std::size_t> row_lengths;
-    };
+    using text_snapshot = uia_text_snapshot;
 
     [[nodiscard]] text_snapshot snapshot();
     [[nodiscard]] std::size_t character_offset(std::size_t row, std::size_t column,
@@ -168,8 +190,7 @@ class uia_provider
 
   private:
     HWND window_{};
-    renderer_view &document_;
-    win32::srwlock &document_mutex_;
+    uia_document_target document_{};
     uia_scroll_target scroll_{};
 };
 
@@ -475,7 +496,7 @@ inline HRESULT uia_provider::get_ProviderOptions(ProviderOptions *options)
     {
         return E_POINTER;
     }
-    *options = ProviderOptions_ServerSideProvider;
+    *options = static_cast<ProviderOptions>(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading);
     return S_OK;
 }
 
@@ -738,9 +759,11 @@ inline HRESULT uia_provider::Scroll(ScrollAmount horizontal, ScrollAmount vertic
     {
         return S_FALSE;
     }
-    // 滚动必须驱动真实渲染器：镜像里的 scroll 值会被渲染器下一帧用它自己的
-    // 权威值覆盖（renderer_scroll_state::prepare_view），写镜像等于丢弃。
-    const auto page = static_cast<double>(document_.buffer().height());
+    // 滚动必须驱动真实渲染器：镜像里的 scroll 值由 worker 用 scroll state 的权威值覆盖，写镜像等于丢弃。
+    uia_document_metrics metrics{};
+    assert(document_.metrics != nullptr);
+    document_.metrics(document_.context, metrics);
+    const auto page = static_cast<double>(metrics.visible_rows);
     switch (vertical)
     {
     case ScrollAmount_LargeDecrement:
@@ -767,18 +790,22 @@ inline HRESULT uia_provider::SetScrollPercent(double horizontal_percent, double 
     {
         return S_FALSE;
     }
-    std::shared_lock<win32::srwlock> lock{document_mutex_};
-    const auto history = document_.history_size();
+    cell_grid_layout layout{};
+    interop::virtual_row_index row{};
+    interop::history_row_count history{};
+    assert(scroll_.presented_layout != nullptr && scroll_.presented_scroll != nullptr);
+    scroll_.presented_layout(scroll_.context, layout);
+    scroll_.presented_scroll(scroll_.context, row, history);
     if (history == 0)
     {
         return S_OK;
     }
     const auto percent = std::clamp(vertical_percent, 0.0, 100.0);
-    const auto max_pixels = static_cast<double>(history) * static_cast<double>(document_.cell_height());
+    const auto row_height = std::max(1.0, static_cast<double>(layout.cell_height()));
+    const auto max_pixels = static_cast<double>(history) * row_height;
     const auto target = max_pixels * (1.0 - percent / 100.0);
-    const auto row_height = std::max(1.0, static_cast<double>(document_.cell_height()));
-    const auto delta = (target - document_.scroll_pixels()) / row_height;
-    lock.unlock();
+    const auto current_pixels = static_cast<double>(row) * row_height;
+    const auto delta = (target - current_pixels) / row_height;
     scroll_.rows(scroll_.context, delta);
     return S_OK;
 }
@@ -799,10 +826,16 @@ inline HRESULT uia_provider::get_VerticalScrollPercent(double *percent)
     {
         return E_POINTER;
     }
-    std::unique_lock<win32::srwlock> lock{document_mutex_};
-    const auto history = document_.history_size();
-    const auto max_pixels = static_cast<double>(history) * static_cast<double>(document_.cell_height());
-    *percent = max_pixels <= 0.0 ? 100.0 : 100.0 * (1.0 - document_.scroll_pixels() / max_pixels);
+    cell_grid_layout layout{};
+    interop::virtual_row_index row{};
+    interop::history_row_count history{};
+    assert(scroll_.presented_layout != nullptr && scroll_.presented_scroll != nullptr);
+    scroll_.presented_layout(scroll_.context, layout);
+    scroll_.presented_scroll(scroll_.context, row, history);
+    const auto row_height = std::max(1.0, static_cast<double>(layout.cell_height()));
+    const auto max_pixels = static_cast<double>(history) * row_height;
+    const auto current_pixels = static_cast<double>(row) * row_height;
+    *percent = max_pixels <= 0.0 ? 100.0 : 100.0 * (1.0 - current_pixels / max_pixels);
     return S_OK;
 }
 
@@ -822,9 +855,11 @@ inline HRESULT uia_provider::get_VerticalViewSize(double *size)
     {
         return E_POINTER;
     }
-    std::unique_lock<win32::srwlock> lock{document_mutex_};
-    const auto total = document_.history_size() + document_.buffer().height();
-    *size = total == 0 ? 100.0 : 100.0 * static_cast<double>(document_.buffer().height()) / static_cast<double>(total);
+    uia_document_metrics metrics{};
+    assert(document_.metrics != nullptr);
+    document_.metrics(document_.context, metrics);
+    const auto total = metrics.history + metrics.visible_rows;
+    *size = total == 0 ? 100.0 : 100.0 * static_cast<double>(metrics.visible_rows) / static_cast<double>(total);
     return S_OK;
 }
 
@@ -844,8 +879,10 @@ inline HRESULT uia_provider::get_VerticallyScrollable(BOOL *scrollable)
     {
         return E_POINTER;
     }
-    std::unique_lock<win32::srwlock> lock{document_mutex_};
-    *scrollable = document_.history_size() != 0 ? TRUE : FALSE;
+    uia_document_metrics metrics{};
+    assert(document_.metrics != nullptr);
+    document_.metrics(document_.context, metrics);
+    *scrollable = metrics.history != 0 ? TRUE : FALSE;
     return S_OK;
 }
 
@@ -878,63 +915,9 @@ inline void uia_provider::notify_selection_changed()
 }
 inline uia_provider::text_snapshot uia_provider::snapshot()
 {
-    std::unique_lock<win32::srwlock> lock{document_mutex_};
+    assert(document_.snapshot != nullptr);
     text_snapshot result;
-    const auto rows = document_.history_size() + document_.buffer().height();
-    const auto width = document_.buffer().width();
-    result.row_offsets.reserve(rows);
-    result.row_lengths.reserve(rows);
-    for (std::size_t y = 0; y < rows; ++y)
-    {
-        result.row_offsets.push_back(result.text.size());
-        std::u16string line;
-        for (std::size_t x = 0; x < width; ++x)
-        {
-            const auto cell = document_.cell_at_virtual(y, x);
-            if (cell.is_continuation())
-            {
-                continue;
-            }
-            if (cell.is_blank())
-            {
-                line.push_back(u' ');
-                continue;
-            }
-            const auto cluster = document_.cluster_at_virtual(y, cell);
-            if (cluster.empty())
-            {
-                line.push_back(cell.primary());
-            }
-            else
-            {
-                line.append(cluster.begin(), cluster.end());
-            }
-        }
-        while (!line.empty() && line.back() == u' ')
-        {
-            line.pop_back();
-        }
-        result.row_lengths.push_back(line.size());
-        result.text.append(line);
-        if (y + 1 < rows)
-        {
-            result.text.append(u"\r\n");
-        }
-    }
-    const auto sample =
-        document_.buffer().height() > 0 && width > 0 ? document_.buffer().at(0, 0).primary() : char16_t{};
-    LOG2("uia snapshot history=%zu height=%zu width=%zu text=%zu sample=%04x", document_.history_size(),
-         static_cast<std::size_t>(document_.buffer().height()), static_cast<std::size_t>(width), result.text.size(),
-         static_cast<unsigned>(sample));
-    while (result.row_offsets.size() > 1 && result.row_lengths.back() == 0)
-    {
-        result.row_offsets.pop_back();
-        result.row_lengths.pop_back();
-        if (result.text.size() >= 2)
-        {
-            result.text.resize(result.text.size() - 2);
-        }
-    }
+    document_.snapshot(document_.context, result);
     return result;
 }
 
@@ -951,8 +934,7 @@ inline std::size_t uia_provider::character_offset(std::size_t row, std::size_t c
 
 inline std::pair<std::size_t, std::size_t> uia_provider::selection_offsets(text_snapshot &snapshot)
 {
-    std::unique_lock<win32::srwlock> lock{document_mutex_};
-    const auto selection = document_.selection();
+    const auto selection = snapshot.selection;
     if (selection.active)
     {
         auto start = character_offset(selection.anchor_y, selection.anchor_x, snapshot);
@@ -963,8 +945,8 @@ inline std::pair<std::size_t, std::size_t> uia_provider::selection_offsets(text_
         }
         return {start, end};
     }
-    const auto cursor = document_.buffer().cursor_position();
-    const auto offset = character_offset(document_.history_size() + cursor.y, cursor.x, snapshot);
+    const auto cursor = snapshot.cursor;
+    const auto offset = character_offset(snapshot.history + static_cast<std::size_t>(cursor.y), cursor.x, snapshot);
     return {offset, offset};
 }
 

@@ -7,11 +7,12 @@
 #include "libscreen/screen_buffer.hpp"
 #include "libinterop/window_geometry.hpp"
 #include "libinterop/render_geometry.hpp"
-#include "utility/raw_buffer.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <utility>
@@ -19,82 +20,6 @@
 
 namespace corehost::window
 {
-
-// Input: source image table.
-// Output: target image table with matching fragment ids.
-inline bool image_table_layout_matches(const screen::image_table &target, const screen::image_table &source) noexcept
-{
-    if (target.size() != source.size())
-    {
-        return false;
-    }
-    for (std::uint32_t id = 1; id < source.size(); ++id)
-    {
-        if (!(target.at(id) == source.at(id)))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-inline void rebuild_image_table(screen::image_table &target, const screen::image_table &source)
-{
-    target = screen::image_table{};
-    for (std::uint32_t id = 1; id < source.size(); ++id)
-    {
-        const auto &fragment = source.at(id);
-        const auto target_id = target.intern(fragment);
-        assert(target_id == id);
-        if (const auto *pixels = source.pixels(fragment.image_id); pixels != nullptr)
-        {
-            target.set_pixels(fragment.image_id, *pixels);
-        }
-    }
-}
-
-inline void update_image_pixels(screen::image_table &target, const screen::image_table &source)
-{
-    for (std::uint32_t id = 1; id < source.size(); ++id)
-    {
-        const auto &fragment = source.at(id);
-        if (target.generation(fragment.image_id) == source.generation(fragment.image_id))
-        {
-            continue;
-        }
-        if (const auto *pixels = source.pixels(fragment.image_id); pixels != nullptr)
-        {
-            target.set_pixels(fragment.image_id, *pixels);
-        }
-    }
-}
-
-// Mirror the source image table into the renderer's screen buffer. Fragments
-// and pixels stay in one table; no parallel fragment/generation vector.
-inline void synchronize_images(screen::screen_buffer &target, const screen::image_table &source)
-{
-    auto &target_images = target.images();
-    if (image_table_layout_matches(target_images, source))
-    {
-        update_image_pixels(target_images, source);
-        return;
-    }
-    rebuild_image_table(target_images, source);
-}
-
-[[nodiscard]] inline bool same_cursor_appearance(const corehost::console::cursor_state &left,
-                                                 const corehost::console::cursor_state &right) noexcept
-{
-    return left.style == right.style && left.size == right.size && left.visible == right.visible &&
-           left.blinking == right.blinking && left.default_shape == right.default_shape;
-}
-
-[[nodiscard]] inline bool same_selection(const corehost::console::selection_range &left,
-                                         const corehost::console::selection_range &right) noexcept
-{
-    return left.active == right.active && left.mode == right.mode && left.anchor_x == right.anchor_x &&
-           left.anchor_y == right.anchor_y && left.caret_x == right.caret_x && left.caret_y == right.caret_y;
-}
 
 // 一次拉取所需的全部输入。指针只在 sync_from() 期间有效；调用方必须持有
 // 控制台锁，并负责在此之前把它自己的变化标志（滚动/切屏/viewport/清历史）
@@ -104,10 +29,12 @@ struct renderer_sync_input
     screen::screen_buffer *screen{};
     corehost::console::console_state *state{};
     bool force_full{};
+    bool virtual_full{};
+    interop::row_count scrolled_rows{};
     bool scrollback_cleared{};
-    std::u16string_view composition;
     bool focused{};
     interop::window_extent client_size{};
+    UINT dpi{};
     const corehost::console::selection_range *selection_override{};
 };
 
@@ -151,6 +78,11 @@ class renderer_view
         return alternate_active_;
     }
 
+    [[nodiscard]] UINT dpi() const noexcept
+    {
+        return dpi_;
+    }
+
     void set_alternate_active(bool active) noexcept
     {
         alternate_active_ = active;
@@ -158,7 +90,7 @@ class renderer_view
 
     [[nodiscard]] const corehost::console::selection_range &selection() const noexcept
     {
-        return selection_copy;
+        return selection_copy_;
     }
 
     [[nodiscard]] screen::coord cursor_position() const noexcept
@@ -180,9 +112,9 @@ class renderer_view
     {
         return screen_.images().generation(image_id);
     }
-    [[nodiscard]] bool selection_contains(std::size_t x, std::size_t y) const noexcept
+    [[nodiscard]] bool selection_contains(interop::column_count x, interop::virtual_row_index y) const noexcept
     {
-        return selection_copy.active && selection_copy.contains(x, y);
+        return selection_copy_.active && selection_copy_.contains(x, y);
     }
 
     [[nodiscard]] const screen::image_fragment *image_of(const screen::cell &value) const noexcept
@@ -195,29 +127,24 @@ class renderer_view
     {
         return client_size_;
     }
-    [[nodiscard]] std::size_t history_size() const noexcept
+    [[nodiscard]] interop::history_row_count history_size() const noexcept
     {
-        return screen_.history_size();
+        return static_cast<interop::history_row_count>(screen_.history_size());
     }
 
-    [[nodiscard]] interop::scroll_render scroll_pixels() const noexcept
+    [[nodiscard]] interop::history_row_count history_trimmed_this_sync() const noexcept
     {
-        return scroll_pixels_;
+        return history_trimmed_this_sync_;
     }
 
-    [[nodiscard]] interop::render cell_width() const noexcept
+    [[nodiscard]] bool history_rebuilt_this_sync() const noexcept
     {
-        return cell_width_;
+        return history_rebuilt_this_sync_;
     }
 
-    [[nodiscard]] interop::render cell_height() const noexcept
+    [[nodiscard]] bool history_changed_this_sync() const noexcept
     {
-        return cell_height_;
-    }
-
-    [[nodiscard]] std::u16string_view ime_composition() const noexcept
-    {
-        return {composition_.data(), composition_.size()};
+        return history_rebuilt_this_sync_ || history_trimmed_this_sync_ != 0;
     }
 
     [[nodiscard]] bool has_focus() const noexcept
@@ -230,65 +157,35 @@ class renderer_view
         return scrollbar_hovered_;
     }
 
-    void set_scroll_row_height(interop::scroll_render value) noexcept
+    void set_selection(interop::column_count anchor_x, interop::virtual_row_index anchor_y,
+                       interop::column_count caret_x, interop::virtual_row_index caret_y)
     {
-        scroll_row_height_ = value > 0.0 ? value : 1.0;
-    }
-
-    void set_cell_metrics(interop::render width, interop::render height) noexcept
-    {
-        cell_width_ = width;
-        cell_height_ = height;
-    }
-
-    void set_selection(std::size_t anchor_x, std::size_t anchor_y, std::size_t caret_x, std::size_t caret_y)
-    {
-        selection_copy = {.active = true,
-                          .mode = corehost::console::selection_mode::block,
-                          .anchor_x = interop::to_column_count(anchor_x),
-                          .anchor_y = interop::to_virtual_row_index(anchor_y),
-                          .caret_x = interop::to_column_count(caret_x),
-                          .caret_y = interop::to_virtual_row_index(caret_y)};
+        selection_copy_ = {.active = true,
+                           .mode = corehost::console::selection_mode::block,
+                           .anchor_x = anchor_x,
+                           .anchor_y = anchor_y,
+                           .caret_x = caret_x,
+                           .caret_y = caret_y};
     }
 
     void set_selection(const corehost::console::selection_range &value) noexcept
     {
-        selection_copy = value;
-    }
-
-    [[nodiscard]] screen::cell cell_at_virtual(std::size_t y, std::size_t x) const
-    {
-        if (y < screen_.history_size())
-        {
-            const auto line = screen_.history_line(y);
-            return x < line.size() ? line[x] : screen::cell::blank(screen::default_cell_style);
-        }
-        return screen_.at(x, y - screen_.history_size());
-    }
-
-    [[nodiscard]] std::span<const char16_t> cluster_at_virtual(std::size_t y, const screen::cell &value) const
-    {
-        if (y < screen_.history_size())
-        {
-            return screen_.history_cluster_of(y, value);
-        }
-        return screen_.cluster_of(y - screen_.history_size(), value);
-    }
-    void scroll_by_pixels(interop::scroll_render pixels) noexcept
-    {
-        const auto max = static_cast<interop::scroll_render>(history_size()) * scroll_row_height_;
-        scroll_pixels_ = std::clamp(scroll_pixels_ + pixels, 0.0, max);
-    }
-
-    void set_scroll_pixels(interop::scroll_render pixels) noexcept
-    {
-        const auto max = static_cast<interop::scroll_render>(history_size()) * scroll_row_height_;
-        scroll_pixels_ = std::clamp(pixels, 0.0, max);
+        selection_copy_ = value;
     }
 
     void set_scrollbar_hovered(bool hovered) noexcept
     {
         scrollbar_hovered_ = hovered;
+    }
+
+    void clear_damage() noexcept
+    {
+        dirty_full_ = false;
+        dirty_rows_.clear();
+        dirty_virtual_rows_.clear();
+        dirty_virtual_full_ = false;
+        history_trimmed_this_sync_ = 0;
+        history_rebuilt_this_sync_ = false;
     }
 
     void resize(interop::cell_extent size)
@@ -301,85 +198,50 @@ class renderer_view
     // 有内容变化，调用方需要重建 quad。
     bool sync_from(const renderer_sync_input &input);
 
-    bool copy_updates(std::vector<screen::row_block> &rows, screen::style_table &styles, bool all_rows = false)
+    [[nodiscard]] bool dirty_full() const noexcept
     {
-        styles = screen_.styles();
-        if (rows.size() != screen_.height())
-        {
-            rows.resize(screen_.height());
-        }
-        if (dirty_full || all_rows)
-        {
-            for (std::size_t y = 0; y < screen_.height(); ++y)
-            {
-                rows[y] = screen_.block(y);
-            }
-            return true;
-        }
-        for (const auto y : dirty_rows)
-        {
-            if (y < rows.size())
-            {
-                rows[y] = screen_.block(y);
-            }
-        }
-        return !dirty_rows.empty();
+        return dirty_full_;
     }
 
-    void copy_scrolled_rows(std::size_t whole, std::vector<screen::row_block> &rows, screen::style_table &styles,
-                            std::size_t extra_rows = 0)
+    [[nodiscard]] std::span<const interop::row_count> dirty_rows() const noexcept
     {
-        styles = screen_.styles();
-        const auto history = screen_.history_size();
-        const auto start = history - std::min(whole, history);
-        const auto output_rows = screen_.height() + extra_rows;
-        rows.resize(output_rows);
-        for (std::size_t y = 0; y < output_rows; ++y)
-        {
-            const auto virtual_y = start + y;
-            if (virtual_y < history)
-            {
-                rows[y] = screen_.copy_history_row(virtual_y);
-                continue;
-            }
-
-            const auto screen_y = virtual_y - history;
-            if (screen_y < screen_.height())
-            {
-                rows[y] = screen_.block(screen_y);
-                continue;
-            }
-
-            // The extra partial-scroll row can be past the end of the source
-            // when the viewport is scrolled to the bottom. Do not leave stale
-            // glyphs at a valid-looking position.
-            rows[y].cells.assign(screen_.width(), screen::cell{});
-            rows[y].state = {};
-            rows[y].graphemes.clear();
-        }
+        return dirty_rows_;
     }
 
-    corehost::console::cursor_state cursor_appearance_;
-    corehost::console::selection_range selection_copy;
-    utility::raw_u16buffer composition_;
-    std::vector<interop::row_count> dirty_rows;
-    bool dirty_full{true};
-    bool focused_{};
-    interop::window_extent client_size_{};
-    interop::scroll_render scroll_pixels_{};
-    interop::render cell_width_{1.0f};
-    interop::render cell_height_{1.0f};
-    bool scrollbar_hovered_{};
-    interop::scroll_render scroll_row_height_{1.0};
+    [[nodiscard]] bool dirty_virtual_full() const noexcept
+    {
+        return dirty_virtual_full_;
+    }
+
+    [[nodiscard]] std::span<const interop::virtual_row_index> dirty_virtual_rows() const noexcept
+    {
+        return dirty_virtual_rows_;
+    }
 
   private:
     screen::screen_buffer screen_;
+    corehost::console::cursor_state cursor_appearance_;
+    corehost::console::selection_range selection_copy_;
+    std::vector<interop::row_count> dirty_rows_;
+    bool dirty_full_{true};
+    // Virtual rows whose cells changed since the previous sync. Unlike
+    // dirty_rows_ (screen rows), these survive output scroll: a screen row
+    // moving into history keeps its virtual index.
+    std::vector<interop::virtual_row_index> dirty_virtual_rows_;
+    bool dirty_virtual_full_{};
+    bool focused_{};
+    interop::window_extent client_size_{};
+    bool scrollbar_hovered_{};
     // The mirror always keeps its main page as the copy target. The source
     // alternate-page state is therefore tracked separately; using
     // screen_.alternate_active() here would require switching the mirror page
     // and auditing its history/scroll behavior.
     bool alternate_active_{};
-    std::size_t history_appended_{};
+    UINT dpi_{};
+    std::uint64_t history_appended_total_{};
+    std::uint64_t history_trimmed_total_{};
+    interop::history_row_count history_trimmed_this_sync_{};
+    bool history_rebuilt_this_sync_{};
 };
 
 [[nodiscard]] inline bool renderer_view::sync_from(const renderer_sync_input &input)
@@ -388,8 +250,17 @@ class renderer_view
     auto &source_state = *input.state;
 
     bool full = input.force_full;
+    history_trimmed_this_sync_ = 0;
+    history_rebuilt_this_sync_ = false;
+    const bool dimensions_changed = width() != source.width() || height() != source.height();
+    assert(input.dpi != 0);
+    const bool dpi_changed = input.dpi != dpi_;
+    if (dpi_changed)
+    {
+        dpi_ = input.dpi;
+    }
 
-    if (width() != source.width() || height() != source.height())
+    if (dimensions_changed)
     {
         // The mirror is a snapshot, not a second console. Reflowing its old
         // history+viewport here and then appending the source's post-resize
@@ -397,30 +268,102 @@ class renderer_view
         // Recreate it at the source size and copy the authoritative rows below.
         const auto history_limit = screen_.history_limit();
         screen_ = screen::screen_buffer{interop::cell_extent{source.width(), source.height()}, history_limit};
-        history_appended_ = 0;
+        history_appended_total_ = 0;
+        history_trimmed_total_ = 0;
         full = true;
     }
 
-    if (screen_.history_limit() != source.history_limit())
+    const bool alternate_changed = alternate_active_ != source.alternate_active();
+    if (alternate_changed)
     {
-        screen_.set_history_limit(source.history_limit());
+        full = true;
     }
 
-    // 历史只追加：源历史变短（清屏/裁剪）时整体重建，避免镜像与源错位。
-    // 重建本身是一次可见内容变化（用户可能正滚动在历史里），必须上报。
-    const auto history = source.history_size();
-    bool history_rebuilt = false;
-    if (input.scrollback_cleared || history < history_appended_)
+    // History is only appended at the source. The source exposes monotonic
+    // append/trim counters so the renderer can follow history without reading
+    // or clearing damage flags.
+    const bool history_limit_changed = screen_.history_limit() != source.history_limit();
+    const auto previous_history = static_cast<interop::history_row_count>(screen_.history_size());
+    const auto history = static_cast<interop::history_row_count>(source.history_size());
+    const auto source_appended = source.history_appended_total();
+    const auto source_trimmed = source.history_trimmed_total();
+    bool history_rebuilt = dimensions_changed || history_limit_changed || input.scrollback_cleared ||
+                           source_appended < history_appended_total_ || source_trimmed < history_trimmed_total_;
+    std::uint64_t trim_delta{};
+    if (!history_rebuilt)
     {
+        trim_delta = source_trimmed - history_trimmed_total_;
+        if (trim_delta > static_cast<std::uint64_t>(screen_.history_size()))
+        {
+            history_rebuilt = true;
+        }
+    }
+    if (history_rebuilt)
+    {
+        screen_.set_history_limit(source.history_limit());
         screen_.clear_history();
-        history_appended_ = 0;
-        history_rebuilt = true;
+        for (auto index = interop::history_row_count{0}; index < history; ++index)
+        {
+            screen_.append_history(source.copy_history_row(index));
+        }
+        history_rebuilt_this_sync_ = true;
     }
-    for (auto index = history_appended_; index < history; ++index)
+    else
     {
-        screen_.append_history(source.copy_history_row(index));
+        if (trim_delta != 0)
+        {
+            screen_.drop_history_front(static_cast<interop::history_row_count>(trim_delta));
+            history_trimmed_this_sync_ = static_cast<interop::history_row_count>(trim_delta);
+        }
+        if (static_cast<interop::history_row_count>(screen_.history_size()) > history)
+        {
+            screen_.clear_history();
+            history_rebuilt_this_sync_ = true;
+            history_trimmed_this_sync_ = 0;
+            for (auto index = interop::history_row_count{0}; index < history; ++index)
+            {
+                screen_.append_history(source.copy_history_row(index));
+            }
+        }
+        else
+        {
+            for (auto index = static_cast<interop::history_row_count>(screen_.history_size()); index < history; ++index)
+            {
+                screen_.append_history(source.copy_history_row(index));
+            }
+        }
     }
-    history_appended_ = history;
+    history_appended_total_ = source_appended;
+    history_trimmed_total_ = source_trimmed;
+    const bool history_changed = history_rebuilt_this_sync_ || history_trimmed_this_sync_ != 0;
+
+    dirty_virtual_rows_.clear();
+    dirty_virtual_full_ = dimensions_changed || history_rebuilt_this_sync_ || input.virtual_full || alternate_changed ||
+                          (input.force_full && input.scrolled_rows == 0);
+    if (!dirty_virtual_full_)
+    {
+        const auto add_virtual = [&](interop::virtual_row_index virtual_row) {
+            dirty_virtual_rows_.push_back(virtual_row);
+        };
+        // Output scrolling moves screen rows into history without changing
+        // their virtual indices. Mark newly appended history rows and visible
+        // rows whose revision changed; the renderer never consumes source
+        // damage flags.
+        for (auto index = previous_history; index < history; ++index)
+        {
+            add_virtual(index);
+        }
+        for (interop::row_count y = 0; y < source.height(); ++y)
+        {
+            if (source.block(y).revision != screen_.block(y).revision)
+            {
+                add_virtual(history + y);
+            }
+        }
+        std::sort(dirty_virtual_rows_.begin(), dirty_virtual_rows_.end());
+        dirty_virtual_rows_.erase(std::unique(dirty_virtual_rows_.begin(), dirty_virtual_rows_.end()),
+                                  dirty_virtual_rows_.end());
+    }
 
     // cell 只存样式 id，镜像必须与源同表。
     if (screen_.styles().size() != source.styles().size())
@@ -429,39 +372,39 @@ class renderer_view
     }
 
     // 图片表与 cells 中的 fragment id 必须保持同一套下标。
-    synchronize_images(screen_, source.images());
+    screen_.images().synchronize_from(source.images());
 
-    // 可见行：整屏只在滚动/切屏/viewport/尺寸变化时复制，其余只复制脏行。
-    dirty_full = full;
-    dirty_rows.clear();
+    // 可见行：整屏只在滚动/切屏/viewport/尺寸变化时复制，其余只复制版本变化行。
+    dirty_full_ = full;
+    dirty_rows_.clear();
     if (full)
     {
-        for (std::size_t y = 0; y < height(); ++y)
+        for (interop::row_count y = 0; y < height(); ++y)
         {
             screen_.block(y) = source.block(y);
         }
     }
     else
     {
-        for (std::size_t y = 0; y < height(); ++y)
+        for (interop::row_count y = 0; y < height(); ++y)
         {
-            if (!source.row_damaged(y))
+            if (source.block(y).revision == screen_.block(y).revision)
             {
                 continue;
             }
             screen_.block(y) = source.block(y);
-            dirty_rows.push_back(interop::to_row_count(y));
+            dirty_rows_.push_back(y);
         }
     }
 
     const auto next_cursor_position = source.cursor_position();
     assert(width() == source.width() && height() == source.height());
     assert(screen_.history_size() == source.history_size());
-    const bool cursor_changed = screen_.cursor_position() != next_cursor_position ||
-                                !same_cursor_appearance(cursor_appearance_, source_state.cursor());
+    const bool cursor_changed =
+        screen_.cursor_position() != next_cursor_position || cursor_appearance_ != source_state.cursor();
     screen_.set_cursor_position(next_cursor_position);
-    LOG2("mirror cursor source=(%d,%d) mirror=(%d,%d) size=%zux%zu", next_cursor_position.x, next_cursor_position.y,
-         screen_.cursor_x(), screen_.cursor_y(), width(), height());
+    LOG2("mirror cursor source=(%d,%d) mirror=(%d,%d) size=%ux%u", next_cursor_position.x, next_cursor_position.y,
+         screen_.cursor_x(), screen_.cursor_y(), static_cast<unsigned>(width()), static_cast<unsigned>(height()));
     cursor_appearance_ = source_state.cursor();
 
     corehost::console::selection_range next_selection{};
@@ -472,85 +415,25 @@ class renderer_view
     else if (source_state.selection().active)
     {
         const auto &selection = source_state.selection();
-        const auto source_history = source.history_size();
+        const auto source_history = static_cast<interop::history_row_count>(source.history_size());
         next_selection = {.active = true,
                           .mode = selection.mode,
                           .anchor_x = selection.anchor_x,
-                          .anchor_y = interop::to_virtual_row_index(selection.anchor_y + source_history),
+                          .anchor_y = static_cast<interop::virtual_row_index>(selection.anchor_y + source_history),
                           .caret_x = selection.caret_x,
-                          .caret_y = interop::to_virtual_row_index(selection.caret_y + source_history)};
+                          .caret_y = static_cast<interop::virtual_row_index>(selection.caret_y + source_history)};
     }
-    const bool selection_changed = !same_selection(next_selection, selection_copy);
-    selection_copy = next_selection;
+    const bool selection_changed = next_selection != selection_copy_;
+    selection_copy_ = next_selection;
 
     const bool client_changed = client_size_ != input.client_size;
     client_size_ = input.client_size;
-    const bool composition_changed = std::u16string_view{composition_.data(), composition_.size()} != input.composition;
-    composition_.resize(input.composition.size());
-    std::copy(input.composition.begin(), input.composition.end(), composition_.begin());
     const bool focus_changed = focused_ != input.focused;
     focused_ = input.focused;
-    const bool alternate_changed = alternate_active_ != source.alternate_active();
     alternate_active_ = source.alternate_active();
 
-    return full || history_rebuilt || !dirty_rows.empty() || cursor_changed || selection_changed ||
-           composition_changed || focus_changed || alternate_changed || client_changed;
-}
-
-[[nodiscard]] inline renderer_view capture_renderer_view(
-    corehost::console::console_context &source, std::u16string_view composition = {}, bool focused = false,
-    const corehost::console::selection_range *selection_override = nullptr)
-{
-    renderer_view view{source.screen().buffer_size()};
-    view.dirty_full = source.screen().alternate_active() || source.screen().has_pending_scroll();
-    if (!view.dirty_full)
-    {
-        for (std::size_t y = 0; y < source.screen().height(); ++y)
-        {
-            if (source.screen().row_damaged(y))
-                view.dirty_rows.push_back(interop::to_row_count(y));
-        }
-    }
-    view.set_alternate_active(source.screen().alternate_active());
-    view.buffer().resize(interop::cell_extent{view.width(), view.height()}, source.state().default_style);
-    view.buffer().styles() = source.screen().styles();
-    view.buffer().set_history_limit(source.screen().history_limit());
-    for (std::size_t index = 0; index < source.screen().history_size(); ++index)
-    {
-        view.buffer().append_history(source.screen().copy_history_row(index));
-    }
-    synchronize_images(view.buffer(), source.screen().images());
-
-    for (std::size_t y = 0; y < view.height(); ++y)
-    {
-        view.buffer().block(y) = source.screen().block(y);
-    }
-
-    view.buffer().set_cursor_position(source.screen().cursor_position());
-    view.cursor_appearance_ = source.state().cursor();
-    if (selection_override != nullptr && selection_override->active)
-    {
-        view.selection_copy = *selection_override;
-    }
-    else if (source.state().selection().active)
-    {
-        const auto &selection = source.state().selection();
-        const auto history = source.screen().history_size();
-        view.selection_copy = {.active = true,
-                               .mode = selection.mode,
-                               .anchor_x = selection.anchor_x,
-                               .anchor_y = interop::to_virtual_row_index(selection.anchor_y + history),
-                               .caret_x = selection.caret_x,
-                               .caret_y = interop::to_virtual_row_index(selection.caret_y + history)};
-    }
-    else
-    {
-        view.selection_copy = {};
-    }
-    view.composition_.resize(composition.size());
-    std::copy(composition.begin(), composition.end(), view.composition_.begin());
-    view.focused_ = focused;
-    return view;
+    return full || history_changed || !dirty_rows_.empty() || dirty_virtual_full_ || !dirty_virtual_rows_.empty() ||
+           cursor_changed || selection_changed || focus_changed || alternate_changed || client_changed || dpi_changed;
 }
 
 } // namespace corehost::window

@@ -151,10 +151,7 @@ class terminal_sink
             {
                 continue;
             }
-            if (!write_frame(bytes))
-            {
-                return;
-            }
+            write_frame(bytes);
         }
 
         std::span<const char8_t> bytes;
@@ -164,32 +161,31 @@ class terminal_sink
         }
         if (!bytes.empty())
         {
-            (void)write_frame(bytes);
+            write_frame(bytes);
         }
     }
 
-    [[nodiscard]] bool write_frame(std::span<const char8_t> bytes)
+    void write_frame(std::span<const char8_t> bytes)
     {
         if (is_overlapped_)
         {
-            return write_overlapped(bytes);
+            write_overlapped(bytes);
+            return;
         }
-        return write_synchronous(bytes);
+        write_synchronous(bytes);
     }
 
-    [[nodiscard]] bool write_synchronous(std::span<const char8_t> bytes)
+    void write_synchronous(std::span<const char8_t> bytes)
     {
         const auto result = win32::write_all(writer_.output(), bytes);
         writer_.buffer().clear();
         if (result.closed() || result.failed())
         {
             closed_event_.set();
-            return false;
         }
-        return true;
     }
 
-    [[nodiscard]] bool write_overlapped(std::span<const char8_t> bytes)
+    void write_overlapped(std::span<const char8_t> bytes)
     {
         std::size_t offset = 0;
         while (offset < bytes.size())
@@ -209,7 +205,7 @@ class terminal_sink
                                                        overlapped_) == win32::overlapped_status::stopped)
                     {
                         writer_.buffer().clear();
-                        return false;
+                        return;
                     }
                     if (::GetOverlappedResult(writer_.output().get(), &overlapped_, &written, FALSE) == FALSE)
                     {
@@ -217,34 +213,34 @@ class terminal_sink
                         if (result_error == ERROR_OPERATION_ABORTED)
                         {
                             writer_.buffer().clear();
-                            return false;
+                            return;
                         }
                         if (win32::is_pipe_closed_error(static_cast<win32::error>(result_error)))
                         {
                             writer_.buffer().clear();
                             closed_event_.set();
-                            return false;
+                            return;
                         }
                         writer_.buffer().clear();
-                        return false;
+                        return;
                     }
                 }
                 else if (win32::is_pipe_closed_error(static_cast<win32::error>(error)))
                 {
                     writer_.buffer().clear();
                     closed_event_.set();
-                    return false;
+                    return;
                 }
                 else
                 {
                     writer_.buffer().clear();
-                    return false;
+                    return;
                 }
             }
             offset += written;
         }
         writer_.buffer().clear();
-        return true;
+        return;
     }
 
     terminal_writer &writer_;

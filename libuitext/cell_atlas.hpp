@@ -33,7 +33,6 @@ class cell_atlas
     void reset()
     {
         ascii_cache_.clear();
-        ascii_bold_cache_.clear();
         shared_cache_.invalidate();
         mask_cache_.clear();
         fallback_cache_.clear();
@@ -57,7 +56,6 @@ class cell_atlas
         if (shared_cache_.set_capacity(cells))
         {
             ascii_cache_.clear();
-            ascii_bold_cache_.clear();
             atlas_.request_reset();
         }
     }
@@ -72,7 +70,6 @@ class cell_atlas
         if (atlas_.begin_frame())
         {
             ascii_cache_.clear();
-            ascii_bold_cache_.clear();
             shared_cache_.invalidate();
             mask_cache_.clear();
             fallback_cache_.clear();
@@ -81,14 +78,15 @@ class cell_atlas
         transient_cache_.begin_frame();
     }
 
-    [[nodiscard]] const atlas_region *find_or_add(char16_t scalar)
+    [[nodiscard]] const atlas_region *find_or_add(char16_t scalar, font_style style = font_style::regular)
     {
         assert(scalar < 0xD800 || scalar > 0xDFFF);
 
         const bool ascii = scalar <= 0x7F;
+        const auto key = glyph_cache_key(scalar, style);
         if (ascii)
         {
-            if (const auto *found = ascii_cache_.find(scalar))
+            if (const auto *found = ascii_cache_.find(key))
             {
                 return found;
             }
@@ -103,14 +101,14 @@ class cell_atlas
             {
                 return nullptr;
             }
-            if (const auto *region = shared_cache_.find(scalar))
+            if (const auto *region = shared_cache_.find(key))
             {
                 return region;
             }
         }
 
         const std::array<char16_t, 1> text{scalar};
-        engine_.rasterize(std::u16string_view{text.data(), text.size()}, scratch_, false);
+        engine_.rasterize(std::u16string_view{text.data(), text.size()}, scratch_, style);
         if (scratch_.empty() || scratch_.front().alpha.empty())
         {
             return nullptr;
@@ -122,15 +120,15 @@ class cell_atlas
         const auto height = static_cast<std::uint32_t>(glyph.height);
         if (!glyph.standard_font)
         {
-            return fallback_cache_.find_or_add(scalar, atlas_, width, height, glyph.left, glyph.top, glyph.alpha);
+            return fallback_cache_.find_or_add(key, atlas_, width, height, glyph.left, glyph.top, glyph.alpha);
         }
         if (!ascii && shared_cache_.capacity() == 0)
         {
             return add_transient_glyph(glyph);
         }
         const auto *region =
-            ascii ? ascii_cache_.find_or_add(scalar, atlas_, width, height, glyph.left, glyph.top, glyph.alpha)
-                  : shared_cache_.find_or_add(scalar, atlas_, width, height, glyph.left, glyph.top, glyph.alpha);
+            ascii ? ascii_cache_.find_or_add(key, atlas_, width, height, glyph.left, glyph.top, glyph.alpha)
+                  : shared_cache_.find_or_add(key, atlas_, width, height, glyph.left, glyph.top, glyph.alpha);
         return region != nullptr ? region : add_transient_glyph(glyph);
     }
 
@@ -140,8 +138,8 @@ class cell_atlas
         return mask_cache_.find_or_add(key, atlas_, width, height, left, top, alpha);
     }
 
-    [[nodiscard]] const atlas_region *find_or_add_transient(std::u16string_view text, bool bold = false,
-                                                            bool italic = false)
+    [[nodiscard]] const atlas_region *find_or_add_transient(std::u16string_view text,
+                                                            font_style style = font_style::regular)
     {
         if (text.empty())
         {
@@ -156,25 +154,12 @@ class cell_atlas
             }
         }
 
-        if (bold && !italic && text.size() == 1 && text.front() <= 0x7F)
+        if (text.size() == 1 && style != font_style::regular && is_safe_glyph_cache_key(text.front()))
         {
-            if (const auto *found = ascii_bold_cache_.find(text.front()))
-            {
-                return found;
-            }
-            engine_.rasterize(text, scratch_, true, false);
-            if (scratch_.empty() || scratch_.front().alpha.empty())
-            {
-                return nullptr;
-            }
-            const auto &glyph = scratch_.front();
-            assert(glyph.width > 0 && glyph.height > 0);
-            return ascii_bold_cache_.find_or_add(text.front(), atlas_, static_cast<std::uint32_t>(glyph.width),
-                                                 static_cast<std::uint32_t>(glyph.height), glyph.left, glyph.top,
-                                                 glyph.alpha);
+            return find_or_add(text.front(), style);
         }
 
-        engine_.rasterize(text, scratch_, bold, italic);
+        engine_.rasterize(text, scratch_, style);
         if (scratch_.empty() || scratch_.front().alpha.empty())
         {
             return nullptr;
@@ -185,7 +170,8 @@ class cell_atlas
     // Shaped text is rendered as transient atlas entries. The input is the
     // complete text run, so DirectWrite can join and reorder glyphs correctly.
     // These entries are intentionally not cached.
-    [[nodiscard]] bool find_or_add_transient_runs(std::u16string_view text, bool bold, std::vector<atlas_region> &out,
+    [[nodiscard]] bool find_or_add_transient_runs(std::u16string_view text, font_style style,
+                                                  std::vector<atlas_region> &out,
                                                   std::span<const text_color_span> colors = {})
     {
         out.clear();
@@ -194,7 +180,7 @@ class cell_atlas
             return false;
         }
 
-        engine_.rasterize(text, scratch_, bold, false, colors);
+        engine_.rasterize(text, scratch_, style, colors);
         for (const auto &glyph : scratch_)
         {
             if (glyph.width <= 0 || glyph.height <= 0 || glyph.alpha.empty())
@@ -218,7 +204,7 @@ class cell_atlas
     // Row-lifetime shaped glyphs. The regions live in the permanent atlas
     // shelves and stay valid until the atlas is reset or the owning row is
     // repainted with different text.
-    [[nodiscard]] bool find_or_add_row_runs(std::u16string_view text, bool bold, std::vector<atlas_region> &out,
+    [[nodiscard]] bool find_or_add_row_runs(std::u16string_view text, font_style style, std::vector<atlas_region> &out,
                                             std::span<const text_color_span> colors = {})
     {
         out.clear();
@@ -227,7 +213,7 @@ class cell_atlas
             return false;
         }
 
-        engine_.rasterize(text, scratch_, bold, false, colors);
+        engine_.rasterize(text, scratch_, style, colors);
         for (const auto &glyph : scratch_)
         {
             if (glyph.width <= 0 || glyph.height <= 0 || glyph.alpha.empty())
@@ -288,6 +274,11 @@ class cell_atlas
     static constexpr std::uint32_t box_mask_max_width = 128;
     static constexpr std::uint32_t box_mask_max_height = 128;
 
+    [[nodiscard]] static std::uint32_t glyph_cache_key(char16_t scalar, font_style style) noexcept
+    {
+        return static_cast<std::uint32_t>(scalar) | (static_cast<std::uint32_t>(style) << 16);
+    }
+
     [[nodiscard]] const atlas_region *add_transient_glyph(const glyph_bitmap &glyph)
     {
         assert(glyph.width > 0 && glyph.height > 0);
@@ -315,10 +306,9 @@ class cell_atlas
 
     text_engine &engine_;
     glyph_atlas atlas_;
-    permanent_cache<char16_t> ascii_cache_;
-    permanent_cache<char16_t> ascii_bold_cache_;
-    two_generation_cache<char16_t> shared_cache_;
-    permanent_cache<char16_t> fallback_cache_;
+    permanent_cache<std::uint32_t> ascii_cache_;
+    two_generation_cache<std::uint32_t> shared_cache_;
+    permanent_cache<std::uint32_t> fallback_cache_;
     permanent_cache<std::uint32_t> mask_cache_;
     transient_cache transient_cache_;
     std::uint64_t generation_{};

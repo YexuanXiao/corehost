@@ -115,7 +115,7 @@ inline void append(renderer_quad_cache &quads, renderer_glyph_cache &glyphs, con
     {
         return;
     }
-    const interop::render scale = static_cast<interop::render>(dpi) / 96.0f;
+    const interop::render scale = interop::dpi_scale(dpi);
     const auto width = client_width > 0 ? static_cast<interop::render>(client_width)
                                         : static_cast<interop::render>(columns) * cell_width;
     const auto height = client_height > 0 ? static_cast<interop::render>(client_height)
@@ -146,4 +146,60 @@ inline void append(renderer_quad_cache &quads, renderer_glyph_cache &glyphs, con
                               expand, arrow_pressed);
     }
 }
+
+// Local-coordinate sprites for the two independent overlay surfaces. The track
+// surface is bar_width x client_height; the thumb surface is the same size and
+// starts at y=0. Moving the thumb is a DirectComposition offset, not a new
+// Present.
+inline void append_track_sprite(renderer_quad_cache &quads, renderer_glyph_cache &glyphs,
+                                const config::color_scheme &scheme, bool alternate, const scrollbar::state &state,
+                                interop::window_dimension client_height, unsigned dpi, interop::render atlas_scale,
+                                const renderer_scrollbar_state &visual, int arrow_pressed)
+{
+    if (alternate || state.visible_rows == 0 || state.total_rows <= state.visible_rows)
+    {
+        return;
+    }
+    const interop::render scale = interop::dpi_scale(dpi);
+    const auto bar_width = scrollbar::default_width * scale;
+    const auto height = static_cast<interop::render>(client_height);
+    const auto sample = 0.5f / static_cast<interop::render>(glyphs.atlas_size());
+    const auto expand = visual.expand();
+    detail::append_track(quads, bar_width, bar_width, height, sample, expand, scheme.scrollbar_background);
+    if (expand > 0.01f)
+    {
+        detail::append_arrows(quads, glyphs, scheme.scrollbar, scheme.scrollbar, bar_width, height, scale, atlas_scale,
+                              expand, arrow_pressed);
+    }
+}
+
+inline void append_thumb_sprite(renderer_quad_cache &quads, renderer_glyph_cache &glyphs,
+                                const config::color_scheme &scheme, bool alternate, const scrollbar::state &state,
+                                interop::window_dimension client_height, unsigned dpi, interop::render atlas_scale,
+                                const renderer_scrollbar_state &visual)
+{
+    if (alternate || state.visible_rows == 0 || state.total_rows <= state.visible_rows)
+    {
+        return;
+    }
+    const interop::render scale = interop::dpi_scale(dpi);
+    const auto bar_width = scrollbar::default_width * scale;
+    const auto height = static_cast<interop::render>(client_height);
+    const auto geometry = scrollbar::compute(0.0f, 0.0f, bar_width, height, state, scrollbar::track_inset * scale);
+    if (!geometry.visible)
+    {
+        return;
+    }
+    const auto sample = 0.5f / static_cast<interop::render>(glyphs.atlas_size());
+    const auto expand = visual.expand();
+    const auto thumb_width =
+        (scrollbar::thin_thumb_width + (scrollbar::expanded_thumb_width - scrollbar::thin_thumb_width) * expand) *
+        scale;
+    const auto thumb_x = bar_width - scrollbar::thumb_right_margin * scale - thumb_width;
+    auto local_geometry = geometry;
+    local_geometry.thumb_y = 0.0f;
+    detail::append_thumb(quads, glyphs, local_geometry, thumb_x, thumb_width, scale, atlas_scale, sample,
+                         scheme.scrollbar);
+}
+
 } // namespace corehost::window::renderer_scrollbar
