@@ -1,4 +1,5 @@
 #include "console_theme.hpp"
+#include "window_app_calculations.hpp"
 
 #include "config.hpp"
 
@@ -48,6 +49,31 @@ int main()
             background.b == scheme.background.b)
         {
             std::fprintf(stderr, "composition has no visible background\n");
+            return EXIT_FAILURE;
+        }
+    }
+
+    {
+        corehost_config config{};
+        const auto dark_theme = winrt::WindowsUdk::UI::Themes::VisualTheme::Dark;
+        const auto light_theme = winrt::WindowsUdk::UI::Themes::VisualTheme::Light;
+        config.color.mode = theme_mode::light;
+        if (window_app_calculations::resolved_dark(config, dark_theme))
+        {
+            std::fprintf(stderr, "fixed light mode followed system theme\n");
+            return EXIT_FAILURE;
+        }
+        config.color.mode = theme_mode::dark;
+        if (!window_app_calculations::resolved_dark(config, light_theme))
+        {
+            std::fprintf(stderr, "fixed dark mode followed system theme\n");
+            return EXIT_FAILURE;
+        }
+        config.color.mode = theme_mode::auto_mode;
+        if (!window_app_calculations::resolved_dark(config, dark_theme) ||
+            window_app_calculations::resolved_dark(config, light_theme))
+        {
+            std::fprintf(stderr, "auto theme resolution mismatch\n");
             return EXIT_FAILURE;
         }
     }

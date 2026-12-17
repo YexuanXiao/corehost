@@ -3,20 +3,20 @@
 #include "libconfig/config.hpp"
 #include "console_theme.hpp"
 #include "libd3d12ui/d3d12_window_renderer.hpp"
-#include "renderer_atlas_submit.hpp"
-#include "renderer_device_recovery.hpp"
 #include "renderer_glyph_cache.hpp"
 #include "renderer_quad_cache.hpp"
 #include "libuitext/text_engine.hpp"
 #include "libinterop/window_geometry.hpp"
+#include "utility/log.hpp"
 #include "win32/event.hpp"
 
 #include <Windows.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
+#include <utility>
 
 namespace corehost::window
 {
@@ -30,18 +30,18 @@ class renderer_presenter
     renderer_presenter(const renderer_presenter &) = delete;
     renderer_presenter &operator=(const renderer_presenter &) = delete;
 
-    d3d12ui::device_result initialize(HWND window, uitext::text_engine &text, const config::font_config &font,
-                                      const config::console_palette &palette)
+    d3d12ui::device_result initialize(HWND window, UINT dpi, uitext::text_engine &text,
+                                      const config::corehost_config &config, const config::console_palette &palette)
     {
-        const auto result = renderer_.initialize(window);
+        const auto result = renderer_.initialize(window, dpi);
         if (result != d3d12ui::device_result::success)
         {
             return result;
         }
-        renderer_device_recovery::apply_text_correction(renderer_, text, font);
+        apply_text_correction(text);
         palette_ = palette;
         apply_clear_color(palette);
-        return renderer_.render();
+        return result;
     }
 
     void set_transparent(bool transparent) noexcept
@@ -67,6 +67,22 @@ class renderer_presenter
         return renderer_.resize(size);
     }
 
+    d3d12ui::device_result configure_content(interop::window_extent client, interop::window_extent content,
+                                             unsigned bar_width)
+    {
+        return renderer_.configure_content(client, content, bar_width);
+    }
+
+    void update_composition(const d3d12ui::content_view_state &view, float thumb_y, bool scrollbar_visible) noexcept
+    {
+        renderer_.update_composition(view, thumb_y, scrollbar_visible);
+    }
+
+    d3d12ui::device_result render_overlay(bool track, interop::window_extent extent)
+    {
+        return renderer_.render_overlay(track, extent);
+    }
+
     [[nodiscard]] bool upload_image(std::uint32_t image_id, std::span<const std::uint8_t> rgba,
                                     interop::image_extent size)
     {
@@ -74,18 +90,13 @@ class renderer_presenter
     }
 
     d3d12ui::device_result present_base(renderer_glyph_cache &glyphs, const renderer_quad_cache &content,
-                                        const renderer_quad_cache &scrollbar, const renderer_quad_cache &cursor,
-                                        const std::optional<RECT> &dirty)
+                                        const renderer_quad_cache &scrollbar, const renderer_quad_cache &cursor)
     {
-        if (dirty)
-        {
-            renderer_.set_present_dirty_rect(*dirty);
-        }
         if (const auto result = renderer_.begin_frame(); result != d3d12ui::device_result::success)
         {
             return result;
         }
-        if (const auto result = renderer_atlas_submit::submit(renderer_, glyphs, content, scrollbar, cursor);
+        if (const auto result = submit_atlas(glyphs, content, scrollbar, cursor);
             result != d3d12ui::device_result::success)
         {
             return result;
@@ -93,12 +104,74 @@ class renderer_presenter
         return renderer_.render();
     }
 
-    [[nodiscard]] bool recover_device(HWND window, uitext::text_engine &text, renderer_glyph_cache &glyphs,
-                                      const config::font_config &font, const config::console_palette &palette,
+    d3d12ui::device_result present_content(renderer_glyph_cache &glyphs, const renderer_quad_cache &content,
+                                           const renderer_quad_cache &cursor,
+                                           std::span<const std::pair<UINT, UINT>> row_bands)
+    {
+        if (const auto result = renderer_.begin_frame(); result != d3d12ui::device_result::success)
+        {
+            return result;
+        }
+        static const renderer_quad_cache empty;
+        if (const auto result = submit_atlas(glyphs, content, empty, cursor); result != d3d12ui::device_result::success)
+        {
+            return result;
+        }
+        return renderer_.render_content(row_bands);
+    }
+
+    d3d12ui::device_result present_overlay(bool track, renderer_glyph_cache &glyphs, const renderer_quad_cache &sprite,
+                                           interop::window_extent extent)
+    {
+        if (const auto result = renderer_.begin_frame(); result != d3d12ui::device_result::success)
+        {
+            return result;
+        }
+        static const renderer_quad_cache empty;
+        if (const auto result = submit_atlas(glyphs, empty, sprite, empty); result != d3d12ui::device_result::success)
+        {
+            return result;
+        }
+        return renderer_.render_overlay(track, extent);
+    }
+
+    [[nodiscard]] bool recover_device(HWND window, UINT dpi, uitext::text_engine &text, renderer_glyph_cache &glyphs,
+                                      const config::corehost_config &config, const config::console_palette &palette,
                                       win32::event_view stop_event)
     {
-        return renderer_device_recovery::recover_renderer(renderer_, window, text, glyphs, font, palette, transparent_,
-                                                          full_redraw_, stop_event);
+        static constexpr std::array<DWORD, 4> retry_delays{0, 500, 2000, 8000};
+        for (const auto delay : retry_delays)
+        {
+            if (delay != 0)
+            {
+                const auto wait = win32::wait_one(stop_event, delay);
+                if (wait.signaled() || wait.abandoned())
+                {
+                    return false;
+                }
+            }
+
+            LOG2("device lost recovery attempt delay=%u", static_cast<unsigned>(delay));
+            renderer_.reset();
+            const auto init_result = renderer_.initialize(window, dpi);
+            if (init_result != d3d12ui::device_result::success)
+            {
+                LOG2("device lost recovery failed delay=%u result=%u", static_cast<unsigned>(delay),
+                     static_cast<unsigned>(init_result));
+                continue;
+            }
+            apply_text_correction(text);
+            const auto &clear = palette.default_background;
+            renderer_.set_clear_color(static_cast<interop::render>(clear.r) / 255.0f,
+                                      static_cast<interop::render>(clear.g) / 255.0f,
+                                      static_cast<interop::render>(clear.b) / 255.0f, transparent_ ? 0.0f : 1.0f);
+            glyphs.reset();
+            glyphs.mark_dirty();
+            full_redraw_ = true;
+            LOG2("device lost recovery succeeded delay=%u", static_cast<unsigned>(delay));
+            return true;
+        }
+        return false;
     }
 
     [[nodiscard]] bool take_full_redraw() noexcept
@@ -124,6 +197,52 @@ class renderer_presenter
     }
 
   private:
+    void apply_text_correction(uitext::text_engine &text)
+    {
+        renderer_.set_text_correction(text.grayscale_enhanced_contrast(), text.gamma_ratios());
+    }
+
+    d3d12ui::device_result submit_atlas(renderer_glyph_cache &glyphs, const renderer_quad_cache &content,
+                                        const renderer_quad_cache &scrollbar, const renderer_quad_cache &cursor)
+    {
+        if (glyphs.atlas_dirty())
+        {
+            if (const auto result = renderer_.set_text_texture(
+                    glyphs.atlas_pixels(), interop::texture_extent{glyphs.atlas_size(), glyphs.atlas_size()});
+                result != d3d12ui::device_result::success)
+            {
+                return result;
+            }
+            glyphs.clear_atlas_dirty();
+        }
+
+        constexpr auto layer_count = d3d12ui::d3d12_window_renderer::quad_layer_count;
+        const std::array<std::span<const renderer_quad_cache::text_quad>, layer_count> text_layers{
+            content.text_quads(), scrollbar.text_quads(), cursor.text_quads()};
+        const std::array<std::span<const renderer_quad_cache::text_quad>, layer_count> color_layers{
+            content.color_quads(), scrollbar.color_quads(), cursor.color_quads()};
+        const std::array<std::span<const d3d12ui::image_quad>, layer_count> image_layers{
+            content.image_quads(), scrollbar.image_quads(), cursor.image_quads()};
+        renderer_.set_quad_layers(text_layers, color_layers, image_layers);
+
+        if (glyphs.color_atlas_dirty())
+        {
+            if (const auto result = renderer_.set_color_text_texture(
+                    glyphs.color_atlas_pixels(),
+                    interop::texture_extent{glyphs.color_atlas_size(), glyphs.color_atlas_size()});
+                result != d3d12ui::device_result::success)
+            {
+                return result;
+            }
+            glyphs.clear_color_atlas_dirty();
+        }
+
+        glyphs.prune_images(renderer_);
+        LOG2("image cache textures=%u quads=%u", static_cast<unsigned>(glyphs.image_count()),
+             static_cast<unsigned>(content.text_quads().size()));
+        return d3d12ui::device_result::success;
+    }
+
     void apply_clear_color(const config::console_palette &palette)
     {
         const auto &clear = palette.default_background;

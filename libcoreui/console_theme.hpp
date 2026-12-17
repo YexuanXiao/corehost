@@ -1,6 +1,7 @@
 #pragma once
 
 #include "libconfig/color_types.hpp"
+#include "libconfig/config.hpp"
 #include "libinterop/render_geometry.hpp"
 #include "libscreen/style.hpp"
 
@@ -9,6 +10,15 @@
 
 namespace corehost::window
 {
+
+[[nodiscard]] inline const config::color_scheme &select_color_scheme(const config::corehost_config &config,
+                                                                     bool dark) noexcept
+{
+    const auto &color = config.color;
+    return (color.mode == config::theme_mode::light || (color.mode == config::theme_mode::auto_mode && !dark))
+               ? color.light
+               : color.dark;
+}
 
 [[nodiscard]] inline config::console_color resolve_color(const screen::color &value,
                                                          const config::console_palette &palette,

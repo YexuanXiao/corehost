@@ -232,25 +232,15 @@ Unicode range assigned to that fallback family.
 
 Font size in DIP, bit-cast from a DWORD.
 
-## rendering_mode
+## lang_id
 
 - **Implemented**: Yes
-- **Value name**: `font.rendering_mode`
-- **Type**: enumeration (string)
-- **Allowed values**: `default`, `aliased`, `gdi_classic`, `gdi_natural`, `natural`, `natural_symmetric`, `outline`
-- **Default**: `default`
+- **Value name**: `font.lang_id`
+- **Type**: string
+- **Allowed values**: BCP-47 locale name, for example `en-US`
+- **Default**: empty
 
-DirectWrite rendering mode.
-
-## ligatures_enable
-
-- **Implemented**: Yes
-- **Value name**: `font.ligatures_enable`
-- **Type**: boolean
-- **Allowed values**: true / false
-- **Default**: false
-
-Enable font ligatures.
+Locale name passed to `IDWriteFactory6::CreateTextFormat` as `localeName`. Empty keeps the current DirectWrite default behavior.
 
 ## variation[.weight | .width | .italic | .slant | .optical_size]
 
@@ -274,16 +264,6 @@ Variable-font axis values for the normal style.
 
 Axis values for bold, italic and bold-italic.
 
-## antialias
-
-- **Implemented**: Yes
-- **Value name**: `font.antialias`
-- **Type**: enumeration (string)
-- **Allowed values**: `grayscale`, `cleartype`
-- **Default**: `grayscale`
-
-Glyph antialiasing mode.
-
 ## color_emoji_enable
 
 - **Implemented**: Yes
@@ -293,23 +273,6 @@ Glyph antialiasing mode.
 - **Default**: true
 
 Render color emoji glyphs.
-
-## turning
-
-- **Implemented**: Yes
-- **Value name**: `font.turning`
-- **Type**: enumeration (string)
-- **Allowed values**: `gamma_contrast`, `gamma`, `contrast`, `none`
-- **Default**: `gamma_contrast`
-
-Selects which grayscale correction is applied when drawing glyphs:
-
-| Value | Gamma correction | Contrast enhancement |
-|---|---|---|
-| `gamma_contrast` | yes | yes |
-| `gamma` | yes | no |
-| `contrast` | no | yes |
-| `none` | no | no |
 
 ---
 

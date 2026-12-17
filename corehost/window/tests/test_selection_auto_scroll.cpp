@@ -18,11 +18,9 @@ void check(bool condition, const char *what)
     }
 }
 
-selection_auto_scroll_direction at(int y, int height, float cell_height, std::uint32_t edge_rows)
+selection_auto_scroll_direction at(float y, float height, float cell_height, std::uint32_t edge_rows)
 {
-    return corehost::window::selection_auto_scroll_at(static_cast<corehost::interop::window_offset>(y),
-                                                      static_cast<corehost::interop::window_dimension>(height),
-                                                      cell_height, edge_rows);
+    return corehost::window::selection_auto_scroll_at(y, height, cell_height, edge_rows);
 }
 } // namespace
 

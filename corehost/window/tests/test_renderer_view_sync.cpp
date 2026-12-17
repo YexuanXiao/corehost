@@ -1,16 +1,22 @@
 // renderer_view.sync_from 的增量同步语义：
 // 全量/脏行复制、历史只追加、清历史重建、无变化时不报告变化。
 #include "console_state.hpp"
+#include "renderer_composition_state.hpp"
+#include "renderer_row_cache.hpp"
 #include "renderer_view.hpp"
 #include "screen_buffer.hpp"
 
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 
 namespace
 {
 using corehost::console::console_state;
 using corehost::screen::screen_buffer;
+using corehost::window::renderer_composition_state;
+using corehost::window::renderer_row_cache;
 using corehost::window::renderer_sync_input;
 using corehost::window::renderer_view;
 
@@ -25,14 +31,17 @@ void check(bool condition, const char *what)
     }
 }
 
-bool sync(renderer_view &view, screen_buffer &screen, console_state &state, bool force_full, bool cleared = false)
+bool sync(renderer_view &view, screen_buffer &screen, console_state &state, bool force_full, bool cleared = false,
+          std::size_t scrolled_rows = 0, UINT dpi = 96)
 {
     renderer_sync_input input;
     input.screen = &screen;
     input.state = &state;
     input.force_full = force_full;
+    input.scrolled_rows = scrolled_rows;
     input.scrollback_cleared = cleared;
     input.focused = true;
+    input.dpi = dpi;
     const bool changed = view.sync_from(input);
     screen.clear_damage();
     return changed;
@@ -51,45 +60,56 @@ int main()
     (void)screen.write_scalar(0, 0, u'A', style);
     check(sync(view, screen, state, true), "first sync reports change");
     check(view.buffer().at(0, 0).primary() == u'A', "first sync copies row 0");
-    check(view.dirty_full, "first sync is full");
+    check(view.dirty_full(), "first sync is full");
 
     // 2) 只有一行变脏时只复制该行，且不破坏其他行。
     (void)screen.write_scalar(1, 1, u'B', style);
     check(sync(view, screen, state, false), "damaged sync reports change");
-    check(!view.dirty_full, "damaged sync is not full");
-    check(view.dirty_rows.size() == 1 && view.dirty_rows[0] == 1, "damaged sync reports row 1");
+    check(!view.dirty_full(), "damaged sync is not full");
+    check(view.dirty_rows().size() == 1 && view.dirty_rows()[0] == 1, "damaged sync reports row 1");
     check(view.buffer().at(1, 1).primary() == u'B', "damaged sync copies row 1");
     check(view.buffer().at(0, 0).primary() == u'A', "damaged sync keeps row 0");
 
     // 3) 没有任何变化时不报告变化。
     check(!sync(view, screen, state, false), "idle sync reports no change");
 
+    // 3b) UI 提供的 DPI 变化本身必须报告变化，且只存一份 DPI。
+    check(sync(view, screen, state, false, false, 0, 120), "dpi change reports change");
+    check(view.dpi() == 120, "sync stores UI dpi");
+    check(!sync(view, screen, state, false, false, 0, 120), "same dpi reports no change");
+
+    // 3c) IME composition is owned by its own state object and changed
+    // detection is driven by the UI generation, not string comparison.
+    renderer_composition_state composition;
+    composition.update_on_input(u"ni", 1);
+    check(composition.changed(), "composition generation change reports change");
+    check(composition.text() == u"ni" && composition.active(), "composition content is copied on generation change");
+    check(composition.columns() == 2, "composition column extent matches grapheme cells");
+    composition.commit();
+    check(!composition.changed(), "same composition generation reports no change");
+    composition.update_on_input({}, 2);
+    check(composition.changed() && !composition.active(), "composition clear reports change");
+    check(composition.columns() == 0, "composition clear resets column extent");
+    composition.update_on_input(u"e\u0301", 3);
+    check(composition.columns() == 2, "combining grapheme is measured as one ambiguous-wide cluster");
+    composition.update_on_input(u"\u4E2D", 4);
+    check(composition.columns() == 2, "wide grapheme uses two composition columns");
+
     // 4) 光标单独移动也必须报告变化，即使没有脏行。
     screen.set_cursor_position(3, 1);
     check(sync(view, screen, state, false), "cursor-only sync reports change");
-    check(view.dirty_rows.empty(), "cursor-only sync has no dirty rows");
+    check(view.dirty_rows().empty(), "cursor-only sync has no dirty rows");
     check(view.cursor_position().x == 3 && view.cursor_position().y == 1, "cursor-only sync copies position");
 
     // 5) 滚动后整屏复制，历史按增量追加且与源一致。
     screen.scroll_up(1, style);
-    check(sync(view, screen, state, true), "scroll sync reports change");
-    check(view.dirty_full, "scroll sync is full");
+    check(sync(view, screen, state, true, false, 1), "scroll sync reports change");
+    check(view.dirty_full(), "scroll sync is full");
+    check(!view.dirty_virtual_full(), "scroll virtual dirty is incremental");
+    check(!view.dirty_virtual_rows().empty(), "scroll reports dirty virtual rows");
     check(view.history_size() == screen.history_size(), "scroll sync appends history");
     // 上滚一行后，原来第 1 行（'B'）落到第 0 行。
     check(view.buffer().at(1, 0).primary() == u'B', "scroll sync moves content up");
-
-    // Partial-scroll extra row must be blank when it is past the source end,
-    // not a stale row from a previous frame.
-    {
-        std::vector<corehost::screen::row_block> scrolled(3);
-        for (auto &row : scrolled)
-        {
-            row.cells.assign(4, corehost::screen::cell::scalar(u'X'));
-        }
-        corehost::screen::style_table styles;
-        view.copy_scrolled_rows(0, scrolled, styles, 1);
-        check(scrolled.back().cells[0].is_blank(), "partial scroll extra row is blank");
-    }
 
     // 6) 源历史被清空 → 镜像历史重建。
     screen.clear_history();
@@ -101,6 +121,96 @@ int main()
     state.output.title_changed = true;
     check(!sync(view, screen, state, false), "title does not dirty renderer view");
     check(state.output.title_changed, "title flag is left for the UI thread");
+
+    // 7b) 渲染器通过行版本/历史计数读取，不能消耗任何源状态标志。
+    {
+        screen_buffer flag_screen{corehost::interop::cell_extent{4, 2}, 8};
+        console_state flag_state{4, 2};
+        renderer_view flag_view{corehost::interop::cell_extent{4, 2}};
+        const auto flag_style = flag_state.default_style;
+        (void)flag_screen.write_scalar(0, 0, u'X', flag_style);
+        flag_state.output.alternate_changed = true;
+
+        renderer_sync_input input;
+        input.screen = &flag_screen;
+        input.state = &flag_state;
+        input.force_full = true;
+        input.dpi = 96;
+        check(flag_view.sync_from(input), "flag sync reports initial change");
+        check(flag_screen.has_damage(), "renderer must not clear source damage");
+        check(flag_screen.row_damaged(0), "renderer must not clear source row damage");
+        check(flag_state.output.alternate_changed, "renderer must not consume output flags");
+
+        (void)flag_screen.write_scalar(1, 1, u'Y', flag_style);
+        input.force_full = false;
+        check(flag_view.sync_from(input), "revision detects a new row without flags");
+        check(flag_view.buffer().at(1, 1).primary() == u'Y', "revision copy updates the row");
+        check(flag_screen.has_damage() && flag_screen.row_damaged(1), "renderer still leaves source damage untouched");
+    }
+
+    // 7c) 历史达到上限后前端裁剪只做增量对齐，并按新版本刷新虚拟行。
+    {
+        screen_buffer limit_screen{corehost::interop::cell_extent{4, 2}, 2};
+        console_state limit_state{4, 2};
+        renderer_view limit_view{corehost::interop::cell_extent{4, 2}};
+        const auto limit_style = limit_state.default_style;
+        (void)limit_screen.write_scalar(0, 0, u'A', limit_style);
+        (void)limit_screen.write_scalar(0, 1, u'B', limit_style);
+        check(sync(limit_view, limit_screen, limit_state, true), "limited history initial sync");
+        limit_screen.scroll_up(1, limit_style);
+        (void)limit_screen.write_scalar(0, 1, u'C', limit_style);
+        check(sync(limit_view, limit_screen, limit_state, false), "limited history first scroll");
+        limit_screen.scroll_up(1, limit_style);
+        (void)limit_screen.write_scalar(0, 1, u'D', limit_style);
+        check(sync(limit_view, limit_screen, limit_state, false), "limited history second scroll");
+        limit_screen.scroll_up(1, limit_style);
+        check(sync(limit_view, limit_screen, limit_state, false), "history trim at limit reports change");
+        check(limit_view.history_size() == 2, "history trim keeps the source history size");
+        check(limit_view.buffer().history_line(0)[0].primary() == u'B', "history front follows the trim");
+        check(limit_view.buffer().history_line(1)[0].primary() == u'C', "history tail follows the trim");
+        check(!limit_view.dirty_virtual_full(), "history trim uses slot remap instead of full virtual rebuild");
+        check(limit_view.history_trimmed_this_sync() == 1, "history trim delta is available for slot remap");
+    }
+
+    // 8) Ring slot mapping: slot = virtual_row % W, rotated by window_top % W.
+    {
+        screen_buffer ring_screen{corehost::interop::cell_extent{4, 2}, 8};
+        console_state ring_state{4, 2};
+        renderer_view ring_view{corehost::interop::cell_extent{4, 2}};
+        const auto ring_style = ring_state.default_style;
+        (void)ring_screen.write_scalar(0, 0, u'A', ring_style);
+        (void)ring_screen.write_scalar(0, 1, u'B', ring_style);
+        check(sync(ring_view, ring_screen, ring_state, true), "ring sync reports change");
+        renderer_row_cache ring_cache;
+        ring_cache.reset(4, 2);
+        ring_cache.update_on_frame(ring_view, 1, 2, 0, 2);
+        check(ring_cache.cell_at(0, 1).primary() == u'B', "rotated ring slot must map to its virtual row");
+        check(ring_cache.cell_at(0, 0).is_blank(), "rotated ring tail must be blank past history");
+    }
+
+    // 9) The retained row cache keeps each screen buffer row_block's local
+    // grapheme store; cluster refs from different rows must not be flattened.
+    {
+        screen_buffer cluster_screen{corehost::interop::cell_extent{4, 2}, 8};
+        console_state cluster_state{4, 2};
+        renderer_view cluster_view{corehost::interop::cell_extent{4, 2}};
+        const auto cluster_style = cluster_state.default_style;
+        const std::u16string_view first{u"e\u0301"};
+        const std::u16string_view second{u"a\u0300"};
+        (void)cluster_screen.write_cluster(0, 0, first, cluster_style);
+        (void)cluster_screen.write_cluster(0, 1, second, cluster_style);
+        check(sync(cluster_view, cluster_screen, cluster_state, true), "cluster row sync reports change");
+
+        renderer_row_cache cache;
+        cache.reset(4, 2);
+        cache.update_on_frame(cluster_view, 0, 2, 0, 2);
+        const auto first_span = cache.cluster_of(cache.cell_at(0, 0), 0);
+        const auto second_span = cache.cluster_of(cache.cell_at(0, 1), 1);
+        check(std::u16string_view{first_span.data(), first_span.size()} == first,
+              "row cache keeps first row's local cluster");
+        check(std::u16string_view{second_span.data(), second_span.size()} == second,
+              "row cache keeps second row's local cluster");
+    }
 
     if (failures != 0)
     {

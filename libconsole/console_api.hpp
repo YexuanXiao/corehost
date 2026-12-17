@@ -2545,14 +2545,17 @@ class console_api
         {
             for (std::size_t y = clipped_rect.y; y < row_end; ++y)
             {
-                (void)read_console_output_row(out, y, region, width, clipped_rect);
+                read_console_output_row(out, y, region, width, clipped_rect);
             }
         }
         else
         {
             for (std::size_t y = clipped_rect.y; y < row_end; ++y)
             {
-                auto *row = read_console_output_row(out, y, region, width, clipped_rect);
+                const auto row_offset = static_cast<std::size_t>(
+                    (static_cast<std::int64_t>(y) - region.Top) * static_cast<std::int64_t>(width) +
+                    (static_cast<std::int64_t>(clipped_rect.x) - region.Left));
+                auto *row = out + row_offset;
                 for (std::size_t x = clipped_rect.x; x < static_cast<std::size_t>(clipped_rect.x) + clipped_rect.width;
                      ++x)
                 {
@@ -2736,9 +2739,8 @@ class console_api
         return buffer_.read_char_info_abi(area, output);
     }
 
-    [[nodiscard]] interop::win32::char_info *read_console_output_row(interop::win32::char_info *out, std::size_t y,
-                                                                     const SMALL_RECT &region, std::int32_t width,
-                                                                     interop::cell_rect clipped) noexcept
+    void read_console_output_row(interop::win32::char_info *out, std::size_t y, const SMALL_RECT &region,
+                                 std::int32_t width, interop::cell_rect clipped) noexcept
     {
         const auto row_offset =
             static_cast<std::size_t>((static_cast<std::int64_t>(y) - region.Top) * static_cast<std::int64_t>(width) +
@@ -2746,7 +2748,6 @@ class console_api
         auto *row = out + row_offset;
         (void)buffer_.read_char_info_abi(interop::cell_rect{clipped.x, interop::to_row_count(y), clipped.width, 1},
                                          std::span<interop::win32::char_info>{row, clipped.width});
-        return row;
     }
 
     // 把 WriteConsole 的文本按 VT 解释进 screen/state。终端查询的回应写回输入队列，

@@ -106,24 +106,6 @@ enum class hyperlink_open_policy : std::uint8_t
     deny,
 };
 
-enum class font_turning : std::uint8_t
-{
-    gamma_contrast,
-    gamma,
-    contrast,
-    none,
-};
-
-inline constexpr bool font_turning_gamma(font_turning mode) noexcept
-{
-    return mode == font_turning::gamma_contrast || mode == font_turning::gamma;
-}
-
-inline constexpr bool font_turning_contrast(font_turning mode) noexcept
-{
-    return mode == font_turning::gamma_contrast || mode == font_turning::contrast;
-}
-
 enum class colorspace_mode : std::uint8_t
 {
     srgb,
@@ -194,20 +176,16 @@ struct cursor_config
     bool blink{true};
 };
 
-// 对齐：font_fallback_list(8) → array<font_axis,5>(4) → float(4) →
-// font_rendering_mode(4) → 枚举(1) → bool(1)。
+// 对齐：font_fallback_list(8) → u16string(8) → array<font_axis,5>(4) → float(4) → bool(1)。
 struct font_config
 {
     font_fallback_list family_fallback_list{default_font_fallbacks()};
+    std::u16string lang_id{};
     std::array<font_axis, 5> variation{default_font_variation()};
     std::array<font_axis, 5> variation_bold{default_font_variation_bold()};
     std::array<font_axis, 5> variation_italic{default_font_variation_italic()};
     std::array<font_axis, 5> variation_bold_italic{default_font_variation_bold_italic()};
     interop::dip size{16.0f};
-    font_rendering_mode rendering_mode{default_rendering_mode};
-    font_turning turning{font_turning::gamma_contrast};
-    font_anti_alias anti_alias{font_anti_alias::grayscale};
-    bool ligatures{};
     bool color_emoji{true};
 };
 
@@ -270,22 +248,6 @@ struct clipboard_config
 };
 
 static_assert(sizeof(clipboard_config) == 12);
-
-inline bool clipboard_read_allowed(const clipboard_config &config) noexcept
-{
-    return config.read_policy == clipboard_policy::allow;
-}
-
-inline bool clipboard_write_allowed(const clipboard_config &config) noexcept
-{
-    return config.write_policy == clipboard_policy::allow;
-}
-
-inline bool clipboard_paste_fits(const clipboard_config &config, std::uint32_t bytes, std::uint32_t cells) noexcept
-{
-    const auto limit = config.paste_max_size == 0 ? cells * sizeof(char16_t) : config.paste_max_size;
-    return bytes <= limit;
-}
 
 // 全部 1 字节对齐成员。
 struct hyperlink_config
@@ -469,5 +431,38 @@ struct corehost_config
     progress_config progress;
     graphics_config graphics;
 };
+
+[[nodiscard]] constexpr bool keeps_window_on_client_exit(const corehost_config &config, bool abnormal_exit,
+                                                         bool has_read_input) noexcept
+{
+    const auto policy = config.window_behavior.exit_policy;
+    return has_flag(policy, client_exit_policy::open_always) ||
+           (abnormal_exit && has_flag(policy, client_exit_policy::open_on_error)) ||
+           (has_read_input && has_flag(policy, client_exit_policy::open_on_readed_input));
+}
+
+[[nodiscard]] constexpr bool may_keep_window_on_client_exit(const corehost_config &config) noexcept
+{
+    const auto policy = config.window_behavior.exit_policy;
+    return has_flag(policy, client_exit_policy::open_always) || has_flag(policy, client_exit_policy::open_on_error) ||
+           has_flag(policy, client_exit_policy::open_on_readed_input);
+}
+
+inline bool clipboard_read_allowed(const corehost_config &config) noexcept
+{
+    return config.clipboard.read_policy == clipboard_policy::allow;
+}
+
+inline bool clipboard_write_allowed(const corehost_config &config) noexcept
+{
+    return config.clipboard.write_policy == clipboard_policy::allow;
+}
+
+inline bool clipboard_paste_fits(const corehost_config &config, std::uint32_t bytes, std::uint32_t cells) noexcept
+{
+    const auto limit =
+        config.clipboard.paste_max_size == 0 ? cells * sizeof(char16_t) : config.clipboard.paste_max_size;
+    return bytes <= limit;
+}
 
 } // namespace corehost::config

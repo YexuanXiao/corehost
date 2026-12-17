@@ -5,29 +5,6 @@
 
 namespace corehost::config
 {
-inline constexpr bool default_contrast = true;
-inline constexpr bool default_alpha_correction = true;
-
-enum class font_anti_alias : std::uint8_t
-{
-    grayscale,
-    cleartype,
-};
-
-// ABI-compatible with DWRITE_RENDERING_MODE. Use std::bit_cast at the DWrite boundary.
-enum class font_rendering_mode : int
-{
-    default_mode = 0,
-    aliased = 1,
-    gdi_classic = 2,
-    gdi_natural = 3,
-    natural = 4,
-    natural_symmetric = 5,
-    outline = 6,
-};
-
-inline constexpr font_rendering_mode default_rendering_mode = font_rendering_mode::default_mode;
-
 struct font_axis
 {
     std::uint32_t tag{};

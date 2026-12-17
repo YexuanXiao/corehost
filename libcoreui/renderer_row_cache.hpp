@@ -1,19 +1,19 @@
 #pragma once
 
-#include "renderer_row_applier.hpp"
 #include "renderer_view.hpp"
 #include "libscreen/screen_buffer.hpp"
 
-#include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace corehost::window
 {
-// Owns the worker's persistent cell grid and the row snapshots used by the
-// renderer. Keeping copy/apply operations here prevents the worker from
-// knowing about row blocks, grapheme remapping or dirty-row bookkeeping.
+// Owns the renderer's retained screen rows. Each slot keeps the screen buffer's
+// own row_block (cells, row state and row-local grapheme store), so the renderer
+// never flattens or re-owns grapheme storage.
 class renderer_row_cache
 {
   public:
@@ -21,57 +21,29 @@ class renderer_row_cache
     renderer_row_cache(const renderer_row_cache &) = delete;
     renderer_row_cache &operator=(const renderer_row_cache &) = delete;
 
-    void reset(std::size_t columns, std::size_t rows)
+    void reset(interop::column_count columns, interop::row_count rows)
     {
-        columns_ = columns;
-        cell_state_.assign(columns * (rows + 1), screen::cell{});
-        updates_.clear();
-        scroll_rows_.clear();
-        styles_ = {};
-        graphemes_.clear();
-        dirty_rows_.clear();
-        dirty_full_ = true;
-    }
-
-    void prepare_scrolled_rows(renderer_view &view, std::size_t whole, std::size_t extra_rows)
-    {
-        view.copy_scrolled_rows(whole, scroll_rows_, styles_, extra_rows);
-    }
-
-    void apply_prepared_scrolled_rows(std::size_t columns, std::size_t rows)
-    {
-        detail::apply_scrolled_rows(cell_state_, columns, rows, scroll_rows_, graphemes_);
-    }
-
-    bool prepare_updates(renderer_view &view)
-    {
-        (void)view.copy_updates(updates_, styles_, view.dirty_full);
-        dirty_full_ = view.dirty_full;
-        dirty_rows_.assign(view.dirty_rows.begin(), view.dirty_rows.end());
-        return dirty_full_ || !dirty_rows_.empty();
-    }
-    void apply_prepared_updates(std::size_t columns, std::size_t rows)
-    {
-        detail::apply_row_updates(cell_state_, columns, rows, updates_, dirty_rows_, dirty_full_, graphemes_);
-    }
-
-    [[nodiscard]] std::size_t row_nonspace(std::size_t columns, std::size_t y) const noexcept
-    {
-        std::size_t count = 0;
-        for (std::size_t x = 0; x < columns; ++x)
+        rows_.resize(rows);
+        for (auto &row : rows_)
         {
-            const auto &value = cell_at(x, y, columns);
-            if (value.primary() != 0 && value.primary() != u' ')
-            {
-                ++count;
-            }
+            row.cells.assign(columns, screen::cell{});
+            row.state = {};
+            row.graphemes.clear();
         }
-        return count;
+        styles_ = {};
     }
 
-    [[nodiscard]] const screen::cell &cell_at(std::size_t x, std::size_t y, std::size_t columns) const noexcept
+    void update_on_frame(const renderer_view &view, interop::virtual_row_index window_top, interop::row_count rows,
+                         interop::row_count slot_begin, interop::row_count slot_end, interop::row_count slot_shift = 0)
     {
-        return cell_state_[y * columns + x];
+        copy_ring_row_range(view, window_top, rows, slot_begin, slot_end, slot_shift);
+    }
+
+    [[nodiscard]] const screen::cell &cell_at(interop::column_count x, interop::row_count y) const noexcept
+    {
+        assert(y < rows_.size());
+        assert(x < rows_[y].cells.size());
+        return rows_[y].cells[x];
     }
 
     [[nodiscard]] const screen::text_style &style_of(const screen::cell &value) const noexcept
@@ -79,18 +51,21 @@ class renderer_row_cache
         return styles_.at(value.style());
     }
 
-    [[nodiscard]] std::span<const char16_t> cluster_of(const screen::cell &value) const noexcept
+    [[nodiscard]] std::span<const char16_t> cluster_of(const screen::cell &value, interop::row_count y) const noexcept
     {
+        assert(y < rows_.size());
         if (!value.has_cluster())
         {
             return {};
         }
-        return graphemes_.view(screen::grapheme_store::ref{value.offset(), value.length()});
+        return rows_[y].graphemes.view(screen::grapheme_store::ref{value.offset(), value.length()});
     }
 
-    [[nodiscard]] std::span<const screen::cell> cells() const noexcept
+    [[nodiscard]] std::u16string_view text_of(interop::column_count x, interop::row_count y) const noexcept
     {
-        return cell_state_;
+        assert(y < rows_.size());
+        assert(x < rows_[y].cells.size());
+        return rows_[y].text_of(x);
     }
 
     [[nodiscard]] const screen::style_table &styles() const noexcept
@@ -98,51 +73,49 @@ class renderer_row_cache
         return styles_;
     }
 
-    [[nodiscard]] bool dirty_full() const noexcept
+  private:
+    void copy_ring_row(const renderer_view &view, interop::virtual_row_index window_top, interop::row_count row_count,
+                       interop::row_count slot, screen::row_block &row, interop::row_count slot_shift)
     {
-        return dirty_full_;
-    }
-
-    [[nodiscard]] std::span<const interop::row_count> dirty_rows() const noexcept
-    {
-        return dirty_rows_;
-    }
-
-    void mark_rows_dirty(std::span<const interop::row_count> rows)
-    {
-        for (const auto y : rows)
+        assert(row_count != 0 && slot < row_count);
+        const auto &screen = view.buffer();
+        const auto start_slot = (window_top % row_count + slot_shift % row_count) % row_count;
+        const auto virtual_y = window_top + ((slot + row_count - start_slot) % row_count);
+        const auto history = static_cast<interop::history_row_count>(screen.history_size());
+        if (virtual_y < history)
         {
-            if (std::find(dirty_rows_.begin(), dirty_rows_.end(), y) == dirty_rows_.end())
-            {
-                dirty_rows_.push_back(y);
-            }
+            row = screen.copy_history_row(virtual_y);
+            return;
+        }
+        const auto screen_y = virtual_y - history;
+        if (screen_y < screen.height())
+        {
+            row = screen.block(screen_y);
+            return;
+        }
+        row.cells.assign(screen.width(), screen::cell{});
+        row.state = {};
+        row.graphemes.clear();
+    }
+
+    void copy_ring_row_range(const renderer_view &view, interop::virtual_row_index window_top,
+                             interop::row_count row_count, interop::row_count slot_begin, interop::row_count slot_end,
+                             interop::row_count slot_shift)
+    {
+        assert(slot_begin <= slot_end && slot_end <= row_count);
+        const auto &screen = view.buffer();
+        styles_ = screen.styles();
+        if (rows_.size() != row_count)
+        {
+            rows_.resize(row_count);
+        }
+        for (interop::row_count slot = slot_begin; slot < slot_end; ++slot)
+        {
+            copy_ring_row(view, window_top, row_count, slot, rows_[slot], slot_shift);
         }
     }
 
-    void clear_dirty_rows() noexcept
-    {
-        dirty_rows_.clear();
-        dirty_full_ = false;
-    }
-
-    [[nodiscard]] std::size_t scroll_row_count() const noexcept
-    {
-        return scroll_rows_.size();
-    }
-
-    [[nodiscard]] const screen::row_block &update_row(std::size_t y) const noexcept
-    {
-        return updates_[y];
-    }
-
-  private:
-    std::size_t columns_{};
-    std::vector<screen::cell> cell_state_;
-    std::vector<screen::row_block> updates_;
-    std::vector<screen::row_block> scroll_rows_;
+    std::vector<screen::row_block> rows_;
     screen::style_table styles_;
-    screen::grapheme_store graphemes_;
-    std::vector<interop::row_count> dirty_rows_;
-    bool dirty_full_{true};
 };
 } // namespace corehost::window

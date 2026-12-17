@@ -37,6 +37,9 @@ class input_payload_reader
             return std::span<const std::byte>{reinterpret_cast<const std::byte *>(message.body) + offset, local};
         }
 
+        // The prefix is already complete in the local io_msg body; the tail is
+        // filled by IOCTL_READ_INPUT. Keep resize+memcpy here: this is partial
+        // initialization, not copying a complete range into the vector.
         buffer_.resize(total - offset);
         std::memcpy(buffer_.data(), message.body + offset, local);
         read_input(server_, message.descriptor.Identifier, static_cast<ULONG>(offset + local),

@@ -3,6 +3,8 @@
 #include "libuitext/cell_atlas.hpp"
 #include "libuitext/color_cell_atlas.hpp"
 #include "libuitext/text_engine.hpp"
+#include "libinterop/cell_geometry.hpp"
+#include "libinterop/render_geometry.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -35,7 +37,7 @@ class renderer_glyph_cache
         visible_images_.clear();
     }
 
-    void set_shared_capacity(std::size_t cells) noexcept
+    void set_shared_capacity(interop::cell_count cells) noexcept
     {
         atlas_.set_shared_capacity(cells);
     }
@@ -115,26 +117,29 @@ class renderer_glyph_cache
         image_generations_.clear();
     }
 
-    [[nodiscard]] const uitext::atlas_region *find_glyph(char16_t scalar)
+    [[nodiscard]] const uitext::atlas_region *find_glyph(char16_t scalar,
+                                                         uitext::font_style style = uitext::font_style::regular)
     {
-        return atlas_.find_or_add(scalar);
+        return atlas_.find_or_add(scalar, style);
     }
 
-    [[nodiscard]] const uitext::atlas_region *find_transient(std::u16string_view text, bool bold)
+    [[nodiscard]] const uitext::atlas_region *find_transient(std::u16string_view text, uitext::font_style style)
     {
-        return atlas_.find_or_add_transient(text, bold);
+        return atlas_.find_or_add_transient(text, style);
     }
 
-    [[nodiscard]] bool find_transient_runs(std::u16string_view text, bool bold, std::vector<uitext::atlas_region> &out,
+    [[nodiscard]] bool find_transient_runs(std::u16string_view text, uitext::font_style style,
+                                           std::vector<uitext::atlas_region> &out,
                                            std::span<const uitext::text_color_span> colors = {})
     {
-        return atlas_.find_or_add_transient_runs(text, bold, out, colors);
+        return atlas_.find_or_add_transient_runs(text, style, out, colors);
     }
 
-    [[nodiscard]] bool find_row_runs(std::u16string_view text, bool bold, std::vector<uitext::atlas_region> &out,
+    [[nodiscard]] bool find_row_runs(std::u16string_view text, uitext::font_style style,
+                                     std::vector<uitext::atlas_region> &out,
                                      std::span<const uitext::text_color_span> colors = {})
     {
-        return atlas_.find_or_add_row_runs(text, bold, out, colors);
+        return atlas_.find_or_add_row_runs(text, style, out, colors);
     }
 
     void release_row_runs(std::span<const uitext::atlas_region> regions) noexcept
@@ -148,9 +153,10 @@ class renderer_glyph_cache
         return atlas_.find_or_add_mask(key, width, height, alpha);
     }
 
-    [[nodiscard]] std::span<const uitext::color_atlas_region> find_color(std::u16string_view text)
+    [[nodiscard]] std::span<const uitext::color_atlas_region> find_color(
+        std::u16string_view text, std::span<const uitext::text_color_span> colors, std::uint32_t foreground)
     {
-        return color_atlas_.find_or_add(text);
+        return color_atlas_.find_or_add(text, colors, foreground);
     }
 
     void mark_image_drawn(std::uint32_t image_id)
@@ -184,9 +190,9 @@ class renderer_glyph_cache
         image_generations_.insert_or_assign(image_id, generation);
     }
 
-    [[nodiscard]] std::size_t image_count() const noexcept
+    [[nodiscard]] interop::element_count image_count() const noexcept
     {
-        return image_generations_.size();
+        return static_cast<interop::element_count>(image_generations_.size());
     }
 
     // Removes GPU image textures that were not visible during the last frame.

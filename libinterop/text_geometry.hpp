@@ -9,6 +9,8 @@ namespace corehost::interop
 using atlas_dimension = std::uint16_t;
 using glyph_dimension = std::int16_t;
 using font_dimension = std::int16_t;
+using text_offset = std::uint32_t; // matches uitext color-span payloads
+using text_length = std::uint32_t;
 
 struct atlas_extent
 {

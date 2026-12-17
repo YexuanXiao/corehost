@@ -61,12 +61,12 @@ class console_session
 
     void complete_pending()
     {
-        (void)pump_.complete_pending();
+        pump_.complete_pending();
     }
 
     void cancel_pending_api()
     {
-        (void)pump_.cancel_pending_api();
+        pump_.cancel_pending_api();
     }
 
     [[nodiscard]] console_connection_ingress<Connection> &connection() noexcept

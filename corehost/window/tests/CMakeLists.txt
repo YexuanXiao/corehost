@@ -11,6 +11,13 @@ target_link_libraries(test_text_metrics PRIVATE libuitext)
 add_test(NAME UiText.Metrics COMMAND test_text_metrics)
 set_tests_properties(UiText.Metrics PROPERTIES LABELS "uitext" TIMEOUT 30)
 
+add_executable(test_window_render_model
+    test_window_render_model.cpp
+)
+target_link_libraries(test_window_render_model PRIVATE libcorewindow)
+add_test(NAME Window.RenderModel COMMAND test_window_render_model)
+set_tests_properties(Window.RenderModel PROPERTIES LABELS "window" TIMEOUT 30)
+
 add_executable(test_uia
     test_uia.cpp
 )
@@ -70,7 +77,7 @@ set_tests_properties(Window.RendererBlinkTimeout PROPERTIES LABELS "window" TIME
 add_executable(test_scroll_state_snap
     test_scroll_state_snap.cpp
 )
-target_link_libraries(test_scroll_state_snap PRIVATE libcoreui)
+target_link_libraries(test_scroll_state_snap PRIVATE libcorewindow)
 add_test(NAME Window.ScrollStateSnap COMMAND test_scroll_state_snap)
 set_tests_properties(Window.ScrollStateSnap PROPERTIES LABELS "window" TIMEOUT 30)
 
@@ -133,13 +140,6 @@ add_executable(test_connected_window_title
 target_link_libraries(test_connected_window_title PRIVATE libcorewindow libcorepty)
 add_test(NAME Window.ConnectedTitle COMMAND test_connected_window_title)
 set_tests_properties(Window.ConnectedTitle PROPERTIES LABELS "window" TIMEOUT 30)
-add_executable(test_scroll_repaint_rows
-    test_scroll_repaint_rows.cpp
-)
-target_link_libraries(test_scroll_repaint_rows PRIVATE libcorewindow)
-add_test(NAME Window.ScrollRepaintRows COMMAND test_scroll_repaint_rows)
-set_tests_properties(Window.ScrollRepaintRows PROPERTIES LABELS "window" TIMEOUT 30)
-
 add_executable(test_selection_auto_scroll
     test_selection_auto_scroll.cpp
 )

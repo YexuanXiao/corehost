@@ -378,31 +378,12 @@ inline corehost_config load_config_from_registry() noexcept
 
     read_fallbacks(source, defaults, config.font.family_fallback_list);
     source.float32(u"font.size", config.font.size);
-    source.enumeration(u"font.rendering_mode",
-                       std::array{std::pair{u"default"sv, font_rendering_mode::default_mode},
-                                  std::pair{u"aliased"sv, font_rendering_mode::aliased},
-                                  std::pair{u"gdi_classic"sv, font_rendering_mode::gdi_classic},
-                                  std::pair{u"gdi_natural"sv, font_rendering_mode::gdi_natural},
-                                  std::pair{u"natural"sv, font_rendering_mode::natural},
-                                  std::pair{u"natural_symmetric"sv, font_rendering_mode::natural_symmetric},
-                                  std::pair{u"outline"sv, font_rendering_mode::outline}},
-                       config.font.rendering_mode);
-    source.boolean(u"font.ligatures_enable", config.font.ligatures);
+    source.text(u"font.lang_id", config.font.lang_id);
+    source.boolean(u"font.color_emoji_enable", config.font.color_emoji);
     read_axes(source, u"font.variation", config.font.variation);
     read_axes(source, u"font.variation_bold", config.font.variation_bold);
     read_axes(source, u"font.variation_italic", config.font.variation_italic);
     read_axes(source, u"font.variation_bold_italic", config.font.variation_bold_italic);
-    source.enumeration(u"font.antialias",
-                       std::array{std::pair{u"grayscale"sv, font_anti_alias::grayscale},
-                                  std::pair{u"cleartype"sv, font_anti_alias::cleartype}},
-                       config.font.anti_alias);
-    source.boolean(u"font.color_emoji_enable", config.font.color_emoji);
-    source.enumeration(u"font.turning",
-                       std::array{std::pair{u"gamma_contrast"sv, font_turning::gamma_contrast},
-                                  std::pair{u"gamma"sv, font_turning::gamma},
-                                  std::pair{u"contrast"sv, font_turning::contrast},
-                                  std::pair{u"none"sv, font_turning::none}},
-                       config.font.turning);
 
     source.boolean(u"text.bold_is_bright", config.text.bold_is_bright);
     source.enumeration(u"text.underline_style",

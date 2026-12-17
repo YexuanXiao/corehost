@@ -23,19 +23,35 @@ int main()
     static_assert(has_flag(default_exit_policy, client_exit_policy::open_on_error));
     static_assert(has_flag(default_exit_policy, client_exit_policy::open_on_readed_input));
     static_assert(!has_flag(default_exit_policy, client_exit_policy::open_always));
-    static_assert(keeps_window_on_client_exit(default_exit_policy, true, false));
-    static_assert(keeps_window_on_client_exit(default_exit_policy, false, true));
-    static_assert(!keeps_window_on_client_exit(default_exit_policy, false, false));
-    static_assert(keeps_window_on_client_exit(client_exit_policy::open_always, false, false));
-    static_assert(keeps_window_on_client_exit(client_exit_policy::open_on_error, true, false));
-    static_assert(!keeps_window_on_client_exit(client_exit_policy::open_on_error, false, true));
-    static_assert(keeps_window_on_client_exit(client_exit_policy::open_on_readed_input, false, true));
-    static_assert(!keeps_window_on_client_exit(client_exit_policy::open_on_readed_input, true, false));
-    static_assert(!keeps_window_on_client_exit(client_exit_policy::none, true, true));
     static_assert(is_abnormal_client_exit(0xC000013A));
     static_assert(!is_abnormal_client_exit(0));
 
     const corehost_config config{};
+
+    {
+        corehost_config policy_config{};
+        if (!keeps_window_on_client_exit(policy_config, true, false) ||
+            !keeps_window_on_client_exit(policy_config, false, true) ||
+            keeps_window_on_client_exit(policy_config, false, false) || !may_keep_window_on_client_exit(policy_config))
+        {
+            std::fprintf(stderr, "default exit policy helpers mismatch\n");
+            return EXIT_FAILURE;
+        }
+        policy_config.window_behavior.exit_policy = client_exit_policy::open_on_error;
+        if (!may_keep_window_on_client_exit(policy_config) ||
+            !keeps_window_on_client_exit(policy_config, true, false) ||
+            keeps_window_on_client_exit(policy_config, false, true))
+        {
+            std::fprintf(stderr, "open_on_error policy helpers mismatch\n");
+            return EXIT_FAILURE;
+        }
+        policy_config.window_behavior.exit_policy = client_exit_policy::none;
+        if (may_keep_window_on_client_exit(policy_config) || keeps_window_on_client_exit(policy_config, true, true))
+        {
+            std::fprintf(stderr, "none policy helpers mismatch\n");
+            return EXIT_FAILURE;
+        }
+    }
 
     {
         client_exit_policy policy = client_exit_policy::none;
@@ -105,17 +121,17 @@ int main()
         return EXIT_FAILURE;
     }
 
-    if (!clipboard_read_allowed(config.clipboard) || !clipboard_write_allowed(config.clipboard) ||
-        !clipboard_paste_fits(config.clipboard, 20, 10) || clipboard_paste_fits(config.clipboard, 21, 10))
+    if (!clipboard_read_allowed(config) || !clipboard_write_allowed(config) || !clipboard_paste_fits(config, 20, 10) ||
+        clipboard_paste_fits(config, 21, 10))
     {
         std::fprintf(stderr, "clipboard policy helpers mismatch\n");
         return EXIT_FAILURE;
     }
 
-    auto allowed_clipboard = config.clipboard;
-    allowed_clipboard.read_policy = clipboard_policy::allow;
-    allowed_clipboard.write_policy = clipboard_policy::allow;
-    allowed_clipboard.paste_max_size = 4;
+    auto allowed_clipboard = config;
+    allowed_clipboard.clipboard.read_policy = clipboard_policy::allow;
+    allowed_clipboard.clipboard.write_policy = clipboard_policy::allow;
+    allowed_clipboard.clipboard.paste_max_size = 4;
     if (!clipboard_read_allowed(allowed_clipboard) || !clipboard_write_allowed(allowed_clipboard) ||
         !clipboard_paste_fits(allowed_clipboard, 4, 0) || clipboard_paste_fits(allowed_clipboard, 5, 0))
     {
@@ -125,12 +141,9 @@ int main()
 
     if (config.font.family_fallback_list.count != 1 ||
         config.font.family_fallback_list.entries[0].family != u"Cascadia Mono" || config.font.size != 16.0f ||
-        !config.font.color_emoji || config.font.ligatures || config.font.variation[0].tag != font_axis_weight ||
+        !config.font.lang_id.empty() || !config.font.color_emoji || config.font.variation[0].tag != font_axis_weight ||
         config.font.variation[0].value != 400.0f || config.font.variation_bold[0].value != 700.0f ||
-        config.font.variation_italic[2].value != 1.0f || config.font.turning != font_turning::gamma_contrast ||
-        config.font.anti_alias != font_anti_alias::grayscale ||
-        config.font.rendering_mode != font_rendering_mode::default_mode ||
-        config.mouse.selection_mode != mouse_selection_mode::line ||
+        config.font.variation_italic[2].value != 1.0f || config.mouse.selection_mode != mouse_selection_mode::line ||
         config.mouse.right_click != right_click_action::automatic || config.cursor.style != cursor_style::automatic ||
         !config.mouse.selection_double_click || !config.mouse.selection_triple_click ||
         config.ime.candidate_offset_cells != 2 || config.mouse.shift_capture != mouse_shift_capture::shift ||

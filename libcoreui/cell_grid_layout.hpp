@@ -25,8 +25,14 @@ class cell_grid_layout
         cell_grid_layout result;
         result.cell_width_ = advance > 0.0f ? advance : 1.0f;
         result.cell_height_ = line_height > 0.0f ? line_height : 1.0f;
-        result.columns_ = interop::to_column_count(static_cast<std::size_t>(content_width / result.cell_width_));
-        result.rows_ = interop::to_row_count(static_cast<std::size_t>(content_height / result.cell_height_));
+        const auto raw_columns = content_width / result.cell_width_;
+        const auto raw_rows = content_height / result.cell_height_;
+        assert(raw_columns >= 0.0f &&
+               raw_columns <= static_cast<interop::render>(std::numeric_limits<interop::column_count>::max()));
+        assert(raw_rows >= 0.0f &&
+               raw_rows <= static_cast<interop::render>(std::numeric_limits<interop::row_count>::max()));
+        result.columns_ = static_cast<interop::column_count>(raw_columns);
+        result.rows_ = static_cast<interop::row_count>(raw_rows);
         result.columns_ = std::max<interop::column_count>(1, result.columns_);
         result.rows_ = std::max<interop::row_count>(1, result.rows_);
         return result;
@@ -54,18 +60,19 @@ class cell_grid_layout
 
     [[nodiscard]] cell_coordinate cell_at(interop::render x, interop::render y) const noexcept
     {
-        const auto column = static_cast<std::size_t>(std::max(0.0f, x) / cell_width_);
-        const auto row = static_cast<std::size_t>(std::max(0.0f, y) / cell_height_);
-        return {static_cast<std::int32_t>(std::min<std::size_t>(column, static_cast<std::size_t>(columns_ - 1))),
-                static_cast<std::int32_t>(std::min<std::size_t>(row, static_cast<std::size_t>(rows_ - 1)))};
+        const auto column = static_cast<interop::column_count>(
+            std::min(std::max(0.0f, x) / cell_width_, static_cast<interop::render>(columns_ - 1)));
+        const auto row = static_cast<interop::row_count>(
+            std::min(std::max(0.0f, y) / cell_height_, static_cast<interop::render>(rows_ - 1)));
+        return {static_cast<std::int32_t>(column), static_cast<std::int32_t>(row)};
     }
 
-    [[nodiscard]] interop::render pixel_left(std::size_t x) const noexcept
+    [[nodiscard]] interop::render pixel_left(interop::column_count x) const noexcept
     {
         return static_cast<interop::render>(x) * cell_width_;
     }
 
-    [[nodiscard]] interop::render pixel_top(std::size_t y) const noexcept
+    [[nodiscard]] interop::render pixel_top(interop::row_count y) const noexcept
     {
         return static_cast<interop::render>(y) * cell_height_;
     }

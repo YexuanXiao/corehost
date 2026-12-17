@@ -294,7 +294,7 @@ void test_screen_buffer()
     check(screen.row(1).used_columns == 4, "wide write marks used columns");
 
     const cell wide = cell::scalar(u'Y', style0, cell_width::wide);
-    check(screen.write_cell(0, 1, wide), "direct wide write");
+    screen.write_cell(0, 1, wide);
     check(screen.at(1, 1).is_continuation(), "direct wide tail");
     (void)screen.write_scalar(0, 1, u'Z', style0);
     check(screen.at(0, 1).primary() == u'Z', "overwrite wide head");

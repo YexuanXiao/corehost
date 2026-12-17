@@ -44,14 +44,16 @@ int main()
     }
 
     kernel_ingress.feed_input(u"P");
-    if (!pump.complete_pending() || message.complete.IoStatus.Status != 0 ||
-        message.complete.IoStatus.Information != 1 || message.body[0] != 'P')
+    pump.complete_pending();
+    if (pump.pending() || message.complete.IoStatus.Status != 0 || message.complete.IoStatus.Information != 1 ||
+        message.body[0] != 'P')
     {
         std::fprintf(stderr, "frame pending completion failed\n");
         return EXIT_FAILURE;
     }
 
-    if (pump.complete_pending() || pump.pending())
+    pump.complete_pending();
+    if (pump.pending())
     {
         std::fprintf(stderr, "frame pending completed twice\n");
         return EXIT_FAILURE;
@@ -78,7 +80,8 @@ int main()
     kernel.input().push(corehost::consoleinput::input_event{
         corehost::consoleinput::key_event{u'\r'},
     });
-    if (!pump.complete_pending() || console_message.complete.IoStatus.Status != 0 ||
+    pump.complete_pending();
+    if (pump.pending() || console_message.complete.IoStatus.Status != 0 ||
         console_request->NumBytes != sizeof(char16_t) ||
         *reinterpret_cast<const char16_t *>(console_message.body + sizeof(CONSOLE_MSG_HEADER) +
                                             sizeof(CONSOLE_READCONSOLE_MSG)) != u'\r')
@@ -101,8 +104,8 @@ int main()
         reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cancel_message.body + sizeof(CONSOLE_MSG_HEADER));
     cancel_request->Unicode = TRUE;
     pump.handle(cancel_message, completion);
-    if (!pump.cancel_pending_api() ||
-        cancel_message.complete.IoStatus.Status != corehost::coreio::error::status_alerted)
+    pump.cancel_pending_api();
+    if (pump.pending() || cancel_message.complete.IoStatus.Status != corehost::coreio::error::status_alerted)
     {
         std::fprintf(stderr, "console pending cancel failed\n");
         return EXIT_FAILURE;
@@ -137,14 +140,10 @@ int main()
             std::fprintf(stderr, "drain regression: input should be readable\n");
             return EXIT_FAILURE;
         }
-        if (!pump.complete_pending())
-        {
-            std::fprintf(stderr, "drain regression: pending frame was not completed after draining\n");
-            return EXIT_FAILURE;
-        }
+        pump.complete_pending();
         if (pump.pending())
         {
-            std::fprintf(stderr, "drain regression: pump still pending\n");
+            std::fprintf(stderr, "drain regression: pending frame was not completed after draining\n");
             return EXIT_FAILURE;
         }
         if (drain_message.complete.IoStatus.Status != 0 || drain_message.complete.IoStatus.Information == 0)

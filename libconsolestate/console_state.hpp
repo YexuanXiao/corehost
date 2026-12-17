@@ -69,6 +69,8 @@ struct cursor_state
     bool blinking{true};
     // DECSCUSR 0 表示“恢复终端 profile 的默认光标”，不能折叠成 block/bar。
     bool default_shape{};
+
+    friend bool operator==(const cursor_state &, const cursor_state &) noexcept = default;
 };
 
 static_assert(sizeof(cursor_state) == 8);
@@ -104,6 +106,8 @@ struct selection_range
     interop::virtual_row_index caret_y{};
 
     [[nodiscard]] bool contains(interop::column_count x, interop::virtual_row_index y) const noexcept;
+
+    friend bool operator==(const selection_range &, const selection_range &) noexcept = default;
 };
 
 static_assert(sizeof(selection_range) == 16);

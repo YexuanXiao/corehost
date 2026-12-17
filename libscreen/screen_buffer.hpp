@@ -21,6 +21,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace corehost::screen
@@ -98,6 +99,24 @@ struct row_block
     cell_vector cells;
     row_state state;
     grapheme_store graphemes;
+    // Monotonic source-row revision. It is copied into renderer mirrors so a
+    // read-only pull can detect every row change without consuming damage
+    // flags.
+    std::uint64_t revision{};
+
+    // Row-owned text view for the cell at x: cluster cells resolve through the
+    // row grapheme store; scalar/blank cells expose the stored UTF-16 unit.
+    [[nodiscard]] std::u16string_view text_of(std::size_t x) const noexcept
+    {
+        assert(x < cells.size());
+        const auto &value = cells[x];
+        if (value.has_cluster())
+        {
+            const auto cluster = graphemes.view(grapheme_store::ref{value.offset(), value.length()});
+            return {cluster.data(), cluster.size()};
+        }
+        return {&value.primary_, 1};
+    }
 };
 
 static_assert(sizeof(row_state) == 8);
@@ -214,14 +233,18 @@ class page
     void push_blank(cell_style fill_style)
     {
         assert(rows_.size() + 1 == height_);
-        rows_.push_back(row_block{cell_vector(width_, cell::blank(fill_style)), row_state{}, {}});
+        row_block row{cell_vector(width_, cell::blank(fill_style)), row_state{}, {}};
+        row.revision = ++revision_;
+        rows_.push_back(std::move(row));
     }
 
     void push_row(cell_vector &&cells)
     {
         assert(rows_.size() + 1 == height_);
         assert(cells.size() == width_);
-        rows_.push_back(row_block{std::move(cells), row_state{}, {}});
+        row_block row{std::move(cells), row_state{}, {}};
+        row.revision = ++revision_;
+        rows_.push_back(std::move(row));
     }
 
     void mark_dirty(std::size_t y) noexcept;
@@ -234,6 +257,7 @@ class page
     interop::row_count height_{};
     bool damage_active_{};
     bool full_damage_{};
+    std::uint64_t revision_{};
     bizwen::deque<row_block> rows_;
 };
 
@@ -458,7 +482,7 @@ class screen_buffer
 
     // Low-level write with wide-cell cleanup. The caller owns cluster allocation
     // for complex cells.
-    [[nodiscard]] bool write_cell(std::size_t x, std::size_t y, cell value);
+    void write_cell(std::size_t x, std::size_t y, cell value);
 
     // Fills a validated run of one-column ASCII units. A unit whose target is
     // not already a plain narrow cell still goes through write_cell so wide
@@ -483,7 +507,7 @@ class screen_buffer
     [[nodiscard]] std::size_t write_attrs(coord start, std::span<const std::uint16_t> attrs) noexcept;
     void fill_chars(interop::cell_rect area, char16_t character) noexcept;
     void fill_attrs(interop::cell_rect area, std::uint16_t attributes) noexcept;
-    [[nodiscard]] bool set_attr(coord position, std::uint16_t attributes) noexcept;
+    void set_attr(coord position, std::uint16_t attributes) noexcept;
     [[nodiscard]] cell_style style_for_attributes(std::uint16_t attributes);
     [[nodiscard]] std::uint16_t attr_at(coord position) const noexcept;
 
@@ -560,6 +584,28 @@ class screen_buffer
     [[nodiscard]] std::size_t history_size() const noexcept
     {
         return history_.size();
+    }
+
+    [[nodiscard]] std::uint64_t history_appended_total() const noexcept
+    {
+        return history_appended_total_;
+    }
+
+    [[nodiscard]] std::uint64_t history_trimmed_total() const noexcept
+    {
+        return history_trimmed_total_;
+    }
+
+    // Renderer mirrors use this to follow source history trims without reading
+    // or clearing the source damage metadata.
+    void drop_history_front(std::size_t count)
+    {
+        assert(count <= history_.size());
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            history_.pop_front();
+        }
+        history_trimmed_total_ += count;
     }
 
     [[nodiscard]] std::size_t history_limit() const noexcept
@@ -690,6 +736,8 @@ class screen_buffer
     bool saved_cursor_valid_{};
     bool alternate_saved_cursor_valid_{};
     std::size_t history_limit_{};
+    std::uint64_t history_appended_total_{};
+    std::uint64_t history_trimmed_total_{};
     std::size_t pending_scroll_up_{};
     page main_;
     viewport view_;
@@ -721,6 +769,7 @@ inline page::page(interop::cell_extent size, cell_style fill_style) : width_{siz
 inline void page::mark_dirty(std::size_t y) noexcept
 {
     assert(y < rows_.size());
+    rows_[y].revision = ++revision_;
     if (full_damage_)
     {
         return;
@@ -749,6 +798,10 @@ inline void page::clear_damage() noexcept
 
 inline void page::mark_all_dirty() noexcept
 {
+    for (auto &row : rows_)
+    {
+        row.revision = ++revision_;
+    }
     damage_active_ = true;
     full_damage_ = true;
 }
@@ -988,7 +1041,7 @@ inline void screen_buffer::clear_wide_neighborhood(page &target, std::size_t x, 
     }
 }
 
-inline bool screen_buffer::write_cell(std::size_t x, std::size_t y, cell value)
+inline void screen_buffer::write_cell(std::size_t x, std::size_t y, cell value)
 {
     assert(x < width_);
     assert(y < height_);
@@ -1019,8 +1072,6 @@ inline bool screen_buffer::write_cell(std::size_t x, std::size_t y, cell value)
     }
     target.mark_dirty(y);
     target.mark_used(y, x + (wide ? 2 : 1));
-
-    return true;
 }
 
 inline void screen_buffer::repair_wide_pairs(std::size_t y)
@@ -1060,14 +1111,16 @@ inline bool screen_buffer::write_scalar(std::size_t x, std::size_t y, char16_t p
     }
     if (width == cell_width::tail)
     {
-        return write_cell(x, y, cell::tail(style, hyperlink));
+        write_cell(x, y, cell::tail(style, hyperlink));
+        return true;
     }
     if (width == cell_width::wide && flags == cell_flags::none)
     {
         return write_wide_scalar(x, y, primary, style, hyperlink);
     }
 
-    return write_cell(x, y, cell::scalar(primary, style, width, hyperlink, flags));
+    write_cell(x, y, cell::scalar(primary, style, width, hyperlink, flags));
+    return true;
 }
 
 inline bool screen_buffer::write_wide_scalar(std::size_t x, std::size_t y, char16_t primary, cell_style style,
@@ -1193,7 +1246,7 @@ inline void screen_buffer::write_ascii_run(std::size_t x, std::size_t y, std::u1
     {
         if (cells[x + index].width() != cell_width::narrow)
         {
-            (void)write_cell(x + index, y, cell::scalar(text[index], style, cell_width::narrow, hyperlink));
+            write_cell(x + index, y, cell::scalar(text[index], style, cell_width::narrow, hyperlink));
             continue;
         }
         auto value = prototype;
@@ -1276,7 +1329,8 @@ inline bool screen_buffer::write_cluster(std::size_t x, std::size_t y, std::span
     }
 
     const auto ref = active_page().graphemes(y).append(cluster);
-    return write_cell(x, y, cell::complex(ref.offset, ref.length, style, width, hyperlink, flags));
+    write_cell(x, y, cell::complex(ref.offset, ref.length, style, width, hyperlink, flags));
+    return true;
 }
 
 inline bool screen_buffer::write_codepoint(std::size_t x, std::size_t y, char32_t codepoint, cell_style style,
@@ -1467,7 +1521,8 @@ inline bool screen_buffer::write_image(std::size_t x, std::size_t y, std::uint32
         return false;
     }
 
-    return write_cell(x, y, cell::image(fragment, style, width, hyperlink, flags));
+    write_cell(x, y, cell::image(fragment, style, width, hyperlink, flags));
+    return true;
 }
 
 inline const image_fragment *screen_buffer::image_of(const cell &value) const noexcept
@@ -1559,15 +1614,15 @@ inline std::size_t screen_buffer::write_char_info(interop::cell_rect area, std::
 
             if (is_tail)
             {
-                (void)write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y), cell::tail(style));
+                write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y), cell::tail(style));
                 continue;
             }
 
             const auto next_is_tail = x + 1 < x_end && index < values.size() &&
                                       (values[index].attributes & interop::win32::lvb_trailing_byte) != 0;
             const auto wide = (is_head || next_is_tail) && static_cast<std::size_t>(x) + 1 < width_;
-            (void)write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y),
-                             cell::scalar(value.character, style, wide ? cell_width::wide : cell_width::narrow));
+            write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y),
+                       cell::scalar(value.character, style, wide ? cell_width::wide : cell_width::narrow));
             if (wide)
             {
                 if (next_is_tail)
@@ -1625,15 +1680,15 @@ inline std::size_t screen_buffer::write_char_info_abi(interop::cell_rect area,
 
             if (is_tail)
             {
-                (void)write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y), cell::tail(style));
+                write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y), cell::tail(style));
                 continue;
             }
 
             const auto next_is_tail = x + 1 < x_end && index < values.size() &&
                                       (values[index].attributes & interop::win32::lvb_trailing_byte) != 0;
             const auto wide = (is_head || next_is_tail) && static_cast<std::size_t>(x) + 1 < width_;
-            (void)write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y),
-                             cell::scalar(value.character, style, wide ? cell_width::wide : cell_width::narrow));
+            write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y),
+                       cell::scalar(value.character, style, wide ? cell_width::wide : cell_width::narrow));
             if (wide)
             {
                 if (next_is_tail)
@@ -1747,7 +1802,7 @@ inline std::size_t screen_buffer::write_attrs(coord start, std::span<const std::
         {
             break;
         }
-        (void)set_attr(coord{x, y}, attributes);
+        set_attr(coord{x, y}, attributes);
         ++count;
         if (++x >= width_)
         {
@@ -1768,8 +1823,8 @@ inline void screen_buffer::fill_chars(interop::cell_rect area, char16_t characte
         for (auto x = static_cast<std::int32_t>(area.x); x < x_end; ++x)
         {
             const auto &old = at(static_cast<std::size_t>(x), static_cast<std::size_t>(y));
-            (void)write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y),
-                             cell::scalar(character, old.style(), cell_width::narrow, old.hyperlink(), old.flags()));
+            write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y),
+                       cell::scalar(character, old.style(), cell_width::narrow, old.hyperlink(), old.flags()));
         }
     }
 }
@@ -1796,17 +1851,16 @@ inline cell_style screen_buffer::style_for_attributes(std::uint16_t attributes)
     return style_for_legacy(attributes);
 }
 
-inline bool screen_buffer::set_attr(coord position, std::uint16_t attributes) noexcept
+inline void screen_buffer::set_attr(coord position, std::uint16_t attributes) noexcept
 {
     if (position.x < 0 || position.y < 0 || static_cast<std::size_t>(position.x) >= width_ ||
         static_cast<std::size_t>(position.y) >= height_)
     {
-        return false;
+        return;
     }
     auto &target = active_page().at(static_cast<std::size_t>(position.x), static_cast<std::size_t>(position.y));
     target = target.with_style(style_for_legacy(attributes));
     active_page().mark_dirty(static_cast<std::size_t>(position.y));
-    return true;
 }
 
 inline std::uint16_t screen_buffer::attr_at(coord position) const noexcept
@@ -2113,8 +2167,9 @@ inline bool screen_buffer::write_glyph(coord position, std::u16string_view glyph
             return write_wide_scalar(static_cast<std::size_t>(position.x), static_cast<std::size_t>(position.y),
                                      glyph[0], style, hyperlink);
         }
-        return write_cell(static_cast<std::size_t>(position.x), static_cast<std::size_t>(position.y),
-                          cell::scalar(glyph[0], style, cell_width::narrow, hyperlink));
+        write_cell(static_cast<std::size_t>(position.x), static_cast<std::size_t>(position.y),
+                   cell::scalar(glyph[0], style, cell_width::narrow, hyperlink));
+        return true;
     }
     return write_cluster(static_cast<std::size_t>(position.x), static_cast<std::size_t>(position.y),
                          std::span<const char16_t>{glyph.data(), glyph.size()}, style, width, hyperlink);
@@ -2308,6 +2363,7 @@ inline void screen_buffer::scroll_up(std::size_t lines, cell_style fill_style)
                           static_cast<std::uint16_t>(front.state.used_columns), front.state.command_exit_code},
                 std::move(front.graphemes),
             });
+            ++history_appended_total_;
         }
         else if (!front.cells.empty())
         {
@@ -2652,7 +2708,7 @@ inline void screen_buffer::resize(interop::cell_extent size, cell_style fill_sty
         history_count -= drop;
     }
 
-    history_.clear();
+    clear_history();
     for (std::size_t index = 0; index < history_count; ++index)
     {
         auto &entry = result.rows[index];
@@ -2663,6 +2719,7 @@ inline void screen_buffer::resize(interop::cell_extent size, cell_style fill_sty
                       static_cast<std::uint16_t>(entry.state.used_columns), entry.state.command_exit_code},
             std::move(entry.graphemes),
         });
+        ++history_appended_total_;
     }
 
     page resized_main(size, fill_style);
@@ -2741,6 +2798,7 @@ inline void screen_buffer::set_alternate(bool enabled)
 
 inline void screen_buffer::clear_history()
 {
+    history_trimmed_total_ += history_.size();
     history_.clear();
 }
 
@@ -2767,6 +2825,7 @@ inline void screen_buffer::append_history(row_block row)
     assert(!line_flag_ops::has(row.state.flags, line_flag::dirty));
     assert(row.cells.size() == width_);
     history_.push_back(std::move(row));
+    ++history_appended_total_;
     trim_history();
 }
 
@@ -2800,6 +2859,7 @@ inline void screen_buffer::trim_history()
             spare_rows_.push_back(std::move(front.cells));
         }
         history_.pop_front();
+        ++history_trimmed_total_;
     }
 }
 

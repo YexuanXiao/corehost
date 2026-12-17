@@ -3,6 +3,11 @@
 #include "libconfig/config.hpp"
 #include "libinterop/window_geometry.hpp"
 #include "window_tsf_input.hpp"
+#include "window_placement_state.hpp"
+#include "window_theme_listener.hpp"
+#include "window_key_info_table.hpp"
+#include "window_uia_root_state.hpp"
+#include "window_client_size_state.hpp"
 #include "utility/abi_string.hpp"
 
 #include "win32/event.hpp"
@@ -87,34 +92,6 @@ static_assert(offsetof(window_input_event, text) == 0);
 static_assert(offsetof(window_input_event, size) == sizeof(utility::raw_u16buffer));
 static_assert(sizeof(window_input_event) <= sizeof(utility::raw_u16buffer) + 24 + alignof(window_input_event));
 
-// Initial window placement taken from STARTUPINFO or CONSOLE_SERVER_MSG.
-// Pixel sizes and lnk/registry settings are intentionally not represented here.
-struct window_launch_options
-{
-    bool use_position{};
-    int x{CW_USEDEFAULT};
-    int y{CW_USEDEFAULT};
-    bool use_show_window{};
-    WORD show_window{SW_SHOWNORMAL};
-
-    [[nodiscard]] static window_launch_options from_startup_info(const STARTUPINFOW &startup) noexcept
-    {
-        window_launch_options options;
-        if ((startup.dwFlags & STARTF_USEPOSITION) != 0)
-        {
-            options.use_position = true;
-            options.x = static_cast<int>(startup.dwX);
-            options.y = static_cast<int>(startup.dwY);
-        }
-        if ((startup.dwFlags & STARTF_USESHOWWINDOW) != 0)
-        {
-            options.use_show_window = true;
-            options.show_window = startup.wShowWindow;
-        }
-        return options;
-    }
-};
-
 // Real-window input source. It owns only the HWND message loop and emits input
 // events; TSF/UIA/clipboard and rendering stay in their own future modules.
 template <typename Receiver>
@@ -122,7 +99,7 @@ class real_window_source
 {
   public:
     real_window_source(const config::corehost_config &config, window_launch_options launch, Receiver &receiver) noexcept
-        : tsf_{*this}, config_{config}, receiver_{receiver}, launch_{launch}
+        : tsf_{*this}, placement_{launch}, config_{config}, receiver_{receiver}
     {
     }
 
@@ -132,7 +109,7 @@ class real_window_source
     // 窗口在 start() 里创建；创建前由 app 用初始化后的控制台尺寸与标题设定。
     void set_initial_size(SIZE size) noexcept
     {
-        initial_size_ = size;
+        placement_.set_initial_size(size);
     }
 
     // Resize before ShowWindow so the first visible client area is already
@@ -145,8 +122,7 @@ class real_window_source
 
     void set_initial_title(std::u16string_view title)
     {
-        initial_title_storage_.assign(title);
-        initial_title_ = {initial_title_storage_.data(), initial_title_storage_.size()};
+        placement_.set_initial_title(title);
     }
 
     void start()
@@ -163,12 +139,12 @@ class real_window_source
     // 当前生效主题（auto 模式由窗口线程订阅 AppVisualTheme 维护）。
     [[nodiscard]] winrt::WindowsUdk::UI::Themes::VisualTheme app_theme() const noexcept
     {
-        return app_theme_.load(std::memory_order_acquire);
+        return theme_.current();
     }
 
     [[nodiscard]] bool theme_listening() const noexcept
     {
-        return static_cast<bool>(app_theme_token_);
+        return theme_.listening();
     }
 
     void stop_and_join()
@@ -212,10 +188,12 @@ class real_window_source
     template <typename Factory>
     void set_uia_factory(Factory &factory) noexcept
     {
-        uia_factory_context_ = &factory;
-        uia_factory_ = [](void *context) -> IRawElementProviderSimple * {
-            return static_cast<Factory *>(context)->create();
-        };
+        uia_.set_factory(factory);
+    }
+
+    void disable_uia() noexcept
+    {
+        uia_.disable();
     }
     void notify_bell(config::bell_mode_full mode) noexcept
     {
@@ -241,8 +219,7 @@ class real_window_source
     }
     [[nodiscard]] SIZE client_size() const noexcept
     {
-        const auto size = interop::unpack_window_extent(client_size_.load(std::memory_order_relaxed));
-        return SIZE{static_cast<LONG>(size.width), static_cast<LONG>(size.height)};
+        return client_size_.get();
     }
     void set_title(std::u16string_view title) noexcept
     {
@@ -255,7 +232,8 @@ class real_window_source
     {
         if (hwnd_ != nullptr)
         {
-            (void)::ShowWindow(hwnd_, launch_.use_show_window ? launch_.show_window : SW_SHOWNORMAL);
+            const auto &launch = placement_.launch();
+            (void)::ShowWindow(hwnd_, launch.use_show_window ? launch.show_window : SW_SHOWNORMAL);
             (void)::SetForegroundWindow(hwnd_);
             (void)::SetFocus(hwnd_);
         }
@@ -263,22 +241,12 @@ class real_window_source
 
     void set_minimum_track_size(int width, int height) noexcept
     {
-        minimum_track_width_ = std::max(width, 0);
-        minimum_track_height_ = std::max(height, 0);
+        placement_.set_minimum_track_size(width, height);
     }
 
     void set_uia_root(IRawElementProviderSimple *root) noexcept
     {
-        if (uia_root_.get() == root)
-        {
-            return;
-        }
-        uia_root_ = nullptr;
-        if (root != nullptr)
-        {
-            root->AddRef();
-            uia_root_.attach(root);
-        }
+        uia_.set_root(root);
     }
 
     void stop_tsf() noexcept
@@ -339,12 +307,14 @@ class real_window_source
             return;
         }
 
-        assert(!initial_title_.empty());
+        assert(placement_.has_initial_title());
+        const auto &launch = placement_.launch();
+        const auto initial_size = placement_.initial_size();
         hwnd_ = ::CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | ((config_.window_behavior.opacity < 255) ? WS_EX_LAYERED : 0), class_name,
-            utility::as_win32_c_str(initial_title_), WS_OVERLAPPEDWINDOW,
-            launch_.use_position ? launch_.x : CW_USEDEFAULT, launch_.use_position ? launch_.y : CW_USEDEFAULT,
-            initial_size_.cx, initial_size_.cy, nullptr, nullptr, window_class.hInstance, this);
+            utility::as_win32_c_str(placement_.initial_title()), WS_OVERLAPPEDWINDOW,
+            launch.use_position ? launch.x : CW_USEDEFAULT, launch.use_position ? launch.y : CW_USEDEFAULT,
+            initial_size.cx, initial_size.cy, nullptr, nullptr, window_class.hInstance, this);
         if (hwnd_ == nullptr)
         {
             ready_event_.set();
@@ -352,7 +322,7 @@ class real_window_source
         }
         if (config_.color.mode == config::theme_mode::auto_mode)
         {
-            start_app_theme_listener();
+            theme_.start(hwnd_, wm_app_theme_changed);
         }
         ready_event_.set();
 
@@ -392,87 +362,11 @@ class real_window_source
             else
             {
                 // 翻译吞掉了这条消息（已投递字符消息）：记录其虚拟键与扫描码。
-                store_key_info(message);
+                key_info_.store(message);
             }
         }
-        stop_app_theme_listener();
+        theme_.stop();
         stop_tsf();
-    }
-
-    // 只在值变化时更新；首次读取、注册后的复核与事件回调共用。
-    bool update_app_theme(winrt::WindowsUdk::UI::Themes::VisualTheme theme) noexcept
-    {
-        return app_theme_.exchange(theme, std::memory_order_acq_rel) != theme;
-    }
-
-    void notify_app_theme_changed(winrt::WindowsUdk::UI::Themes::VisualTheme theme) noexcept
-    {
-        (void)::PostMessageW(
-            hwnd_, wm_app_theme_changed,
-            static_cast<WPARAM>(static_cast<std::underlying_type_t<winrt::WindowsUdk::UI::Themes::VisualTheme>>(theme)),
-            0);
-    }
-
-    void start_app_theme_listener()
-    {
-        using winrt::WindowsUdk::UI::Themes::AppVisualTheme;
-        using winrt::WindowsUdk::UI::Themes::VisualTheme;
-        update_app_theme(AppVisualTheme::Current());
-        app_theme_token_ = AppVisualTheme::Changed([this](VisualTheme theme) {
-            if (update_app_theme(theme))
-            {
-                notify_app_theme_changed(theme);
-            }
-        });
-        // 首次读取与注册之间可能已经切换：再读一次，保证初始值不是旧的。
-        update_app_theme(AppVisualTheme::Current());
-        LOG2("app theme listener theme=%d", static_cast<int>(app_theme_.load(std::memory_order_relaxed)));
-    }
-
-    void stop_app_theme_listener()
-    {
-        if (!app_theme_token_)
-        {
-            return;
-        }
-        winrt::WindowsUdk::UI::Themes::AppVisualTheme::Changed(app_theme_token_);
-        app_theme_token_ = {};
-    }
-
-    // 翻译吞掉按键消息后，记录其虚拟键与扫描码；同一窗口复用同一格。
-    void store_key_info(const MSG &message) noexcept
-    {
-        for (auto &info : key_info_)
-        {
-            if (info.window == nullptr || info.window == message.hwnd)
-            {
-                info.window = message.hwnd;
-                info.virtual_key = static_cast<std::uint16_t>(message.wParam);
-                info.scan_code = static_cast<std::uint16_t>(HIWORD(message.lParam));
-                return;
-            }
-        }
-    }
-
-    // 取回并（可选）释放该窗口的按键信息；没有记录时返回空。
-    [[nodiscard]] std::optional<std::pair<std::uint16_t, std::uint16_t>> retrieve_key_info(HWND window,
-                                                                                           bool release) noexcept
-    {
-        for (auto &info : key_info_)
-        {
-            if (info.window == window)
-            {
-                const auto result = std::pair{info.virtual_key, info.scan_code};
-                if (release)
-                {
-                    info.window = nullptr;
-                }
-
-                return result;
-            }
-        }
-
-        return std::nullopt;
     }
 
     // TSF 提交/组词直接到达（与 TSF 回调同一条 HWND 线程），不再经过 mailbox。
@@ -516,8 +410,11 @@ class real_window_source
             }
             else if (message == WM_MOUSEMOVE)
             {
-                TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
-                (void)::TrackMouseEvent(&tracking);
+                if (!self->mouse_tracking_)
+                {
+                    TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+                    self->mouse_tracking_ = ::TrackMouseEvent(&tracking) != FALSE;
+                }
             }
             window_input_event event;
             event.type = window_input_event::kind::mouse;
@@ -546,6 +443,7 @@ class real_window_source
             return 0;
         }
         case WM_MOUSELEAVE: {
+            self->mouse_tracking_ = false;
             POINT point{};
             (void)::GetCursorPos(&point);
             (void)::ScreenToClient(hwnd, &point);
@@ -561,6 +459,10 @@ class real_window_source
             event.moved = true;
             event.button_down = (::GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
             self->deliver(std::move(event));
+            return 0;
+        }
+        case WM_CAPTURECHANGED: {
+            self->mouse_tracking_ = false;
             return 0;
         }
         case WM_MOUSEWHEEL: {
@@ -594,7 +496,7 @@ class real_window_source
             // 按键被翻译吞掉时已记录虚拟键与扫描码；字符消息到达时取回，
             // 没有记录时按扫描码反推虚拟键。组字中不释放记录。
             const auto free_key_info = !(self->config_.ime.tsf_enabled && self->tsf_.composition_active());
-            const auto paired = self->retrieve_key_info(hwnd, free_key_info);
+            const auto paired = self->key_info_.retrieve(hwnd, free_key_info);
             const auto paired_scan = paired.has_value() ? paired->second : static_cast<std::uint16_t>(HIWORD(lparam));
             const auto paired_key = paired.has_value()
                                         ? paired->first
@@ -616,7 +518,7 @@ class real_window_source
             return 0;
         }
         case WM_SYSCHAR: {
-            const auto paired = self->retrieve_key_info(hwnd, true);
+            const auto paired = self->key_info_.retrieve(hwnd, true);
             const auto paired_scan = paired.has_value() ? paired->second : static_cast<std::uint16_t>(HIWORD(lparam));
             const auto paired_key = paired.has_value()
                                         ? paired->first
@@ -661,7 +563,7 @@ class real_window_source
                     client.bottom, 0L, static_cast<LONG>(std::numeric_limits<interop::window_dimension>::max()));
                 const auto size = interop::window_extent{static_cast<interop::window_dimension>(width),
                                                          static_cast<interop::window_dimension>(height)};
-                self->client_size_.store(interop::pack_window_extent(size), std::memory_order_relaxed);
+                self->client_size_.set(size);
                 window_input_event event;
                 event.type = window_input_event::kind::dpi;
                 event.dpi = dpi;
@@ -677,7 +579,7 @@ class real_window_source
             assert(height <= std::numeric_limits<interop::window_dimension>::max());
             const auto size = interop::window_extent{static_cast<interop::window_dimension>(width),
                                                      static_cast<interop::window_dimension>(height)};
-            self->client_size_.store(interop::pack_window_extent(size), std::memory_order_relaxed);
+            self->client_size_.set(size);
             window_input_event event;
             event.type = window_input_event::kind::resize;
             event.size = size;
@@ -694,13 +596,15 @@ class real_window_source
         }
         case WM_GETMINMAXINFO: {
             auto *info = reinterpret_cast<MINMAXINFO *>(lparam);
-            if (self->minimum_track_width_ > 0)
+            const auto minimum_width = self->placement_.minimum_track_width();
+            const auto minimum_height = self->placement_.minimum_track_height();
+            if (minimum_width > 0)
             {
-                info->ptMinTrackSize.x = std::max<LONG>(info->ptMinTrackSize.x, self->minimum_track_width_);
+                info->ptMinTrackSize.x = std::max<LONG>(info->ptMinTrackSize.x, minimum_width);
             }
-            if (self->minimum_track_height_ > 0)
+            if (minimum_height > 0)
             {
-                info->ptMinTrackSize.y = std::max<LONG>(info->ptMinTrackSize.y, self->minimum_track_height_);
+                info->ptMinTrackSize.y = std::max<LONG>(info->ptMinTrackSize.y, minimum_height);
             }
             return 0;
         }
@@ -711,16 +615,13 @@ class real_window_source
             ::DestroyWindow(hwnd);
             return 0;
         }
-        case WM_GETOBJECT:
-            if (self->uia_root_.get() == nullptr && self->uia_factory_ != nullptr)
+        case WM_GETOBJECT: {
+            if (const auto handled = self->uia_.handle_get_object(hwnd, wparam, lparam))
             {
-                self->set_uia_root(self->uia_factory_(self->uia_factory_context_));
-            }
-            if (self->uia_root_.get() != nullptr && static_cast<LONG>(lparam) == UiaRootObjectId)
-            {
-                return ::UiaReturnRawElementProvider(hwnd, wparam, lparam, self->uia_root_.get());
+                return *handled;
             }
             return ::DefWindowProcW(hwnd, message, wparam, lparam);
+        }
         case WM_DESTROY:
             ::PostQuitMessage(0);
             return 0;
@@ -729,38 +630,19 @@ class real_window_source
         }
     }
 
-    winrt::com_ptr<IRawElementProviderSimple> uia_root_;
-    uia_create_fn uia_factory_{};
-    void *uia_factory_context_{};
+    window_uia_root_state uia_;
+    bool mouse_tracking_{};
     HWND hwnd_{};
     window_tsf_input<real_window_source<Receiver>> tsf_;
-    std::atomic<winrt::WindowsUdk::UI::Themes::VisualTheme> app_theme_{
-        winrt::WindowsUdk::UI::Themes::VisualTheme::Dark};
-    // 事件 token 的 0 值即 event_token{}：同时作为“已注册”的哨位。
-    winrt::event_token app_theme_token_{};
+    window_theme_listener theme_;
     win32::srwlock tsf_lock_;
     win32::event ready_event_{win32::create_tag, true, false};
+    window_placement_state placement_;
     const config::corehost_config &config_;
     Receiver &receiver_;
     win32::basic_thread thread_;
-    SIZE initial_size_{};
-    std::atomic<std::uint32_t> client_size_{};
-    window_launch_options launch_;
-    std::u16string initial_title_storage_;
-    win32::u16cstring_view initial_title_;
-    int minimum_track_width_{};
-    int minimum_track_height_{};
-
-    // 按键信息表：容量固定，按窗口句柄索引。
-    struct console_key_info
-    {
-        HWND window{};
-        std::uint16_t virtual_key{};
-        std::uint16_t scan_code{};
-    };
-
-    static constexpr std::size_t max_key_info = 32;
-    std::array<console_key_info, max_key_info> key_info_{};
+    window_client_size_state client_size_;
+    window_key_info_table key_info_;
 };
 
 } // namespace corehost::window

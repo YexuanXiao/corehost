@@ -1,6 +1,6 @@
 #pragma once
 
-#include "libinterop/window_geometry.hpp"
+#include "libinterop/render_geometry.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -17,12 +17,12 @@ enum class selection_auto_scroll_direction : std::uint8_t
 // The edge zone is measured from the client top/bottom in rows. A pointer
 // outside the client is treated as being beyond that edge, which matters while
 // the mouse is captured during a drag.
-[[nodiscard]] inline selection_auto_scroll_direction selection_auto_scroll_at(interop::window_offset y,
-                                                                              interop::window_dimension client_height,
+[[nodiscard]] inline selection_auto_scroll_direction selection_auto_scroll_at(interop::dip y,
+                                                                              interop::dip client_height,
                                                                               float cell_height,
                                                                               std::uint32_t edge_rows) noexcept
 {
-    if (edge_rows == 0 || client_height <= 0 || cell_height <= 0.0f)
+    if (edge_rows == 0 || client_height <= 0.0f || cell_height <= 0.0f)
     {
         return selection_auto_scroll_direction::none;
     }

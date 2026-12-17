@@ -13,13 +13,15 @@
 
 struct kernel_view_provider
 {
-    explicit kernel_view_provider(corehost::console::console_kernel *value) : kernel{value}
+    explicit kernel_view_provider(corehost::console::console_kernel *value, float row_height)
+        : kernel{value}, row_height{row_height}
     {
     }
 
     corehost::console::console_kernel *kernel;
+    float row_height;
 
-    bool provide(corehost::window::renderer_view &view)
+    bool provide(corehost::window::renderer_view &view, corehost::window::renderer_composition_state &)
     {
         corehost::window::renderer_sync_input input;
         input.screen = &kernel->screen();
@@ -27,9 +29,31 @@ struct kernel_view_provider
         input.force_full = true;
         input.focused = true;
         input.client_size = {320, 200};
+        input.dpi = 96;
         const bool changed = view.sync_from(input);
         kernel->screen().clear_damage();
         return changed;
+    }
+
+    [[nodiscard]] corehost::window::window_scroll_snapshot provide_scroll_snapshot() noexcept
+    {
+        corehost::window::window_scroll_snapshot result{};
+        result.row_height = row_height;
+        return result;
+    }
+
+    [[nodiscard]] bool provide_dark() const noexcept
+    {
+        return true;
+    }
+
+    [[nodiscard]] bool provide_transparent() const noexcept
+    {
+        return false;
+    }
+
+    void report_renderer_failure() noexcept
+    {
     }
 };
 
@@ -60,9 +84,20 @@ int main()
     }
 
     win32::event damage{win32::create_tag, true, false};
-    kernel_view_provider provider{&kernel};
+    corehost::uitext::text_engine expected_engine{config};
+    const auto expected_metrics = expected_engine.metrics();
+    const auto row_height = expected_metrics.ascent + expected_metrics.descent + expected_metrics.line_gap;
+    // Debug builds assert that the provider's row height matches text_engine.
+    kernel_view_provider provider{&kernel, row_height};
     corehost::window::renderer_view_worker<kernel_view_provider> worker{config, provider, damage.view()};
-    worker.start(source.handle());
+    const auto initial_metrics = worker.initial_metrics();
+    if (initial_metrics.ascent != expected_metrics.ascent || initial_metrics.descent != expected_metrics.descent ||
+        initial_metrics.line_gap != expected_metrics.line_gap || initial_metrics.advance != expected_metrics.advance)
+    {
+        std::fprintf(stderr, "renderer initial metrics differ from text engine\n");
+        return 1;
+    }
+    worker.start(source.handle(), 96);
     ::Sleep(200);
     worker.stop_and_join();
     source.stop_and_join();
