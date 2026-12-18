@@ -1,0 +1,100 @@
+# Prerequisites for Registering as the Default Terminal
+
+## 1. Background and Protocol Model
+
+This document describes the basic concepts of Windows default terminal support and what third-party terminals need to prepare.
+
+The default terminal feature first appeared in Windows 11 and was backported to Windows 10 Build 19041+.
+
+The default terminal protocol is based on an out-of-process COM Server:
+
+- The program that calls `CoCreateInstance` is the client.
+- The program that calls `CoRegisterClassObject` is the server.
+
+## 2. Proxy/Stub DLL and COM Registration Issues
+
+An out-of-process COM Server relies on a Proxy/Stub DLL to implement RPC. This DLL is usually named `OpenConsoleProxy.dll`; at least corehost and WindowsTerminal both use this name.
+
+`OpenConsoleProxy.dll` is dynamically loaded by conhost.exe. When it is missing or incorrectly registered, COM activation fails. conhost.exe does not statically link `OpenConsoleProxy.dll`; it only needs the COM interface declarations (including GUIDs).
+
+Because this mechanism is based on COM, there is a serious problem: COM Interfaces and CLSIDs are exclusive in the registry, meaning there can be only one DLL/EXE implementation. However, we cannot guarantee this, and registration and cleanup cannot handle the case where one Interface has multiple DLL implementations.
+
+There is only one solution: use MSIX to provide `OpenConsoleProxy.dll` and register the Interface/CLSID. MSIX (including sparse packages) allows multiple packages to provide the same Interface and correctly maintains them. Although I do not know which package it will ultimately choose (I guess it is the last registered one), as long as all packages that provide `OpenConsoleProxy.dll` implement it correctly, the default terminal feature works for any package.
+
+The source code for `OpenConsoleProxy.dll` can be found in the project's `proxy` directory.
+
+## 3. Interface and CLSID Requirements for OpenConsoleProxy.dll
+
+`OpenConsoleProxy.dll` provides three Interfaces:
+
+- `IConsoleHandoff`: `E686C757-9A35-4A1C-B3CE-0BCC8B5C69F4`
+- `IDefaultTerminalMarker`: `746E6BC0-AB05-4E38-AB14-71E86763141F`. This Interface does not need to be implemented by terminals other than Windows Terminal, but it must still be retained to avoid breaking the process of activating WindowsTerminal.
+- `ITerminalHandoff3`: `6F23DA90-15C5-4203-9DB0-64E73F1B1B00`
+
+At the same time, `OpenConsoleProxy.dll` must have its own CLSID. The CLSID provided by each MSIX package must be different; that is, the CLSID of WindowsTerminal's `OpenConsoleProxy.dll` must not be reused.
+
+The CLSID of `OpenConsoleProxy.dll` is written into the DLL at build time and must match the registration information.
+
+## 4. Registering OpenConsoleProxy.dll in the MSIX Package's AppxManifest.xml
+
+Register `OpenConsoleProxy.dll` in the MSIX package's `AppxManifest.xml` as follows:
+
+```xml
+<com:Extension Category="windows.comInterface">
+  <com:ComInterface>
+    <com:ProxyStub Id="@OPENCONSOLE_CLSID_PROXY@"
+      DisplayName="OpenConsoleProxy"
+      Path="OpenConsoleProxy.dll" />
+    <com:Interface Id="E686C757-9A35-4A1C-B3CE-0BCC8B5C69F4"
+      ProxyStubClsid="@OPENCONSOLE_CLSID_PROXY@" />
+    <com:Interface Id="6F23DA90-15C5-4203-9DB0-64E73F1B1B00"
+      ProxyStubClsid="@OPENCONSOLE_CLSID_PROXY@" />
+    <com:Interface Id="746E6BC0-AB05-4E38-AB14-71E86763141F"
+      ProxyStubClsid="@OPENCONSOLE_CLSID_PROXY@" />
+  </com:ComInterface>
+</com:Extension>
+```
+
+After doing this, conhost can activate the COM server; otherwise, conhost will fail when calling `CoCreateInstance`.
+
+## 5. Declaration Requirements for Third-Party Terminals
+
+A third-party terminal must at least implement `IConsoleHandoff`, because conhost actually only activates the COM Server for `IConsoleHandoff`, not the one for `ITerminalHandoff3`. However, conhost (and Windows) requires both `IConsoleHandoff` and `ITerminalHandoff3` to be "declared as implemented" before it can be a default terminal candidate.
+
+Therefore, third-party terminals must make the following declarations in `AppxManifest.xml`:
+
+```xml
+<uap3:Extension Category="windows.appExtension">
+  <uap3:AppExtension Name="com.microsoft.windows.console.host"
+    Id="Console"
+    DisplayName="Console"
+    Description="Console">
+    <uap3:Properties>
+      <Clsid>{@CLSID_CONSOLE@}</Clsid>
+    </uap3:Properties>
+  </uap3:AppExtension>
+</uap3:Extension>
+<uap3:Extension Category="windows.appExtension">
+  <uap3:AppExtension Name="com.microsoft.windows.terminal.host"
+    Id="Terminal"
+    DisplayName="Terminal"
+    Description="Terminal">
+    <uap3:Properties>
+      <Clsid>{@CLSID_TERMINAL@}</Clsid>
+    </uap3:Properties>
+  </uap3:AppExtension>
+</uap3:Extension>
+```
+
+Third-party consoles and third-party terminals must use the correct CLSIDs when calling `CoRegisterClassObject`.
+
+## 6. Default Terminal Candidates and Registry Results
+
+After providing the above information, terminal candidates will appear in Settings app > System > Advanced > Default terminal.
+
+After selecting a default terminal:
+
+- `HKCU\Console\%%Startup\DelegationConsole` will be populated with `{@CLSID_CONSOLE@}`;
+- `HKCU\Console\%%Startup\DelegationTerminal` will be populated with `{@CLSID_TERMINAL@}`.
+
+If these two values are invalid, conhost will try to launch Windows Terminal. If WindowsTerminal also fails, conhost will launch its own GUI.

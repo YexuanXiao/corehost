@@ -37,8 +37,9 @@ target_compile_definitions(conhost_proxy PRIVATE
     CINTERFACE
     COBJMACROS
     REGISTER_PROXY_DLL
-    # 本项目的 proxy CLSID，与 MSIX 清单和 common/com/clsid.hpp 同源；
-    # 值见顶层 CMakeLists.txt 的 COREHOST_CLSID_PROXY。
+    # The proxy CLSID for this project, sharing the same source as the MSIX
+    # manifest and common/com/clsid.hpp.
+    # For the value, see COREHOST_CLSID_PROXY in the top-level CMakeLists.txt.
     PROXY_CLSID_IS={${COREHOST_CLSID_PROXY_IS}}
 )
 
