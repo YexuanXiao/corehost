@@ -6,16 +6,18 @@ This document describes the basic concepts of Windows default terminal support a
 
 The default terminal feature first appeared in Windows 11 and was backported to Windows 10 Build 19045.3031+.
 
-The default terminal protocol is based on an out-of-process COM Server:
+The default terminal protocol is based on out-of-process COM Server:
 
 - The program that calls `CoCreateInstance` is the client.
 - The program that calls `CoRegisterClassObject` is the server.
 
 ## 2. Proxy/Stub DLL and COM Registration Issues
 
-An out-of-process COM Server relies on a Proxy/Stub DLL to implement RPC. This DLL is usually named `OpenConsoleProxy.dll`; at least corehost and WindowsTerminal both use this name.
+Any out-of-process COM Server relies on a Proxy/Stub DLL to implement RPC. This DLL is usually named `OpenConsoleProxy.dll`. To avoid naming confusion, corehost follows the filename used by Windows Terminal.
 
 `OpenConsoleProxy.dll` is dynamically loaded by conhost.exe. When it is missing or incorrectly registered, COM activation fails. conhost.exe does not statically link `OpenConsoleProxy.dll`; it only needs the COM interface declarations (including GUIDs).
+
+This DLL is not part of Windows, so any third-party terminal needs to package them to avoid having no available COM RPC for the interfaces when Windows Terminal is not installed.
 
 Because this mechanism is based on COM, there is a serious problem: COM Interfaces and CLSIDs are exclusive in the registry, meaning there can be only one DLL/EXE implementation. However, we cannot guarantee this, and registration and cleanup cannot handle the case where one Interface has multiple DLL implementations.
 
@@ -23,19 +25,21 @@ There is only one solution: use MSIX to provide `OpenConsoleProxy.dll` and regis
 
 The source code of `OpenConsoleProxy.dll` can be found in the project's `proxy` directory.
 
-A complete AppxManifest.xml can be found in the project's `msix` directory. Note that corehost only implements IConsoleHandoff, so third-party terminals need to be adjusted according to the content below.
+A complete AppxManifest.xml can be found in the project's `msix` directory. Note that corehost only implements `IConsoleHandoff`, so third-party terminals need to be adjusted according to the content below.
 
 ## 3. Interface and CLSID Requirements of OpenConsoleProxy.dll
 
 `OpenConsoleProxy.dll` provides three Interfaces:
 
 - `IConsoleHandoff`: `E686C757-9A35-4A1C-B3CE-0BCC8B5C69F4`
-- `IDefaultTerminalMarker`: `746E6BC0-AB05-4E38-AB14-71E86763141F`. This Interface does not need to be implemented by terminals other than Windows Terminal, but it must still be retained to avoid breaking the process of activating WindowsTerminal.
+- `IDefaultTerminalMarker`: `746E6BC0-AB05-4E38-AB14-71E86763141F`. This Interface does not need to be implemented by terminals other than Windows Terminal, but it must still be retained to avoid breaking the process of activating Windows Terminal.
 - `ITerminalHandoff3`: `6F23DA90-15C5-4203-9DB0-64E73F1B1B00`
 
-At the same time, `OpenConsoleProxy.dll` must have its own CLSID. The CLSID provided by each MSIX package must be different; that is, the CLSID of WindowsTerminal's `OpenConsoleProxy.dll` must not be reused.
+At the same time, `OpenConsoleProxy.dll` must have its own CLSID. The CLSID provided by each MSIX package must be different; that is, the CLSID of Windows Terminal's `OpenConsoleProxy.dll` must not be reused.
 
 The CLSID of `OpenConsoleProxy.dll` is written into the DLL at build time and must match the registration information.
+
+If there is an inconsistency of the CLSID or the file is unavailable, the default terminal functionality will fail.
 
 ## 4. Registering OpenConsoleProxy.dll in the MSIX Package's AppxManifest.xml
 
@@ -62,6 +66,8 @@ After doing this, conhost can activate the COM server; otherwise, conhost will f
 ## 5. Declare the default console/terminal as ExeServer
 
 A third-party terminal must at least implement `IConsoleHandoff`, because conhost actually only activates the COM Server for `IConsoleHandoff`, not the one for `ITerminalHandoff3`. However, conhost (and Windows) requires both `IConsoleHandoff` and `ITerminalHandoff3` to be "declared as implemented" before it can be a default terminal candidate.
+
+Currently, the only implementers of `IConsoleHandoff` are OpenConsole and corehost, so third-party terminals need to bundle OpenConsole or corehost. On this basis, third-party terminals need to implement `ITerminalHandoff3`.
 
 Therefore, third-party terminals must make the following declarations in `AppxManifest.xml`:
 
