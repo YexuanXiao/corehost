@@ -1,6 +1,6 @@
 # Window show hide policy
 
-When a console program is launched using the Run dialog, or using `CreateProcess` with the `CREATE_NEW_CONSOLE` flag, Windows starts `conhost.exe`. `conhost.exe` then determines:
+When a console program is launched using the Run dialog, or using `CreateProcess` with the `CREATE_NEW_CONSOLE` flag, Windows starts `conhost.exe`; or, after a terminal launches a console by calling `CreatePseudoConsole` or `ConptyCreatePseudoConsole`, the console makes the following determination:
 
 If the process was created with the `CREATE_NO_WINDOW` flag, or if `STARTUPINFO` contains one of `SW_HIDE`, `SW_SHOWMINIMIZED`, `SW_MINIMIZE`, `SW_SHOWMINNOACTIVE`, and `SW_FORCEMINIMIZE`, then `conhost` does not initiate the handoff and enters a no-visible-window mode, silently interacting with the console program.
 
