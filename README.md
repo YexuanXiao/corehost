@@ -91,17 +91,13 @@ This allows corehost to be used as an in-process library, and no matter how many
 
 Although corehost is written using platform-neutral code and relies only on features provided by Windows 8, corehost still deliberately restricts the minimum requirements via CMake to x86_64 v2, ARM v8.2A, and Windows 10. For window mode, the minimum requirement is Windows 11, because Windows 10 lacks the necessary modern DirectComposition technologies.
 
-## Console vs terminal
-
-You may be wondering: what is the difference between a console and a terminal? In Windows, "console" almost always specifically refers to conhost.exe (or csrss.exe before Windows 7), because only it implements the console API. The Windows console was invented alongside Windows NT in 1990, and it is based on the console API rather than VT sequences, which causes it to exhibit some behaviors that are not desirable today. The Windows console team refactored conhost.exe a decade ago so that it can act as a translator between the console API and VT sequences, allowing third-party terminals to continue using the more flexible VT sequences that are also more familiar to Unix users. Before that, third-party terminals had to manipulate conhost's window in some quirky ways and read its contents. When conhost is used standalone, it is both a console and a terminal; when conhost acts as a translator for the console API, it is only a console.
+For the difference between console and terminal, see docs/console-and-terminal.
 
 ## How to use it
 
 ### corehost as Windows conhost
 
 corehost implements all the functionality of conhost. conhost.exe can be directly replaced with corehostw.exe, and everything works as usual, while providing a better console.
-
-corehost solves the problem that the original version of conhost does not support opening the default terminal (e.g., Windows Terminal) when calling `AllocConsole`.
 
 The current default console protocol requires COM activation. Therefore, when a CLI program attached to a new console is launched as administrator, conhost can only use itself as the console. After replacing conhost with corehost, corehost will be launched instead.
 
@@ -115,11 +111,11 @@ The menu opened by Win + X will detect whether wt.exe exists and invoke it as th
 
 ### corehost as pseudo console
 
-corehost implements pseudo console functionality. Third-party terminals can use functions such as CreatePseudoConsole to create a pseudo console powered by corehost, which acts as a translator between the Windows console API and VT sequences.
+corehost implements pseudo console functionality. Third-party terminals can use functions such as `CreatePseudoConsole` to create a pseudo console powered by corehost, which acts as a translator between the Windows console API and VT sequences.
 
 ### corehost as default console
 
-Installing the MSIX package registers corehost as a default console candidate, and the third-party terminal must implement `ITerminalHandoff3` and register itself as the default terminal. When a console program is launched from the Run dialog, conhost.exe starts corehost first, and then corehost starts the third-party terminal. Due to OS limitations, MSIX must be installed in order to set corehost as the default console.
+For how to make corehost act as the default console and cooperate with third-party terminals, see docs/default-terminal-registration-prerequisites.
 
 ## Compatibility
 

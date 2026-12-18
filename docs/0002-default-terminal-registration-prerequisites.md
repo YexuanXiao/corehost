@@ -127,3 +127,11 @@ After selecting a default terminal:
 - `HKCU\Console\%%Startup\DelegationTerminal` will be populated with `{@CLSID_TERMINAL@}`.
 
 If these two values are invalid, conhost will try to launch Windows Terminal. If Windows Terminal also fails, conhost will launch its own GUI.
+
+## 8. Terminal In The Win + X Menu
+
+The menu opened by Win + X will detect whether wt.exe exists and invoke it as the terminal. A third-party console/terminal must register a `"wt.exe"` alias for itself so that the Win+X menu can launch it.
+
+## 9. Known Issues
+
+When a console program runs elevated (as administrator) and requests a new console, that console can only be conhost; conhost cannot delegate it to a third-party console. The reason is that an elevated conhost process cannot activate a default console registered through MSIX. Fixing this requires changes on the Windows side.

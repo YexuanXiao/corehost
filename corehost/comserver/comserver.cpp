@@ -238,9 +238,7 @@ struct console_handoff : com::implements<console_handoff, IConsoleHandoff, IClas
         LOG("created WT signal pipe read=%p write=%p", signal_read.get(), signal_write.get());
 
         // --- 阶段 3: 打开目标客户端进程 ---
-        // WT 会持有这个进程句柄来等待客户端退出，并可能需要 SET_INFORMATION
-        // 权限做 QoS 调整；这与原版 ConptyConnection::InitializeFromHandoff
-        // 对 client 句柄的需求一致。
+        // 第三方终端会持有这个进程句柄来等待客户端退出。
         // msg->Process 是客户端 pid，而不是 process group id。OpenProcess 返回
         // 的句柄在 create_terminal_pty 调用期间保持有效，WT 会复制自己的副本。
         auto client = open_client_process(msg);

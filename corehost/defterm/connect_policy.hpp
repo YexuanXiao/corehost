@@ -60,16 +60,16 @@ namespace corehost::defterm
         static_cast<unsigned>(msg.ConsoleApp), static_cast<unsigned>(msg.WindowVisible), msg.StartupFlags,
         msg.ShowWindow, msg.TitleLength, msg.ProcessGroupId);
 
+    // CREATE_NO_WINDOW
     if (!msg.WindowVisible)
     {
-        LOG("WindowVisible=false; headless conpty is expected");
         return false;
     }
 
+    // STARTINFOEXW::wShowWindow
     if (msg.StartupFlags & STARTF_USESHOWWINDOW)
     {
-        // 这些 ShowWindow 值表示调用方明确要求隐藏或最小化；defterm
-        // 不主动弹出终端窗口，后续会走 conpty/headless 路径。
+        // 将这些值视为隐藏窗口
         switch (msg.ShowWindow)
         {
         case SW_HIDE:
@@ -77,7 +77,6 @@ namespace corehost::defterm
         case SW_MINIMIZE:
         case SW_SHOWMINNOACTIVE:
         case SW_FORCEMINIMIZE:
-            LOG("hidden/minimized startup requested; headless conpty is expected showWindow=%u", msg.ShowWindow);
             return false;
         default:
             break;

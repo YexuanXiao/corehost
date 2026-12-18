@@ -119,8 +119,7 @@ class basic_thread
     // ── Waiting ──────────────────────────────────────────────
     //
     // join() waits forever; it is the only production way to wait for
-    // a worker. Timeouts are forbidden by project policy (see
-    // doc/design/0001.md 4.7).
+    // a worker.
     void join()
     {
         assert(valid());

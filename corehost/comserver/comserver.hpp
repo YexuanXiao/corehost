@@ -42,7 +42,7 @@ struct handoff_result
     // conpty 会话只持引用。
     coreio::process_registry processes;
 
-    // 0 不合法；默认值来自 corehost::config::default_console_size。
+    // 控制台的初始化大小，0不是合法值。
     interop::cell_extent size = corehost::config::default_console_size;
 };
 
