@@ -4,7 +4,7 @@
 
 This document describes the basic concepts of Windows default terminal support and what third-party terminals need to prepare.
 
-The default terminal feature first appeared in Windows 11 and was backported to Windows 10 Build 19041+.
+The default terminal feature first appeared in Windows 11 and was backported to Windows 10 Build 19045.3031+.
 
 The default terminal protocol is based on an out-of-process COM Server:
 
@@ -21,9 +21,11 @@ Because this mechanism is based on COM, there is a serious problem: COM Interfac
 
 There is only one solution: use MSIX to provide `OpenConsoleProxy.dll` and register the Interface/CLSID. MSIX (including sparse packages) allows multiple packages to provide the same Interface and correctly maintains them. Although I do not know which package it will ultimately choose (I guess it is the last registered one), as long as all packages that provide `OpenConsoleProxy.dll` implement it correctly, the default terminal feature works for any package.
 
-The source code for `OpenConsoleProxy.dll` can be found in the project's `proxy` directory.
+The source code of `OpenConsoleProxy.dll` can be found in the project's `proxy` directory.
 
-## 3. Interface and CLSID Requirements for OpenConsoleProxy.dll
+A complete AppxManifest.xml can be found in the project's `msix` directory. Note that corehost only implements IConsoleHandoff, so third-party terminals need to be adjusted according to the content below.
+
+## 3. Interface and CLSID Requirements of OpenConsoleProxy.dll
 
 `OpenConsoleProxy.dll` provides three Interfaces:
 
@@ -57,16 +59,37 @@ Register `OpenConsoleProxy.dll` in the MSIX package's `AppxManifest.xml` as foll
 
 After doing this, conhost can activate the COM server; otherwise, conhost will fail when calling `CoCreateInstance`.
 
-## 5. Declaration Requirements for Third-Party Terminals
+## 5. Declare the default console/terminal as ExeServer
 
 A third-party terminal must at least implement `IConsoleHandoff`, because conhost actually only activates the COM Server for `IConsoleHandoff`, not the one for `ITerminalHandoff3`. However, conhost (and Windows) requires both `IConsoleHandoff` and `ITerminalHandoff3` to be "declared as implemented" before it can be a default terminal candidate.
 
 Therefore, third-party terminals must make the following declarations in `AppxManifest.xml`:
 
 ```xml
+<com:Extension Category="windows.comServer">
+  <com:ComServer>
+    <com:ExeServer DisplayName="ConsoleServer"
+      Executable="console.exe"
+      Arguments="args">
+      <com:Class Id="@CLSID_CONSOLE@" />
+    </com:ExeServer>
+    <com:ExeServer DisplayName="TerminalServer"
+      Executable="terminal.exe"
+      Arguments="args">
+      <com:Class Id="@CLSID_TERMINAL@" />
+    </com:ExeServer>
+  </com:ComServer>
+</com:Extension>
+```
+
+Third-party consoles and third-party terminals must use the correct CLSIDs when calling `CoRegisterClassObject`.
+
+## 6. Declaration Requirements for Third-Party Terminals
+
+```xml
 <uap3:Extension Category="windows.appExtension">
   <uap3:AppExtension Name="com.microsoft.windows.console.host"
-    Id="Console"
+    Id="ConsoleExtension"
     DisplayName="Console"
     Description="Console">
     <uap3:Properties>
@@ -76,7 +99,7 @@ Therefore, third-party terminals must make the following declarations in `AppxMa
 </uap3:Extension>
 <uap3:Extension Category="windows.appExtension">
   <uap3:AppExtension Name="com.microsoft.windows.terminal.host"
-    Id="Terminal"
+    Id="TerminalExtension"
     DisplayName="Terminal"
     Description="Terminal">
     <uap3:Properties>
@@ -86,9 +109,9 @@ Therefore, third-party terminals must make the following declarations in `AppxMa
 </uap3:Extension>
 ```
 
-Third-party consoles and third-party terminals must use the correct CLSIDs when calling `CoRegisterClassObject`.
+The purpose of this fragment is to let Windows recognize that the MSIX package provides the default terminal; otherwise, it will not appear in Settings and be available for selection.
 
-## 6. Default Terminal Candidates and Registry Results
+## 7. Default Terminal Candidates and Registry Results
 
 After providing the above information, terminal candidates will appear in Settings app > System > Advanced > Default terminal.
 
