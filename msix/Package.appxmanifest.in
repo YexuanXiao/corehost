@@ -20,9 +20,8 @@
   The class and proxy-stub CLSIDs below are CoreHost's own; they are substituted
   from the top-level CMakeLists.txt (COREHOST_CLSID_CONSOLE,
   COREHOST_CLSID_PROXY, COREHOST_CLSID_SHELL_COMMAND), which also feeds the C++
-  constants and the PROXY_CLSID_IS compiled into proxy/<arch>/dlldata.c, so the
-  manifest and the binaries cannot drift apart. The interface IIDs are fixed by
-  proxy/*.idl and are spelled out here verbatim.
+  constants and the PROXY_CLSID_IS compiled into proxy/<arch>/dlldata.c.
+  The interface IIDs are fixed by proxy/*.idl and are spelled out here verbatim.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -155,10 +154,11 @@
 
         <com:Extension Category="windows.comInterface">
           <com:ComInterface>
-            <!-- The CLSID must be unique, and each package that provides a console
-             (WT Stable, WT Preview, WT Canary, corehost) must use a different ID. -->
+            <!-- The CLSID must be unique, and each package that provides
+             OpenConsoleProxy.dll must use a different ID. The CLSID is built
+             into the DLL. -->
             <com:ProxyStub Id="@COREHOST_CLSID_PROXY@"
-              DisplayName="OpenConsoleHandoffProxy"
+              DisplayName="OpenConsoleProxy"
               Path="OpenConsoleProxy.dll" />
             <com:Interface Id="E686C757-9A35-4A1C-B3CE-0BCC8B5C69F4"
               ProxyStubClsid="@COREHOST_CLSID_PROXY@" />
