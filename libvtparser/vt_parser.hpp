@@ -454,7 +454,7 @@ union vt_message_payload {
     vt_position_payload cpr;
     // SGR 图形属性修改。
     vt_sgr_payload sgr;
-    // Windows Terminal Win32 Input Mode 键盘事件。
+    // Win32 Input Mode 键盘事件。
     vt_win32_key_payload win32_key;
     // SGR 1006 鼠标事件。
     vt_mouse_payload mouse;

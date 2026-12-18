@@ -8,7 +8,7 @@
 # without depending on the whole console module. That matters because VT output
 # parsing has to run inside the console kernel (window mode needs it but has no
 # vt_in/vt_out handles), and libconsole cannot link libvtstate while libvtstate
-# links libconsole - see iomodel.md section 12.
+# links libconsole.
 add_library(libconsolestate INTERFACE)
 
 target_sources(libconsolestate

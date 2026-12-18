@@ -8,8 +8,7 @@ namespace corehost::uitext::box_drawing
 // Box Drawing characters are rendered from cell-relative line geometry
 // instead of the font's glyph outlines. Font glyphs carry anti-aliased
 // end caps which produce visible joints when identical glyphs are stacked
-// on adjacent rows. This covers U+2500..U+259F, matching the range that
-// Windows Terminal maps to its builtin glyphs.
+// on adjacent rows. This covers U+2500..U+259F Box Drawing and Block Elements.
 [[nodiscard]] bool contains(char16_t scalar) noexcept;
 
 // Rasterizes one cell-sized alpha mask. The caller passes the exact cell

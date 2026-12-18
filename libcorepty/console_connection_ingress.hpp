@@ -37,7 +37,7 @@ class console_connection_ingress
     console_connection_ingress(const console_connection_ingress &) = delete;
     console_connection_ingress &operator=(const console_connection_ingress &) = delete;
 
-    // CONNECT 的严格顺序：登记 → 初始化 → 分配句柄并完成（state_analysis.md 4.3）。
+    // CONNECT 的严格顺序：登记 → 初始化 → 分配句柄并完成。
     // 三步各自一个入口，调用方按顺序显式调用，不用回调。
     // handle() 只用于"首连接不需要初始化"的路径，内部仍是同两步。
     void register_connect(coreio::io_msg &message) noexcept

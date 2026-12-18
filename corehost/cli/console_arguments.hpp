@@ -31,7 +31,7 @@ enum class parse_error : int
     missing_text_measurement_value,
 };
 
-// 尽可能重用WindowsTerminal/conhost已有的命令行参数而不重新发明
+// 尽可能重用Windows Terminal/conhost已有的命令行参数而不重新发明
 
 inline constexpr std::u16string_view vt_mode_arg = u"--vtmode";
 inline constexpr std::u16string_view headless_arg = u"--headless";

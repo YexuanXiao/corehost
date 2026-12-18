@@ -7,15 +7,10 @@ target_include_directories(libconsole INTERFACE
 )
 
 target_link_libraries(libconsole INTERFACE
-    # console_state.hpp lives in libconsolestate, which brings libscreen,
-    # libconfig and common along with it.
     libconsolestate
     libinterop
     libcoreio
     libvtparser
-    # console_api owns an output-direction VT parser (iomodel.md §12), so the
-    # console module itself now depends on libvtstate. libvtstate depends on
-    # libconsolestate, not on libconsole, so this edge is acyclic.
     libvtstate
     common
 )

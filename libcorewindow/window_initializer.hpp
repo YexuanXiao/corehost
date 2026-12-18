@@ -1,9 +1,9 @@
 #pragma once
 
 // 窗口 app 的"首连接"策略。两种流程用两种类型表达，不在运行期判断：
-//   - no_connect_initializer     flow 7（宿主自建控制台并拉起客户端）
-//   - connect_initializer        flow 3/5（接管已协商的会话，有首连接）
-// 顺序固定：登记 → 应用 body → 分配句柄并完成（state_analysis.md 4.3）。
+//   - no_connect_initializer     （宿主自建控制台并拉起客户端）
+//   - connect_initializer        （接管已协商的会话，有首连接）
+// 顺序固定：登记 → 应用 body → 分配句柄并完成。
 
 #include "libcoreio/condrv_io.hpp"
 #include "libcorepty/console_connect.hpp"

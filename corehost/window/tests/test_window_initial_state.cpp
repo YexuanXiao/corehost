@@ -1,4 +1,4 @@
-// 窗口的初始尺寸与标题由 app 在 start() 之前设置（state_analysis.md 4.3 D2）。
+// 窗口的初始尺寸与标题由 app 在 start() 之前设置。
 // 窗口在 start() 里创建，创建参数必须来自 set_initial_size / set_initial_title，
 // 而不是构造期的固定值。这里直接验证这两个设置入口生效。
 

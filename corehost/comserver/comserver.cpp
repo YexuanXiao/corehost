@@ -113,7 +113,7 @@ void complete_terminal_handoff(REFCLSID terminal_clsid, PCCONSOLE_PORTABLE_ATTAC
     auto startup_title = coreio::server_title(connect_info);
     auto show_window = connect_show_window(connect_info);
 
-    // 顺序固定（state_analysis.md 4.3 A4）：登记进程 → 应用 body → 受理并完成。
+    // 顺序固定：登记进程 → 应用 body → 受理并完成。
     const auto group = connect_info.ProcessGroupId != 0 ? connect_info.ProcessGroupId : client_pid;
     result.processes.add(client_pid, group);
     apply_connect_size(result, connect_info);

@@ -39,7 +39,7 @@ struct handoff_result
     win32::handle condrv_output;
 
     // ConDrv 协议状态：客户端进程表。handoff 回调在受理 CONNECT 之前登记，
-    // conpty 会话只持引用（state_analysis.md 4.3 D3）。
+    // conpty 会话只持引用。
     coreio::process_registry processes;
 
     // 0 不合法；默认值来自 corehost::config::default_console_size。

@@ -18,7 +18,7 @@ namespace corehost::coreio
 struct condrv_objects
 {
     // 当前只建模一个 output；CreateConsoleScreenBuffer 的独立
-    // screen buffer 尚未实现，详见 CreateConsoleScreenBuffer.md。
+    // screen buffer 尚未实现。
     std::uintptr_t input_object{};
     std::uintptr_t input_handle{};
     std::uintptr_t output_object{};

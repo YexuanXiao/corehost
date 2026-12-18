@@ -743,7 +743,6 @@ class screen_buffer
     viewport view_;
     // Win32 multiple screen buffers are not modeled here. This is only the VT
     // alternate screen; its storage is cleared on every leave and re-entry.
-    // CreateConsoleScreenBuffer 的独立 buffer 语义见 CreateConsoleScreenBuffer.md。
     page alternate_;
     bool alternate_active_{};
     bizwen::deque<row_block> history_;

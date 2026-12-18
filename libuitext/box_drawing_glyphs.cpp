@@ -16,7 +16,7 @@ namespace corehost::uitext::box_drawing
 inline constexpr char32_t BoxDrawing_FirstChar = 0x2500;
 inline constexpr std::uint32_t BoxDrawing_CharCount = 0xA0;
 
-// Windows Terminal line-instruction table
+// Windows Terminal line-instruction table (BuiltinGlyphs.cpp)
 
 enum class Shape : std::uint32_t
 {
@@ -139,9 +139,8 @@ static_assert(sizeof(Instruction) == sizeof(std::uint32_t));
 
 static constexpr std::uint32_t InstructionsPerGlyph = 4;
 
-// Instruction geometry copied from Windows Terminal's BuiltinGlyphs.cpp
-// (src/renderer/atlas, MIT License). The rendering below is CPU alpha-mask
-// generation so the glyphs can share the existing text atlas pipeline.
+// The rendering below is CPU alpha-mask generation so the glyphs can share the
+// existing text atlas pipeline.
 static constexpr Instruction BoxDrawing[BoxDrawing_CharCount][InstructionsPerGlyph] = {
     // U+2500 ─ BOX DRAWINGS LIGHT HORIZONTAL
     {

@@ -1,4 +1,4 @@
-// 首连接顺序的共享实现（state_analysis.md 4.3）：登记 → 应用 body → 原始标题 → 分配句柄。
+// 首连接顺序的共享实现：登记 → 应用 body → 原始标题 → 分配句柄。
 // 这里验证 prepare_first_connect 的四个步骤都已发生，且顺序正确。
 
 #include "console_connect.hpp"

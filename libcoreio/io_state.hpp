@@ -17,8 +17,7 @@
 namespace corehost::coreio
 {
 
-// ConDrv 连接。两种 connection 通过同一组成员函数表达差异，io_state 不再用
-// requires/if constexpr 探测它们的形状（见 state_analysis.md 2.6）。
+// ConDrv 连接。两种 connection 通过同一组成员函数表达差异。
 //
 // 统一接口：
 //   static constexpr bool already_connected  构造时是否已有可用的 input/output
@@ -131,7 +130,7 @@ class io_state
         return accepted_;
     }
 
-    // CONNECT 的三个原子步骤（顺序固定，见 state_analysis.md 4.3）：
+    // CONNECT 的三个原子步骤：
     //   1. register_client  登记 pid 与进程组（P5.2）
     //   2. 调用方在两步之间做控制台初始化（P6）
     //   3. accept_client    分配句柄并准备完成（P5.3）
@@ -153,7 +152,7 @@ class io_state
     void accept_client(io_msg &message)
     {
         const auto pid = static_cast<DWORD>(message.descriptor.Process);
-        // 顺序不变量：accept 之前必须已经 register（见 state_analysis.md 4.3）。
+        // 顺序不变量：accept 之前必须已经 register。
         assert(processes_.contains(pid));
 
         if (!connected())

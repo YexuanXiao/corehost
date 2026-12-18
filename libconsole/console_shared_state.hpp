@@ -9,7 +9,7 @@
 namespace corehost::console
 {
 
-// 控制台状态的唯一读写通道。设计见 iomodel.md。
+// 控制台状态的唯一读写通道。
 //
 // 约定：
 // - screen / console_state / input_state 只在持有 lock() 时访问；

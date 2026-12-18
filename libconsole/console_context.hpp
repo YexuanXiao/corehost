@@ -99,7 +99,7 @@ class console_context
 
   private:
     // 单 screen buffer 模型；Win32 CreateConsoleScreenBuffer 的独立
-    // buffer registry 尚未实现，详见 CreateConsoleScreenBuffer.md。
+    // buffer registry。
     screen::screen_buffer screen_;
     console_state state_;
     consoleinput::input_state input_state_;

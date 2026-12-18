@@ -381,8 +381,8 @@ class console_raw_ingress
         raw_.push_back(static_cast<char8_t>(value));
     }
     // RAW_READ 在 ENABLE_LINE_INPUT 下的行会话：与 console_api 的 cooked 读各自
-    // 独立——两条读 API 可以交错挂起，共用一份行缓冲会互相污染（state_analysis.md
-    // 2.4 的 C2/C7）。它在行开始到 CRLF 之间有效，append_line_bytes 后复位。
+    // 独立——两条读 API 可以交错挂起，共用一份行缓冲会互相污染。
+    // 它在行开始到 CRLF 之间有效，append_line_bytes 后复位。
     consoleinput::line_editor line_;
     std::u16string line_echo_text_;
     utility::raw_u16buffer blanks_;

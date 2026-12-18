@@ -147,7 +147,7 @@ class font_style_format
 // ideograph advance ("水") per face and scales fallback font sizes to match
 // the primary face's 2-cell ideograph width. Windows Terminal instead keeps
 // the fallback glyph size and forces the shaped advance to 2 cells. The
-// current implementation does neither; see doc/window/0009-cjk-font-metrics.md.
+// current implementation does neither.
 class text_engine
 {
   public:

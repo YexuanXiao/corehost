@@ -126,4 +126,4 @@ After selecting a default terminal:
 - `HKCU\Console\%%Startup\DelegationConsole` will be populated with `{@CLSID_CONSOLE@}`;
 - `HKCU\Console\%%Startup\DelegationTerminal` will be populated with `{@CLSID_TERMINAL@}`.
 
-If these two values are invalid, conhost will try to launch Windows Terminal. If WindowsTerminal also fails, conhost will launch its own GUI.
+If these two values are invalid, conhost will try to launch Windows Terminal. If Windows Terminal also fails, conhost will launch its own GUI.

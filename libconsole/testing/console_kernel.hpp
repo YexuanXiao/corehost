@@ -3,8 +3,8 @@
 // 测试专用装配：console_context + console_shared_state + console_api 捆在一起，
 // 让测试只写一个对象就能同时驱动状态、API 与输出。
 //
-// 生产装配不使用它：三个 app 各自持有 context/shared/api（见 state_analysis.md
-// 的 C1 与 4.10）。这里没有任何 IO 状态，也不含 unique_ptr/可空成员——测试构造
+// 生产装配不使用它：三个 app 各自持有 context/shared/api。
+// 这里没有任何 IO 状态，也不含 unique_ptr/可空成员——测试构造
 // 的每个 console_kernel 都一定有 context、锁/事件与 api。
 
 #include "condrv_objects.hpp"

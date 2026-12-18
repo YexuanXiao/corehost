@@ -3058,7 +3058,6 @@ class console_api
     }
     // 单 buffer 模型：所有 output API 都作用于这个 buffer。
     // Win32 CreateConsoleScreenBuffer 的独立 buffer 尚未实现，
-    // 详见 CreateConsoleScreenBuffer.md。
     screen::screen_buffer &buffer_;
     console::console_state &state_;
     consoleinput::input_channel &input_;
@@ -3067,7 +3066,7 @@ class console_api
     // 窗口通路的端点由入口拥有，这里只读引用。
     coreio::window_endpoint &window_;
     // 输出方向的 VT 解析器。输入方向在 console_kernel_ingress 里另有自己的一份，
-    // 两者不共享状态（iomodel.md §12）。
+    // 两者不共享状态。
     utility::raw_u16buffer vt_raw_;
     vtparser::vt_parser vt_parser_{vt_raw_};
     vtstate::state_applier vt_applier_;
@@ -3089,7 +3088,7 @@ class console_api
     // CONSOLE_READCONSOLE 的请求级会话状态：只在该读请求挂起期间有效，完成即复位。
     // 它不是控制台共享状态，因此不放进 input_state。RAW_READ 在 ENABLE_LINE_INPUT
     // 下有自己的行会话（console_raw_ingress::line_）；两条读 API 可以交错挂起，
-    // 共用一份行缓冲会互相污染（state_analysis.md 2.4 的 C2/C7）。
+    // 共用一份行缓冲会互相污染。
     consoleinput::line_editor cooked_editor_;
     screen::coord cooked_origin_{};
     std::size_t cooked_echo_length_{};

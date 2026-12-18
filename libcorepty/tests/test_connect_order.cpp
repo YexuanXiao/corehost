@@ -1,7 +1,7 @@
-// CONNECT 的三个原子步骤必须按固定顺序执行（state_analysis.md 4.3）：
-//   1. register_client  登记进程（P5.2）
-//   2. 调用方初始化控制台（P6）
-//   3. accept_client    分配句柄并准备完成（P5.3）
+// CONNECT 的三个原子步骤必须按固定顺序执行：
+//   1. register_client  登记进程
+//   2. 调用方初始化控制台
+//   3. accept_client    分配句柄并准备完成
 //
 // 这个测试用固定连接和假 pipe，验证：
 //   - 登记之后、完成之前进程已经在册；

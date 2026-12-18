@@ -25,9 +25,7 @@ inline constexpr CLSID zero{};
 inline constexpr CLSID conhost{0xb23d10c0, 0xe52e, 0x411e, {0x9d, 0x5b, 0xc0, 0x9f, 0xdf, 0x70, 0x9c, 0x7d}};
 
 // ── Windows Terminal 稳定版 ──────────────────
-// IConsoleHandoff 实现
 inline constexpr CLSID wt_console{0x2eaca947, 0x7f5f, 0x4cfa, {0xba, 0x87, 0x8f, 0x7f, 0xbe, 0xef, 0xbe, 0x69}};
-// ITerminalHandoff 实现 (未使用，预留)
 inline constexpr CLSID wt_terminal{0xe12cff52, 0xa866, 0x4c77, {0x9a, 0x90, 0xf5, 0x70, 0xa7, 0xaa, 0x2c, 0x6b}};
 
 // ── Windows Terminal Preview ────────────────
@@ -42,8 +40,7 @@ inline constexpr CLSID wt_terminal_can{0x1706609c, 0xa4ce, 0x4c0d, {0xb7, 0xd2, 
 inline constexpr CLSID wt_console_dev{0x1f9f2bf5, 0x5bc3, 0x4f17, {0xb0, 0xe6, 0x91, 0x24, 0x13, 0xf1, 0xf4, 0x51}};
 inline constexpr CLSID wt_terminal_dev{0x051f34ee, 0xc1fd, 0x4b19, {0xaf, 0x75, 0x9b, 0xa5, 0x46, 0x48, 0x43, 0x4c}};
 
-// corehost 自身的 IConsoleHandoff 实现 — 用于 CoRegisterClassObject (-Embedding)
-// 注意：此 CLSID 用于自身的 COM 服务器注册，不在默认终端链中。
+// corehost 自身的 IConsoleHandoff 实现
 // 值由顶层 CMakeLists.txt 的 COREHOST_CLSID_CONSOLE 统一给出。
 inline constexpr CLSID corehost_console{COREHOST_CLSID_CONSOLE_IS};
 
@@ -82,17 +79,14 @@ namespace iid
 //  COM 接口 IID — 用于 QueryInterface / riid
 // ═══════════════════════════════════════════════
 
-// IConsoleHandoff — 默认终端移交的主接口
-// 方法: EstablishHandoff(server, inputEvent, msg, signalPipe, inboxProcess, &clientProcess)
+// IConsoleHandoff
 inline constexpr IID iid_console_handoff{0xe686c757, 0x9a35, 0x4a1c, {0xb3, 0xce, 0x0b, 0xcc, 0x8b, 0x5c, 0x69, 0xf4}};
 
-// IDefaultTerminalMarker — 空标记接口，声明"我是默认终端"
-// 无任何方法，仅继承 IUnknown
+// IDefaultTerminalMarker
 inline constexpr IID iid_default_terminal_marker{
     0x746e6bc0, 0xab05, 0x4e38, {0xab, 0x14, 0x71, 0xe8, 0x67, 0x63, 0x14, 0x1f}};
 
-// ITerminalHandoff3 — 第二个跃点：新 conhost → Windows Terminal
-// 方法: EstablishPtyHandoff(&in, &out, signal, reference, server, client, &startupInfo)
+// ITerminalHandoff3
 inline constexpr IID iid_terminal_handoff3{
     0x6f23da90, 0x15c5, 0x4203, {0x9d, 0xb0, 0x64, 0xe7, 0x3f, 0x1b, 0x1b, 0x00}};
 
