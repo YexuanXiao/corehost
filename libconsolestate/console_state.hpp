@@ -340,6 +340,11 @@ class console_state
         case private_mode::alternate_screen:
         case private_mode::text_measurement:
             return false;
+        case private_mode::ansi:
+            // DECANM always soft-resets the G0 charset selection, even when
+            // ANSI/VT52 mode itself does not change.
+            line_drawing_charset = false;
+            return private_modes_.set(mode, enabled);
         case private_mode::invalid:
             return false;
         default:

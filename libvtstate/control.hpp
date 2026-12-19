@@ -198,6 +198,12 @@ inline void append_device_attributes_response(String &output)
 }
 
 template <typename String>
+inline void append_vt52_device_attributes_response(String &output)
+{
+    output.append(u"\x1b/Z");
+}
+
+template <typename String>
 inline void append_private_mode_response(String &output, unsigned mode, unsigned status)
 {
     output.append(u"\x1b[?");

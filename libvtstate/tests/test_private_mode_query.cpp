@@ -121,6 +121,23 @@ int main()
     check(response.empty(), "mode set response must be empty");
     parser.reset();
 
+    parser.set_ansi_mode(false);
+    parser.reset();
+    const auto identify = parser.parse(u"\x1b" "Z");
+    check(identify.id == vtparser::vt_message_id::vt52_identify, "VT52 identify parses");
+    corehost::utility::raw_u16string identify_response;
+    check(corehost::vtstate::append_terminal_response(identify.id, identify.message, state, buffer,
+                                                      identify_response),
+          "host must answer VT52 identify");
+    check(identify_response == u"\x1b/Z", "VT52 identify response");
+    parser.set_ansi_mode(true);
+    parser.reset();
+
+    // DECANM soft-resets the G0 charset even when ANSI mode does not change.
+    state.line_drawing_charset = true;
+    (void)state.set_private_mode(corehost::console::private_mode::ansi, true);
+    check(!state.line_drawing_charset, "DECANM must soft-reset the charset");
+
     if (failures != 0)
     {
         std::fprintf(stderr, "private mode query test failed: %d\n", failures);

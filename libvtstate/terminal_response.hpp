@@ -24,6 +24,9 @@ template <typename String>
     case vtparser::vt_message_id::device_attributes:
         vtserializer::append_device_attributes_response(output);
         return true;
+    case vtparser::vt_message_id::vt52_identify:
+        vtserializer::append_vt52_device_attributes_response(output);
+        return true;
     case vtparser::vt_message_id::private_mode: {
         const auto &payload = message.payload.private_mode;
         if (!payload.query)

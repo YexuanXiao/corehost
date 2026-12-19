@@ -41,6 +41,8 @@
 //
 #pragma once
 #include <algorithm>
+#include <array>
+#include <cassert>
 #include <bit>
 #include <ranges>
 #include <cstdint>
@@ -167,6 +169,7 @@ enum class vt_message_id
     full_reset, // ESC c — RIS，硬复位
     report_cursor_position,
     device_attributes,
+    vt52_identify, // ESC Z — VT52 Identify
     cpr_response, // \x1b[Pl;PcR — 终端对 DSR CPR 的应答
 
     // 键盘输入消息。输入方向会转换为 INPUT_RECORD 或 cooked 编辑动作；输出
@@ -503,6 +506,9 @@ struct vt_parse_result
     // 当前 result 对应的结构化 payload。continue_ 时内容无效。调用方必须在
     // 下一次 parse/reset 前消费其中的 string_view。
     vt_message message;
+    // true 表示当前序列按 VT52 语法解析。VT52 序列在 ConPTY 中同样必须原样
+    // 转发给终端，且不能与 ANSI 模式下同 id 的 CSI 序列混淆。
+    bool vt52 = false;
 };
 
 // ── vt_parser ────────────────────────────────────────
@@ -529,12 +535,21 @@ class vt_parser
         apc,
         dcs,
         string_st,
+        // VT52 的 Direct Cursor Address 参数状态（ESC Y 后的两个字符）。
+        vt52_param,
     };
 
   public:
     // raw 由调用方持有，parser 把当前消息文本/标题 view 指向该缓冲。
     explicit vt_parser(utility::raw_u16buffer &raw) noexcept : _raw(raw), _ground_text{simd::select_ground_backend()}
     {
+    }
+
+    // DECANM 模式切换后由调用方同步解析语法。VT52 模式下 ESC 后的单字符
+    // 序列按 VT52 解析；ANSI 模式下按 CSI/OSC/SS3/ESC 解析。
+    void set_ansi_mode(bool ansi) noexcept
+    {
+        _ansi_mode = ansi;
     }
 
     [[nodiscard]] vt_parse_result parse(std::u16string_view input) noexcept
@@ -605,6 +620,7 @@ class vt_parser
             consumed,
             raw_sequence,
             message,
+            _vt52_sequence,
         };
     }
 
@@ -744,6 +760,8 @@ class vt_parser
             return _parse_string(ch);
         case parser_mode::string_st:
             return _parse_string_st(ch);
+        case parser_mode::vt52_param:
+            return _parse_vt52_param(ch);
         }
         std::unreachable();
     }
@@ -933,6 +951,11 @@ class vt_parser
             return vt_message_id::esc_character;
         }
 
+        if (!_ansi_mode)
+        {
+            return _parse_vt52_esc(ch);
+        }
+
         switch (ch)
         {
         case u'[':
@@ -992,6 +1015,106 @@ class vt_parser
         }
     }
 
+    [[nodiscard]] vt_message_id _parse_vt52_esc(char16_t ch) noexcept
+    {
+        _vt52_sequence = true;
+        if (ch == u'Y')
+        {
+            _reset_params();
+            _mode = parser_mode::vt52_param;
+            return vt_message_id::continue_;
+        }
+        auto id = _dispatch_vt52(ch);
+        _mode = parser_mode::ground;
+        return _finish_seq(id);
+    }
+
+    [[nodiscard]] vt_message_id _parse_vt52_param(char16_t ch) noexcept
+    {
+        if (ch == 0x7F)
+        {
+            return vt_message_id::continue_;
+        }
+        if (_is_c0_or_del(ch))
+        {
+            _set_unknown_sequence(_seq_start);
+            _mode = parser_mode::ground;
+            _reset_params();
+            return vt_message_id::unknown_sequence;
+        }
+        assert(_param_index < 2);
+        _params[_param_index++] = static_cast<int>(ch);
+        if (_param_index < 2)
+        {
+            return vt_message_id::continue_;
+        }
+
+        const auto row = static_cast<int>(_params[0]) - u' ' + 1;
+        const auto col = static_cast<int>(_params[1]) - u' ' + 1;
+        _reset_params();
+        _mode = parser_mode::ground;
+        _vt52_sequence = true;
+        _msg.payload.position.row =
+            static_cast<short>(std::clamp(row, 0, static_cast<int>(std::numeric_limits<short>::max())));
+        _msg.payload.position.col =
+            static_cast<short>(std::clamp(col, 0, static_cast<int>(std::numeric_limits<short>::max())));
+        _msg.payload.position.modifier = 0;
+        return vt_message_id::cursor_position;
+    }
+
+    [[nodiscard]] vt_message_id _dispatch_vt52(char16_t code) noexcept
+    {
+        switch (code)
+        {
+        case u'A':
+            _msg.payload.count.value = 1;
+            return vt_message_id::cursor_up;
+        case u'B':
+            _msg.payload.count.value = 1;
+            return vt_message_id::cursor_down;
+        case u'C':
+            _msg.payload.count.value = 1;
+            return vt_message_id::cursor_forward;
+        case u'D':
+            _msg.payload.count.value = 1;
+            return vt_message_id::cursor_backward;
+        case u'F':
+            return vt_message_id::designate_charset_line_drawing;
+        case u'G':
+            return vt_message_id::designate_charset_ascii;
+        case u'H':
+            _msg.payload.position.row = 1;
+            _msg.payload.position.col = 1;
+            _msg.payload.position.modifier = 0;
+            return vt_message_id::cursor_position;
+        case u'I':
+            return vt_message_id::reverse_index;
+        case u'J':
+            _msg.payload.erase_mode = 0;
+            return vt_message_id::erase_in_display;
+        case u'K':
+            _msg.payload.erase_mode = 0;
+            return vt_message_id::erase_in_line;
+        case u'Z':
+            return vt_message_id::vt52_identify;
+        case u'=':
+            return vt_message_id::keypad_app_mode;
+        case u'>':
+            return vt_message_id::keypad_numeric_mode;
+        case u'<': {
+            _last_mode_params[0] = 2;
+            auto &payload = _msg.payload.private_mode;
+            payload.modes = {_last_mode_params.data(), 1};
+            payload.enabled = true;
+            payload.query = false;
+            _ansi_mode = true;
+            return vt_message_id::private_mode;
+        }
+        default:
+            return vt_message_id::continue_;
+        }
+    }
+
     [[nodiscard]] vt_message_id _parse_ground_control(char16_t ch) noexcept
     {
         const auto kind = _classify_ground_char(ch);
@@ -1042,6 +1165,7 @@ class vt_parser
         _raw.clear();
         _seq_start = 0;
         _mode = parser_mode::ground;
+        _vt52_sequence = false;
     }
 
     // 解析出的消息体；消息类型由 parse(range) 返回的 vt_parse_result::id 给出。
@@ -1065,6 +1189,10 @@ class vt_parser
     // true 表示当前 CSI 使用 '?' private marker；只在 _mode==csi 时有意义。
     // CSI 私有标记字符（0 表示没有）：?\'?\' 或 \'<\'。
     char16_t _private_marker = 0;
+    // DECANM：true 为 ANSI，false 为 VT52。由调用方在模式命令生效后同步。
+    bool _ansi_mode = true;
+    // 当前结果是否来自 VT52 语法，见 vt_parse_result::vt52。
+    bool _vt52_sequence = false;
     // ── CSI 参数收集 ──
     // _params 保存已经被 ';' 结束的参数；_current_param 保存正在累积的参数。
     // _param_index 是已提交参数数量，范围 0..MAX_PARAMS。
