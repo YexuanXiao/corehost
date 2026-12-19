@@ -132,6 +132,12 @@ add_executable(test_output_title
 target_link_libraries(test_output_title PRIVATE libcorepty)
 add_test(NAME ConsoleOutput.Title COMMAND test_output_title)
 set_tests_properties(ConsoleOutput.Title PROPERTIES LABELS "consoleoutput" TIMEOUT 30)
+add_executable(test_output_window_visibility
+    test_output_window_visibility.cpp
+)
+target_link_libraries(test_output_window_visibility PRIVATE libcorepty)
+add_test(NAME ConsoleOutput.WindowVisibility COMMAND test_output_window_visibility)
+set_tests_properties(ConsoleOutput.WindowVisibility PROPERTIES LABELS "consoleoutput" TIMEOUT 30)
 add_executable(test_output_scrollback
     test_output_scrollback.cpp
 )

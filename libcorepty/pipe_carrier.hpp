@@ -16,6 +16,7 @@
 #include "win32/handle.hpp"
 
 #include <string_view>
+#include <atomic>
 
 namespace corehost::conpty
 {
@@ -24,13 +25,14 @@ class pipe_carrier
 {
   public:
     pipe_carrier(win32::handle_view vt_out, bool inherit_cursor, console::console_context &context,
-                 console::console_shared_state &shared, win32::event_view render_event)
-        : writer_{vt_out}, sink_{writer_, context, shared, render_event}
+                 console::console_shared_state &shared, win32::event_view render_event,
+                 win32::event_view visibility_event, const std::atomic<bool> &visible_state)
+        : writer_{vt_out}, sink_{writer_, context, shared, render_event, visibility_event, visible_state}
     {
         // 清屏 + 归位 + Win32 Input Mode；inherit_cursor 时请求一次光标位置。
         vtserializer::append_clear_screen(writer_.buffer());
         vtserializer::append_cup(writer_.buffer(), 0, 0);
-        writer_.buffer().append_text(u8"\x1b[?9001h");
+        vtserializer::append_private_mode(writer_.buffer(), u8"9001", true);
         if (inherit_cursor)
         {
             vtserializer::append_request_cursor_position(writer_.buffer());
@@ -56,10 +58,10 @@ class pipe_carrier
         return sink_.compose(output);
     }
 
-    // 退出前同步写一小段控制序列（关闭 Win32 Input Mode / Focus Event Mode）。
-    void write(std::u8string_view text)
+    // 退出前同步写私有模式关闭序列（关闭 Win32 Input Mode / Focus Event Mode）。
+    void write_private_mode(std::u8string_view mode, bool enabled)
     {
-        writer_.buffer().append_text(text);
+        vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
         writer_.flush();
     }
 

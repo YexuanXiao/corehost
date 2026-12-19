@@ -275,6 +275,22 @@ int main()
     decoder.decode(invalid, decoded);
     check(decoded == u"\uFFFD", "utf8 invalid replacement");
 
+    parser.reset();
+    result = parser.parse(u"\x1b[1t");
+    check(result.id == vt_message_id::window_show, "CSI 1 t must parse as window_show");
+    parser.reset();
+    result = parser.parse(u"\x1b[2t");
+    check(result.id == vt_message_id::window_hide, "CSI 2 t must parse as window_hide");
+    parser.reset();
+    result = parser.parse(u"\x1b[?1t");
+    check(result.id == vt_message_id::unknown_sequence, "private CSI 1 t must be unknown");
+    parser.reset();
+    result = parser.parse(u"\x1b[>2t");
+    check(result.id == vt_message_id::unknown_sequence, "greater-than marker CSI 2 t must be unknown");
+    parser.reset();
+    result = parser.parse(u"\x1b[2 t");
+    check(result.id == vt_message_id::unknown_sequence, "intermediate CSI 2 space t must be unknown");
+
     test_simd_helpers();
 
     if (failures != 0)

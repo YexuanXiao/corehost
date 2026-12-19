@@ -115,10 +115,10 @@ inline void append_cursor_shape(byte_buffer &output, corehost::config::cursor_st
                                            static_cast<std::size_t>(first - sequence)});
 }
 
-inline void append_private_mode(byte_buffer &output, int mode, bool enabled)
+inline void append_private_mode(byte_buffer &output, std::u8string_view mode, bool enabled)
 {
     output.append_text(u8"\x1b[?");
-    output.append_number(mode);
+    output.append_text(mode);
     output.append_text(enabled ? u8"h" : u8"l");
 }
 
@@ -184,6 +184,11 @@ inline void append_device_attributes_response(String &output)
 inline void append_request_cursor_position(byte_buffer &output)
 {
     output.append_text(u8"\x1b[6n");
+}
+
+inline void append_window_visibility(byte_buffer &output, bool visible)
+{
+    output.append_text(visible ? u8"\x1b[1t" : u8"\x1b[2t");
 }
 
 } // namespace corehost::vtserializer

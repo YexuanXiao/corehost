@@ -18,15 +18,15 @@ class output_state
 {
   public:
     // 活动屏切换（SetConsoleActiveScreenBuffer / 备用屏）。载体需要整帧重绘。
-    bool alternate_changed{};
-    bool title_changed{};
-    bool scrollback_cleared{};
-    bool cursor_changed{};
-    bool cursor_attributes_changed{true};
-    bool viewport_changed{};
-
+    bool alternate_changed : 1 {};
+    bool title_changed : 1 {};
+    bool scrollback_cleared : 1 {};
+    bool window_visibility_changed : 1 {};
+    bool cursor_changed : 1 {};
+    bool cursor_attributes_changed : 1 {true};
+    bool viewport_changed : 1 {};
     // DEC private mode 的最终值可能变了；消费方按快照比较得出差值。
-    bool private_modes_changed{};
+    bool private_modes_changed : 1 {};
 
     [[nodiscard]] bool take_private_modes_changed() noexcept
     {
@@ -63,6 +63,13 @@ class output_state
         return cleared;
     }
 
+    [[nodiscard]] bool take_window_visibility_changed() noexcept
+    {
+        const auto changed = window_visibility_changed;
+        window_visibility_changed = false;
+        return changed;
+    }
+
     [[nodiscard]] bool take_title_changed() noexcept
     {
         const auto changed = title_changed;
@@ -70,5 +77,7 @@ class output_state
         return changed;
     }
 };
+
+static_assert(sizeof(output_state) == 1, "output_state flags must stay packed");
 
 } // namespace corehost::console

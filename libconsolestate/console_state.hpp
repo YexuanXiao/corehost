@@ -239,6 +239,7 @@ class console_state
     std::uint64_t bell_count{};
     utility::raw_u16string title;
     utility::raw_u16string original_title;
+    bool window_visible{true};
     utility::raw_u16string selected_text_scratch_;
     utility::raw_u16string selected_text_line_;
     config::text_measurement measurement{config::text_measurement::console};
