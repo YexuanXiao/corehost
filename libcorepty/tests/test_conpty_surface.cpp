@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -47,6 +48,7 @@ int main()
         corehost::conpty::conpty_console_surface surface{carrier};
         corehost::utility::raw_u16buffer raw;
         corehost::vtparser::vt_parser parser{raw};
+        std::unique_lock<win32::srwlock> console_lock{kernel.shared_state().lock()};
 
         constexpr std::u16string_view queries[]{u"\x1b[6n", u"\x1b[?1000$p", u"\x1b[c"};
         for (const auto query : queries)
@@ -78,6 +80,63 @@ int main()
         surface.forward_application_vt(unknown);
         parser.reset();
 
+        constexpr std::u16string_view modes[]{
+            u"\x1b[?1000h", u"\x1b[?25l", u"\x1b[?1049h", u"\x1b[?7l", u"\x1b[?1004l",
+            u"\x1b[?9001l", u"\x1b[?1004;9001l", u"\x1b[?47h", u"\x1b[?2026h", u"\x1b[?25h",
+        };
+        for (const auto sequence : modes)
+        {
+            parser.reset();
+            const auto result = parser.parse(sequence);
+            if (result.id == corehost::vtparser::vt_message_id::continue_)
+            {
+                std::fprintf(stderr, "mode sequence did not parse\n");
+                ::CloseHandle(write_pipe);
+                ::CloseHandle(read_pipe);
+                return EXIT_FAILURE;
+            }
+            surface.forward_application_vt(result);
+            parser.reset();
+        }
+
+        surface.on_console_api_auto_wrap(false);
+        surface.on_console_api_cursor_visibility(false);
+        surface.on_console_api_auto_wrap(true);
+        surface.on_console_api_cursor_visibility(true);
+        surface.on_console_api_mouse_input(true);
+        surface.on_console_api_mouse_input(false);
+        surface.on_console_api_alternate_screen(true);
+        surface.on_console_api_alternate_screen(false);
+
+        (void)kernel.screen().write_text_lines(u"ORDER", kernel.state().measurement,
+                                               kernel.state().ambiguous_is_wide, kernel.state().default_style,
+                                               (kernel.state().output_mode & 0x0002) != 0,
+                                               kernel.state().scroll_top(), kernel.state().scroll_bottom(), true,
+                                               kernel.state().default_hyperlink);
+        parser.reset();
+        const auto ordered = parser.parse(u"\x1b[?31337h");
+        if (ordered.id != corehost::vtparser::vt_message_id::private_mode)
+        {
+            std::fprintf(stderr, "ordered mode did not parse\n");
+            ::CloseHandle(write_pipe);
+            ::CloseHandle(read_pipe);
+            return EXIT_FAILURE;
+        }
+        surface.forward_application_vt(ordered);
+        parser.reset();
+
+        parser.reset();
+        const auto reset = parser.parse(u"\x1b" u"c");
+        if (reset.id != corehost::vtparser::vt_message_id::full_reset)
+        {
+            std::fprintf(stderr, "RIS did not parse\n");
+            ::CloseHandle(write_pipe);
+            ::CloseHandle(read_pipe);
+            return EXIT_FAILURE;
+        }
+        surface.forward_application_vt(reset);
+        parser.reset();
+
         if (!kernel.input().empty())
         {
             std::fprintf(stderr, "ConPTY must not deliver local query responses\n");
@@ -98,10 +157,42 @@ int main()
     }
 
     const std::string output{bytes, read};
-    if (output.find("\x1b[6n") == std::string::npos || output.find("\x1b[?1000$p") == std::string::npos ||
-        output.find("\x1b[c") == std::string::npos || output.find("\x1b[?5x") == std::string::npos)
+    constexpr std::string_view expected[]{
+        "\x1b[6n",
+        "\x1b[?1000$p",
+        "\x1b[c",
+        "\x1b[?5x",
+        "\x1b[?1000h",
+        "\x1b[?25l",
+        "\x1b[?1049h",
+        "\x1b[?7l",
+        "\x1b[?47h",
+        "\x1b[?2026h",
+        "\x1b[?1004l\x1b[?1004h",
+        "\x1b[?9001l\x1b[?9001h",
+        "\x1b[?1004;9001l\x1b[?1004h\x1b[?9001h",
+        "\x1b[?7l\x1b[?25l\x1b[?7h\x1b[?25h",
+        "\x1b[?1003;1006h",
+        "\x1b[?1003;1006l",
+        "\x1b[?1049l",
+        "\x1b" "c\x1b[?1004h\x1b[?9001h",
+    };
+    for (const auto sequence : expected)
     {
-        std::fprintf(stderr, "ConPTY surface did not forward queries/unknown sequences: %s\n", output.c_str());
+        if (output.find(sequence) == std::string::npos)
+        {
+            std::fprintf(stderr, "ConPTY surface did not forward sequence: %s\n", output.c_str());
+            ::CloseHandle(write_pipe);
+            ::CloseHandle(read_pipe);
+            return EXIT_FAILURE;
+        }
+    }
+
+    const auto ordered_text = output.find("ORDER");
+    const auto ordered_mode = output.find("\x1b[?31337h");
+    if (ordered_text == std::string::npos || ordered_mode == std::string::npos || ordered_text > ordered_mode)
+    {
+        std::fprintf(stderr, "pending screen output was not flushed before raw VT: %s\n", output.c_str());
         ::CloseHandle(write_pipe);
         ::CloseHandle(read_pipe);
         return EXIT_FAILURE;

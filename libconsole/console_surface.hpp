@@ -19,6 +19,22 @@ struct host_console_surface
     {
     }
 
+    void on_console_api_auto_wrap(bool) noexcept
+    {
+    }
+
+    void on_console_api_cursor_visibility(bool) noexcept
+    {
+    }
+
+    void on_console_api_mouse_input(bool) noexcept
+    {
+    }
+
+    void on_console_api_alternate_screen(bool) noexcept
+    {
+    }
+
     template <typename InputChannel>
     void deliver_terminal_query(utility::raw_u16string &&response, InputChannel &input)
     {

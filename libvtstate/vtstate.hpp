@@ -486,8 +486,6 @@ class state_applier
             // blinking block (which looks wide and uses the profile cursor color).
             state.cursor().default_shape = true;
             state.cursor().blinking = true;
-            state.output.cursor_attributes_changed = true;
-            state.output.cursor_changed = true;
             return;
         }
 
@@ -508,8 +506,6 @@ class state_applier
         }
         // DECSCUSR: 1/3/5 blink, 2/4/6 steady.
         state.cursor().blinking = shape == 1 || shape == 3 || shape == 5;
-        state.output.cursor_attributes_changed = true;
-        state.output.cursor_changed = true;
     }
 
     // DECSTR（CSI ! p）：软复位。复原终端语义状态，但不动屏幕内容、历史、
@@ -527,8 +523,6 @@ class state_applier
         state.line_drawing_charset = false;
         state.reset_private_modes(false);
         state.cursor().default_shape = true;
-        state.output.cursor_attributes_changed = true;
-        state.output.cursor_changed = true;
 
         state.reset_scroll_region(buffer.height());
     }
@@ -568,8 +562,6 @@ class state_applier
         state.reset_tab_stops(buffer.width());
 
         state.cursor().default_shape = true;
-        state.output.cursor_attributes_changed = true;
-        state.output.cursor_changed = true;
         state.output.viewport_changed = true;
     }
 

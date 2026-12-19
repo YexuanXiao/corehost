@@ -33,6 +33,56 @@ void push_edit(corehost::consoleinput::input_channel &queue, char16_t character)
     key.character = character;
     queue.push(corehost::consoleinput::input_event{key});
 }
+
+struct api_surface_record
+{
+    int auto_wrap_calls{};
+    int cursor_visibility_calls{};
+    int mouse_calls{};
+    int alternate_calls{};
+    bool auto_wrap{};
+    bool cursor_visible{};
+    bool mouse_input{};
+    bool alternate{};
+};
+
+struct recording_surface
+{
+    api_surface_record *record{};
+
+    void forward_application_vt(const corehost::vtparser::vt_parse_result &) noexcept
+    {
+    }
+
+    template <typename InputChannel>
+    void deliver_terminal_query(corehost::utility::raw_u16string &&, InputChannel &) noexcept
+    {
+    }
+
+    void on_console_api_auto_wrap(bool enabled) noexcept
+    {
+        ++record->auto_wrap_calls;
+        record->auto_wrap = enabled;
+    }
+
+    void on_console_api_cursor_visibility(bool visible) noexcept
+    {
+        ++record->cursor_visibility_calls;
+        record->cursor_visible = visible;
+    }
+
+    void on_console_api_mouse_input(bool enabled) noexcept
+    {
+        ++record->mouse_calls;
+        record->mouse_input = enabled;
+    }
+
+    void on_console_api_alternate_screen(bool enabled) noexcept
+    {
+        ++record->alternate_calls;
+        record->alternate = enabled;
+    }
+};
 } // namespace
 
 struct console_api_fixture
@@ -1443,6 +1493,117 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     {
         std::fprintf(stderr, "invalid output mode accepted\n");
         return EXIT_FAILURE;
+    }
+
+    // Console API mode changes must reach the environment Surface without
+    // mutating the application private-mode state for ENABLE_MOUSE_INPUT.
+    {
+        const auto saved_output_mode = state.output_mode;
+        const auto saved_input_mode = state.input_mode;
+        const auto saved_input_private_mode = state.input_private_mode;
+        const auto saved_auto_wrap =
+            state.private_mode_enabled(corehost::console::private_mode::auto_wrap);
+        const auto saved_output_object = mode_objects.output_object;
+        const auto saved_alternate_object = mode_objects.alternate_object;
+        const auto saved_alternate_changed = state.output.alternate_changed;
+        const auto saved_cursor_visible = state.cursor().visible;
+        const auto saved_cursor_size = state.cursor().size;
+        const auto saved_buffer_alternate = buffer.alternate_active();
+        mode_objects.output_object = 0x66;
+
+        api_surface_record record;
+        corehost::consoleapi::console_api<recording_surface> tracked_api{
+            buffer, state, test_input, mode_objects, test_window, test_processes, test_payload,
+            recording_surface{&record}};
+
+        state.input_mode = 0;
+        state.input_private_mode = 0;
+        set_mode_message.descriptor.Object = 0x55;
+        set_mode_request->Mode = 0x0010;
+        tracked_api.handle(set_mode_message);
+        if (record.mouse_calls != 1 || !record.mouse_input)
+        {
+            std::fprintf(stderr, "ENABLE_MOUSE_INPUT Surface sync missing\n");
+            return EXIT_FAILURE;
+        }
+        set_mode_request->Mode = 0;
+        tracked_api.handle(set_mode_message);
+        if (record.mouse_calls != 2 || record.mouse_input)
+        {
+            std::fprintf(stderr, "ENABLE_MOUSE_INPUT disable Surface sync missing\n");
+            return EXIT_FAILURE;
+        }
+
+        state.input_mode = 0;
+        state.input_private_mode = 0;
+        set_mode_request->Mode = 0x0010 | 0x0040;
+        tracked_api.handle(set_mode_message);
+        if (record.mouse_calls != 2)
+        {
+            std::fprintf(stderr, "quick edit must suppress effective mouse input sync\n");
+            return EXIT_FAILURE;
+        }
+
+        (void)state.set_private_mode(corehost::console::private_mode::auto_wrap, true);
+        state.output_mode |= 0x0002;
+        record.auto_wrap_calls = 0;
+        set_mode_message.descriptor.Object = 0x66;
+        set_mode_request->Mode = 0x0001;
+        tracked_api.handle(set_mode_message);
+        if (record.auto_wrap_calls != 1 || record.auto_wrap)
+        {
+            std::fprintf(stderr, "ENABLE_WRAP_AT_EOL_OUTPUT Surface sync missing\n");
+            return EXIT_FAILURE;
+        }
+
+        corehost::coreio::io_msg cursor_info_message{};
+        cursor_info_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SETCURSORINFO_MSG);
+        cursor_info_message.descriptor.OutputSize = sizeof(cursor_info_message.body);
+        auto *cursor_info_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(cursor_info_message.body);
+        cursor_info_header->ApiNumber = ConsolepSetCursorInfo;
+        auto *cursor_set =
+            reinterpret_cast<CONSOLE_SETCURSORINFO_MSG *>(cursor_info_message.body + sizeof(CONSOLE_MSG_HEADER));
+        cursor_set->CursorSize = 50;
+        cursor_set->Visible = FALSE;
+        const auto visibility_calls = record.cursor_visibility_calls;
+        tracked_api.handle(cursor_info_message);
+        if (record.cursor_visibility_calls != visibility_calls + 1 || record.cursor_visible)
+        {
+            std::fprintf(stderr, "SetConsoleCursorInfo Surface sync missing\n");
+            return EXIT_FAILURE;
+        }
+
+        mode_objects.alternate_object = 0x77;
+        corehost::coreio::io_msg active_message{};
+        active_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER);
+        active_message.descriptor.OutputSize = sizeof(active_message.body);
+        active_message.descriptor.Object = 0x77;
+        auto *active_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(active_message.body);
+        active_header->ApiNumber = ConsolepSetActiveScreenBuffer;
+        tracked_api.handle(active_message);
+        if (record.alternate_calls != 1 || !record.alternate || !buffer.alternate_active())
+        {
+            std::fprintf(stderr, "SetConsoleActiveScreenBuffer Surface sync missing\n");
+            return EXIT_FAILURE;
+        }
+        active_message.descriptor.Object = 0;
+        tracked_api.handle(active_message);
+        if (record.alternate_calls != 2 || record.alternate || buffer.alternate_active())
+        {
+            std::fprintf(stderr, "SetConsoleActiveScreenBuffer main sync missing\n");
+            return EXIT_FAILURE;
+        }
+
+        state.input_mode = saved_input_mode;
+        state.input_private_mode = saved_input_private_mode;
+        (void)state.set_private_mode(corehost::console::private_mode::auto_wrap, saved_auto_wrap);
+        state.output_mode = saved_output_mode;
+        buffer.set_alternate(saved_buffer_alternate);
+        state.cursor().visible = saved_cursor_visible;
+        state.cursor().size = saved_cursor_size;
+        state.output.alternate_changed = saved_alternate_changed;
+        mode_objects.output_object = saved_output_object;
+        mode_objects.alternate_object = saved_alternate_object;
     }
 
     win32::event initial_queue_event{win32::create_tag, true, false};

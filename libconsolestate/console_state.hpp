@@ -316,7 +316,6 @@ class console_state
             {
                 output_mode &= ~mask;
             }
-            output.private_modes_changed = true;
             return true;
         }
         case private_mode::cursor_blinking:
@@ -325,9 +324,6 @@ class console_state
                 return false;
             }
             cursor_.blinking = enabled;
-            output.cursor_attributes_changed = true;
-            output.cursor_changed = true;
-            output.private_modes_changed = true;
             return true;
         case private_mode::cursor_visible:
             if (cursor_.visible == enabled)
@@ -335,9 +331,6 @@ class console_state
                 return false;
             }
             cursor_.visible = enabled;
-            output.cursor_attributes_changed = true;
-            output.cursor_changed = true;
-            output.private_modes_changed = true;
             return true;
         case private_mode::alternate_screen:
         case private_mode::text_measurement:
@@ -349,7 +342,6 @@ class console_state
             {
                 return false;
             }
-            output.private_modes_changed = true;
             return true;
         }
     }
@@ -586,7 +578,6 @@ inline bool console_state::restore_alt_cursor(screen::screen_buffer &screen) noe
     {
         return false;
     }
-    output.cursor_changed = true;
     default_style = alt_saved_cursor.style;
     if (keep_default_shape)
     {
@@ -594,8 +585,6 @@ inline bool console_state::restore_alt_cursor(screen::screen_buffer &screen) noe
         // global terminal state and must survive the alternate-buffer switch
         // that edit.exe performs after emitting "0 q".
         cursor_.default_shape = true;
-        output.cursor_attributes_changed = true;
-        output.cursor_changed = true;
     }
     return true;
 }

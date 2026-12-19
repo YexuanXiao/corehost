@@ -1391,6 +1391,7 @@ class console_api
                 coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
                 return;
             }
+            const auto old_input_mode = state_.input_mode;
             state_.input_mode = requested & ~private_input;
             if ((requested & 0x0080) != 0)
             {
@@ -1411,6 +1412,17 @@ class console_api
             // mouse tracking，SetConsoleMode 不应清除这些私有模式。
             // 1004 同样是 VT 输入模式，不受 ENABLE_WINDOW_INPUT 控制；非 VT
             // 输入模式的窗口焦点始终产生 FOCUS_EVENT。
+            //
+            // Conhost nevertheless tells the terminal about the effective API
+            // mouse-input switch with ?1003;1006, without changing the local
+            // private-mode state (the two sources are independent).
+            const bool quick_edit = (state_.input_private_mode & 0x0040) != 0;
+            const bool old_mouse = ((old_input_mode & 0x0010) != 0) && !quick_edit;
+            const bool new_mouse = ((state_.input_mode & 0x0010) != 0) && !quick_edit;
+            if (old_mouse != new_mouse)
+            {
+                surface_.on_console_api_mouse_input(new_mouse);
+            }
         }
         else
         {
@@ -1421,14 +1433,19 @@ class console_api
             }
             const auto previous_wrap = state_.private_mode_enabled(console::private_mode::auto_wrap);
             const auto new_mode = info->Mode;
+            const auto new_wrap = (new_mode & 0x0002) != 0;
             state_.output_mode = new_mode & ~0x0002;
             if (previous_wrap)
             {
                 state_.output_mode |= 0x0002;
             }
             // Mode 7 and ENABLE_WRAP_AT_EOL_OUTPUT are the same state. Go through
-            // the mode setter so the output delta records the transition.
-            (void)state_.set_private_mode(console::private_mode::auto_wrap, (new_mode & 0x0002) != 0);
+            // the canonical mode state so queries and API sync observe it.
+            (void)state_.set_private_mode(console::private_mode::auto_wrap, new_wrap);
+            if (previous_wrap != new_wrap)
+            {
+                surface_.on_console_api_auto_wrap(new_wrap);
+            }
         }
         coreio::prepare_completion(message);
         return;
@@ -1440,8 +1457,19 @@ class console_api
         // 不支持 Win32 的独立 screen buffer；CreateConsoleScreenBuffer
         // 创建的 handle 不会走到这里产生真正的 buffer 切换。
         const bool alternate = objects_.alternate_object != 0 && message.descriptor.Object == objects_.alternate_object;
+        const bool was_alternate = buffer_.alternate_active();
+        if (was_alternate == alternate)
+        {
+            coreio::prepare_completion(message);
+            return;
+        }
+        surface_.on_console_api_alternate_screen(alternate);
         buffer_.set_alternate(alternate);
         state_.output.alternate_changed = true;
+        // WriteScreenInfo also resynchronizes the cursor and auto-wrap modes
+        // after the screen content has been emitted.
+        surface_.on_console_api_cursor_visibility(state_.cursor().visible);
+        surface_.on_console_api_auto_wrap(state_.private_mode_enabled(console::private_mode::auto_wrap));
         coreio::prepare_completion(message);
         return;
     }
@@ -2655,9 +2683,8 @@ class console_api
             return;
         }
         state_.cursor().visible = info->Visible != FALSE;
-        state_.output.cursor_attributes_changed = true;
         state_.cursor().size = info->CursorSize;
-        state_.output.cursor_changed = true;
+        surface_.on_console_api_cursor_visibility(state_.cursor().visible);
         coreio::prepare_completion(message);
         return;
     }

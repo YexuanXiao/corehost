@@ -141,12 +141,6 @@ add_executable(test_input_mouse
 target_link_libraries(test_input_mouse PRIVATE libcorepty)
 add_test(NAME ConsoleInput.MouseState COMMAND test_input_mouse)
 set_tests_properties(ConsoleInput.MouseState PROPERTIES LABELS "consoleinput" TIMEOUT 30)
-add_executable(test_output_private_modes
-    test_output_private_modes.cpp
-)
-target_link_libraries(test_output_private_modes PRIVATE libcorepty)
-add_test(NAME ConsoleOutput.PrivateModes COMMAND test_output_private_modes)
-set_tests_properties(ConsoleOutput.PrivateModes PROPERTIES LABELS "consoleoutput" TIMEOUT 30)
 add_executable(test_output_title
     test_output_title.cpp
 )

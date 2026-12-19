@@ -46,8 +46,6 @@ int main()
         check(corehost::console::output_changed(output), "title-only frame must be publishable");
 
         output.title_changed = false;
-        output.private_modes_changed = true;
-        check(corehost::console::output_changed(output), "mode-only frame must be publishable");
     }
 
     HANDLE read_pipe = nullptr;

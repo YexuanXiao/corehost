@@ -72,6 +72,17 @@ class pipe_carrier
         sink_.forward_application_vt(sequence);
     }
 
+    void write_mouse_input_mode(bool enabled)
+    {
+        sink_.write_mouse_input_mode(enabled);
+    }
+
+    // 调用者持有 console lock。先输出此前的 API 屏幕变化，再发原始 VT/API 模式。
+    void flush_pending_output()
+    {
+        sink_.flush_pending_output();
+    }
+
     [[nodiscard]] win32::event_view closed_event() const noexcept
     {
         return sink_.closed_event();

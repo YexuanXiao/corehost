@@ -129,6 +129,14 @@ inline void append_private_mode(byte_buffer &output, unsigned mode, bool enabled
     output.append_text(enabled ? u8"h" : u8"l");
 }
 
+// Conhost couples the console API mouse-input switch to both VT mouse tracking
+// and SGR encoding in one sequence.
+inline void append_mouse_input_mode(byte_buffer &output, bool enabled)
+{
+    output.append_text(u8"\x1b[?1003;1006");
+    output.append_text(enabled ? u8"h" : u8"l");
+}
+
 inline void append_erase_line(byte_buffer &output, int mode = 0)
 {
     output.append_text(u8"\x1b[");

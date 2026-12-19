@@ -70,8 +70,6 @@ class console_context
         output.viewport_changed = state_.output.take_viewport_changed();
         output.damage = screen_.has_damage();
         output.cursor_changed = state_.output.take_cursor_changed();
-        output.cursor_attributes_changed = state_.output.take_cursor_attributes_changed();
-        output.private_modes_changed = state_.output.take_private_modes_changed();
         output.title_changed = state_.output.take_title_changed();
         output.scrollback_cleared = state_.output.take_scrollback_cleared();
         output.window_visibility_changed = state_.output.take_window_visibility_changed();
