@@ -1437,17 +1437,7 @@ class console_api
                 coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
                 return;
             }
-            const auto previous_wrap = state_.private_mode_enabled(console::private_mode::auto_wrap);
-            const auto new_mode = info->Mode;
-            const auto new_wrap = (new_mode & 0x0002) != 0;
-            state_.output_mode = new_mode & ~0x0002;
-            if (previous_wrap)
-            {
-                state_.output_mode |= 0x0002;
-            }
-            // Mode 7 and ENABLE_WRAP_AT_EOL_OUTPUT are the same state. Go through
-            // the canonical mode engine so queries and API sync observe it.
-            output_processor_.mode_engine().set_console_api_auto_wrap(new_wrap);
+            output_processor_.mode_engine().set_console_api_output_mode(info->Mode);
         }
         coreio::prepare_completion(message);
         return;

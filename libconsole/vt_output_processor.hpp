@@ -95,6 +95,10 @@ class vt_output_processor
             surface_.commit_application_vt(result, understood);
             parser_.reset();
         }
+        if (batch_started)
+        {
+            surface_.end_application_vt();
+        }
         return size;
     }
 

@@ -7,6 +7,7 @@
 #include "large_mixed_vt_cjk_output_test.hpp"
 #include "long_line_three_vt_output_test.hpp"
 #include "powershell_type_realistic_build_output_test.hpp"
+#include "private_mode_matrix_test.hpp"
 #include "sgr_sequence_matrix_test.hpp"
 
 namespace bench
@@ -118,6 +119,20 @@ inline std::vector<scenario_result> run_worker_bench(std::string host_label, std
                                      run_sgr_sequence_case(host_label, std::move(name), test_case.name,
                                                            4ull * 1024ull * 1024ull, std::chrono::seconds{10}));
             }
+        }
+
+        if (should_run_scenario(scenario_filter, "private-mode-dense"))
+        {
+            append_worker_sample(results,
+                                 run_private_mode_dense(host_label, "private-mode-dense", 2ull * 1024ull * 1024ull,
+                                                        std::chrono::seconds{30}));
+        }
+
+        if (should_run_scenario(scenario_filter, "private-mode-api-alternate"))
+        {
+            append_worker_sample(results,
+                                 run_private_mode_api_alternate(host_label, "private-mode-api-alternate",
+                                                                512ull * 1024ull, std::chrono::seconds{30}));
         }
 
         if (should_run_scenario(scenario_filter, "cjk-terminal-input"))

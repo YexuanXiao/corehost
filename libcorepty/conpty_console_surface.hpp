@@ -19,6 +19,8 @@ namespace corehost::conpty
 class conpty_console_surface
 {
   public:
+    static constexpr bool owns_terminal_queries = false;
+
     conpty_console_surface() noexcept = default;
 
     explicit conpty_console_surface(pipe_carrier &carrier) noexcept : carrier_{&carrier}
@@ -35,7 +37,8 @@ class conpty_console_surface
     {
         assert(carrier_ != nullptr);
         assert(!result.raw_output.empty());
-        carrier_->forward_application_vt(result.raw_output, understood);
+        const bool reset_shadow = result.id == vtparser::vt_message_id::full_reset && understood;
+        carrier_->append_application_vt(result.raw_output, understood, reset_shadow);
         if (result.id == vtparser::vt_message_id::full_reset)
         {
             reassert_host_modes();
@@ -44,6 +47,12 @@ class conpty_console_surface
         {
             reassert_reset_host_modes(result.message);
         }
+    }
+
+    void end_application_vt()
+    {
+        assert(carrier_ != nullptr);
+        carrier_->end_application_vt();
     }
 
     // Console API changes must reach the terminal through the same ordering
@@ -109,18 +118,18 @@ class conpty_console_surface
         }
         if (reassert_focus)
         {
-            carrier_->write_private_mode(u8"1004", true);
+            carrier_->append_private_mode(u8"1004", true);
         }
         if (reassert_win32_input)
         {
-            carrier_->write_private_mode(u8"9001", true);
+            carrier_->append_private_mode(u8"9001", true);
         }
     }
 
     void reassert_host_modes()
     {
-        carrier_->write_private_mode(u8"1004", true);
-        carrier_->write_private_mode(u8"9001", true);
+        carrier_->append_private_mode(u8"1004", true);
+        carrier_->append_private_mode(u8"9001", true);
     }
 
     pipe_carrier *carrier_{};

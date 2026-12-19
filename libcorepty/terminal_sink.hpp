@@ -55,42 +55,87 @@ class terminal_sink
         thread_ = win32::basic_thread{&terminal_sink::thread_entry, this, {.name = u"corehost-terminal-writer"}};
     }
 
-    // Start one application output batch. Pending API-driven output must be
-    // written before the first raw VT sequence, and LF translation state is
-    // scoped to the batch like conhost's WriteCharsVT call.
+    // Start one application output batch. Pending API-driven output is written
+    // before the batch, then the output lock is retained so the whole batch is
+    // composed into the existing writer buffer and written once at end.
     void begin_application_vt()
     {
-        flush_pending_output();
+        assert(!application_vt_batch_active_);
+        std::unique_lock<win32::srwlock> output_lock{output_mutex_};
+        writer_.buffer().clear();
+        const auto bytes = compose(context_.take_output());
+        if (!bytes.empty())
+        {
+            write_frame(bytes);
+        }
+        writer_.buffer().clear();
+        application_vt_previous_cr_ = false;
+        application_output_lock_ = std::move(output_lock);
+        application_vt_batch_active_ = true;
+    }
+
+    // Append one raw application result (or the newly consumed part of a split
+    // sequence) into the batch. The batch is written by end_application_vt.
+    void append_application_vt(std::u16string_view sequence, bool understood, bool reset_shadow)
+    {
+        assert(application_vt_batch_active_);
+        assert(application_output_lock_.owns_lock());
+        if (!sequence.empty())
+        {
+            if ((context_.state().output_mode & 0x0008) != 0)
+            {
+                vtserializer::append_utf16(writer_.buffer(), sequence);
+            }
+            else
+            {
+                vtserializer::append_utf16_translate_crlf(writer_.buffer(), sequence, application_vt_previous_cr_);
+            }
+        }
+        if (reset_shadow)
+        {
+            assert(understood);
+            shadow_unknown_ = false;
+        }
+        if (!understood)
+        {
+            shadow_unknown_ = true;
+        }
+    }
+
+    // Append a mode reassertion produced by the current application transaction.
+    void append_private_mode(std::u8string_view mode, bool enabled)
+    {
+        assert(application_vt_batch_active_);
+        assert(application_output_lock_.owns_lock());
+        vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
         application_vt_previous_cr_ = false;
     }
 
-    // App-originated VT is forwarded verbatim into the same ordered stream as
-    // generated frames. The call happens after the local application result has
-    // been applied, while the console lock is held. The local output flags and
-    // screen damage for that result are absorbed here because the terminal has
-    // already received the raw sequence.
-    void forward_application_vt(std::u16string_view sequence, bool understood)
+    // Write the composed batch once, then absorb the whole local output delta.
+    void end_application_vt()
     {
-        if (sequence.empty())
+        assert(application_vt_batch_active_);
+        assert(application_output_lock_.owns_lock());
+        assert(!writer_.buffer().empty());
+        write_frame(writer_.buffer().bytes());
+
+        auto output = context_.take_output();
+        output.screen->clear_damage();
+        if (shadow_unknown_)
         {
-            return;
-        }
-        std::unique_lock<win32::srwlock> output_lock{output_mutex_};
-        writer_.buffer().clear();
-        if ((context_.state().output_mode & 0x0008) != 0)
-        {
-            vtserializer::append_utf16(writer_.buffer(), sequence);
+            progress_.invalidate();
         }
         else
         {
-            vtserializer::append_utf16_translate_crlf(writer_.buffer(), sequence, application_vt_previous_cr_);
+            corepty::note_terminal_cursor(progress_, *output.screen, output.screen->cursor_position());
         }
-        write_frame(writer_.buffer().bytes());
-        absorb_application_vt(understood);
+        application_output_lock_.unlock();
+        application_vt_batch_active_ = false;
     }
 
     void write_private_mode(std::u8string_view mode, bool enabled)
     {
+        assert(!application_vt_batch_active_);
         std::unique_lock<win32::srwlock> output_lock{output_mutex_};
         writer_.buffer().clear();
         vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
@@ -99,6 +144,7 @@ class terminal_sink
 
     void write_mouse_input_mode(bool enabled)
     {
+        assert(!application_vt_batch_active_);
         std::unique_lock<win32::srwlock> output_lock{output_mutex_};
         writer_.buffer().clear();
         vtserializer::append_mouse_input_mode(writer_.buffer(), enabled);
@@ -110,6 +156,7 @@ class terminal_sink
     // compose a newer frame; the output lock waits for any in-flight frame.
     void flush_pending_output()
     {
+        assert(!application_vt_batch_active_);
         std::unique_lock<win32::srwlock> output_lock{output_mutex_};
         writer_.buffer().clear();
         const auto bytes = compose(context_.take_output());
@@ -177,24 +224,6 @@ class terminal_sink
     }
 
   private:
-    void absorb_application_vt(bool understood) noexcept
-    {
-        auto output = context_.take_output();
-        output.screen->clear_damage();
-        if (!understood)
-        {
-            shadow_unknown_ = true;
-        }
-        if (shadow_unknown_)
-        {
-            progress_.invalidate();
-        }
-        else
-        {
-            corepty::note_terminal_cursor(progress_, *output.screen, output.screen->cursor_position());
-        }
-    }
-
     static DWORD WINAPI thread_entry(LPVOID self)
     {
         static_cast<terminal_sink *>(self)->run();
@@ -355,6 +384,8 @@ class terminal_sink
     vtstate::terminal_progress progress_;
     bool shadow_unknown_{};
     bool application_vt_previous_cr_{};
+    bool application_vt_batch_active_{};
+    std::unique_lock<win32::srwlock> application_output_lock_;
     win32::basic_thread thread_;
 };
 

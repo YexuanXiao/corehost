@@ -171,6 +171,11 @@ int main()
     check(drain(read_pipe) == "\x1b[?25$p" && kernel.input().empty(),
           "private mode query is forwarded without a local answer");
 
+    write_raw(ingress, "\x1b[?1004lX");
+    check(drain(read_pipe) == "\x1b[?1004l\x1b[?1004hX",
+          "mode reassertion stays ordered inside a multi-result batch");
+    check(!has_pending_output(carrier, kernel.context()), "multi-result batch output is absorbed");
+
     write_raw(ingress, "\x1b[?1049h");
     check(drain(read_pipe) == "\x1b[?1049h" && kernel.screen().alternate_active(),
           "raw alternate screen switch is forwarded");

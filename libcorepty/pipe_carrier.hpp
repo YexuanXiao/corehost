@@ -71,10 +71,20 @@ class pipe_carrier
     }
 
     // 应用原始 VT 进入与生成帧相同的有序终端输出路径；本地应用结果已应用后
-    // 调用，并由 terminal shadow 吸收对应的本地输出增量。
-    void forward_application_vt(std::u16string_view sequence, bool understood)
+    // 追加到当前 batch，由 end_application_vt 一次性写出并吸收输出增量。
+    void append_application_vt(std::u16string_view sequence, bool understood, bool reset_shadow)
     {
-        sink_.forward_application_vt(sequence, understood);
+        sink_.append_application_vt(sequence, understood, reset_shadow);
+    }
+
+    void append_private_mode(std::u8string_view mode, bool enabled)
+    {
+        sink_.append_private_mode(mode, enabled);
+    }
+
+    void end_application_vt()
+    {
+        sink_.end_application_vt();
     }
 
     void write_mouse_input_mode(bool enabled)

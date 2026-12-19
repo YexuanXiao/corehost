@@ -42,11 +42,15 @@ class private_mode_engine
         return true;
     }
 
-    void set_console_api_auto_wrap(bool enabled)
+    void set_console_api_output_mode(std::uint32_t mode)
     {
-        if (state_.set_private_mode(private_mode::auto_wrap, enabled))
+        const bool previous_wrap = state_.private_mode_enabled(private_mode::auto_wrap);
+        const bool new_wrap = (mode & 0x0002) != 0;
+        state_.output_mode = mode & ~std::uint32_t{0x0002};
+        (void)state_.set_private_mode(private_mode::auto_wrap, new_wrap);
+        if (previous_wrap != new_wrap)
         {
-            surface_.on_console_api_auto_wrap(enabled);
+            surface_.on_console_api_auto_wrap(new_wrap);
         }
     }
 

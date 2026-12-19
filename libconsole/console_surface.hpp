@@ -5,6 +5,7 @@
 #include "libvtstate/terminal_response.hpp"
 #include "utility/raw_buffer.hpp"
 
+#include <cassert>
 #include <utility>
 
 namespace corehost::console
@@ -15,11 +16,17 @@ namespace corehost::console
 // application VT.
 struct host_console_surface
 {
+    static constexpr bool owns_terminal_queries = true;
+
     void begin_application_vt() noexcept
     {
     }
 
     void commit_application_vt(const vtparser::vt_parse_result &, bool) noexcept
+    {
+    }
+
+    void end_application_vt() noexcept
     {
     }
 
@@ -54,12 +61,18 @@ template <typename Surface, typename InputChannel>
                                          const console_state &state, const screen::screen_buffer &screen,
                                          InputChannel &input)
 {
-    utility::raw_u16string response;
-    if (!vtstate::append_terminal_response(result.id, result.message, state, screen, response))
+    if (!vtstate::is_terminal_query(result.id, result.message))
     {
         return false;
     }
-    surface.deliver_terminal_query(std::move(response), input);
+    if constexpr (Surface::owns_terminal_queries)
+    {
+        utility::raw_u16string response;
+        const bool appended = vtstate::append_terminal_response(result.id, result.message, state, screen, response);
+        assert(appended);
+        (void)appended;
+        surface.deliver_terminal_query(std::move(response), input);
+    }
     return true;
 }
 

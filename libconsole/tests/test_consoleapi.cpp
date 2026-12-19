@@ -48,6 +48,8 @@ struct api_surface_record
 
 struct recording_surface
 {
+    static constexpr bool owns_terminal_queries = true;
+
     api_surface_record *record{};
 
     void begin_application_vt() noexcept
@@ -55,6 +57,10 @@ struct recording_surface
     }
 
     void commit_application_vt(const corehost::vtparser::vt_parse_result &, bool) noexcept
+    {
+    }
+
+    void end_application_vt() noexcept
     {
     }
 

@@ -40,6 +40,17 @@ struct recording_input
     }
 };
 
+struct drop_surface
+{
+    static constexpr bool owns_terminal_queries = false;
+
+    template <typename InputChannel>
+    void deliver_terminal_query(corehost::utility::raw_u16string &&, InputChannel &) noexcept
+    {
+        std::abort();
+    }
+};
+
 } // namespace
 
 int main()
@@ -82,6 +93,12 @@ int main()
     check(query(conpty, u"\x1b[6n", conpty_input), "ConPTY must classify CPR as a terminal query");
     check(query(conpty, u"\x1b[?1000$p", conpty_input), "ConPTY must classify DECRQM as a terminal query");
     check(conpty_input.events.empty(), "ConPTY must not deliver local query responses");
+
+    drop_surface drop;
+    recording_input drop_input;
+    check(query(drop, u"\x1b[6n", drop_input), "non-answering surface classifies CPR");
+    check(query(drop, u"\x1b[?1000$p", drop_input), "non-answering surface classifies DECRQM");
+    check(drop_input.events.empty(), "non-answering surface never builds or delivers a response");
 
     if (failures != 0)
     {

@@ -62,6 +62,11 @@ int main()
         corehost::interop::cell_extent{20, 2}, processes, objects, window, payload, input_event.view()};
     corehost::conptyio::terminal_writer writer{win32::handle_view{write_pipe}};
     corehost::conptyio::test_terminal_sink sink{writer, kernel};
+    {
+        std::unique_lock<win32::srwlock> console_lock{kernel.shared_state().lock()};
+        (void)kernel.context().take_output();
+        kernel.screen().clear_damage();
+    }
 
     const std::u16string first(1024 * 1024, u'A');
     const std::u16string second(u"BBBB", 4);
@@ -70,7 +75,9 @@ int main()
 
     std::thread writer1{[&] {
         std::unique_lock<win32::srwlock> console_lock{kernel.shared_state().lock()};
-        sink.forward_application_vt(first, true);
+        sink.begin_application_vt();
+        sink.append_application_vt(first, true, false);
+        sink.end_application_vt();
         first_done.set();
     }};
 
@@ -82,7 +89,9 @@ int main()
 
     std::thread writer2{[&] {
         std::unique_lock<win32::srwlock> console_lock{kernel.shared_state().lock()};
-        sink.forward_application_vt(second, true);
+        sink.begin_application_vt();
+        sink.append_application_vt(second, true, false);
+        sink.end_application_vt();
         second_done.set();
     }};
 
