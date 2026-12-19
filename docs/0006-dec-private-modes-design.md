@@ -882,10 +882,10 @@ ConPTY 模式：
 - 模式 80 已接入 Sixel 放置：启用时整页左上角截断且不滚动，复位时按光标、滚动区域和左右边距放置；ConPTY 已转发 DCS/APC 图像序列。
 - 模式 6 与 69 已实现：左右滚动边距和 DECSLRM；原点相对光标定位与边距约束；ICH/DCH/IL/DL/SU/SD、换行、索引和文本换行按水平边距裁剪；DECSET 69、DECSTR、RIS 清除边距并复位行显示方向；ConPTY 透传 DECSET 69 和 DECSLRM。
 - 输出侧已合并到 `vt_output_processor<Surface>`：parser 为每个结果提供无损 `raw_output`；console API VTP 与 kernel 原始输出统一执行 flush、本地 apply、raw 转发和 shadow 吸收。ConPTY 转发全部应用 VT（文本、控制序列、查询、模式、图像和未知序列），LF 按 `DISABLE_NEWLINE_AUTO_RETURN` 做 conhost CRLF 翻译；terminal shadow 吸收已建模输出，未建模序列强制下一次 API 屏幕输出整屏显式重绘。
+- `private_mode_engine<Surface>` 已由 `vt_output_processor` 持有，统一处理 private mode set/reset/query 和 console API 模式同步；console API 与 ingress 共用同一个 session 级 output processor。
 
 尚未完成：
 
-- 输出解析/应用已由 `vt_output_processor<Surface>` 合并；`private_mode_engine<Surface>` 尚未拆成独立单类型。
 - 模式 66 的应用键盘编码按当前决定不支持。ConPTY 输入解析按 conhost 当前状态机只处理 SGR，默认 X10/UTF-8 不本地解析。
 - 模式 64 的更多页面按当前决定不实现（保留当前一个活动页和一个可见页的设计）；模式 2026 的实际同步按当前决定不实现，仅保留状态、查询和 ConPTY 转发。
 - 独立 Win32 screen buffer API 按当前决定不实现完整的 `CreateConsoleScreenBuffer`；现有单 buffer 模型保留。
