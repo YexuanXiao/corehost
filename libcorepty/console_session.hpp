@@ -29,9 +29,8 @@ class console_session
   public:
     console_session(Transport &transport, Connection connection, win32::handle_view server,
                     console::console_context &context, consoleapi::console_api<Surface> &api,
-                    coreio::process_registry &processes, coreio::condrv_objects &objects, Receiver &receiver,
-                    Surface surface = {})
-        : kernel_ingress_{context, api, std::move(surface)}, connection_{std::move(connection), processes, objects},
+                    coreio::process_registry &processes, coreio::condrv_objects &objects, Receiver &receiver)
+        : kernel_ingress_{context, api}, connection_{std::move(connection), processes, objects},
           raw_{context}, server_ingress_{connection_, kernel_ingress_, raw_, server}, pump_{server_ingress_},
           server_{transport, receiver}
     {

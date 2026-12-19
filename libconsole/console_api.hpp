@@ -177,6 +177,11 @@ class console_api
         state_.plain_style = buffer_.style_for_attributes(0x07);
     }
 
+    [[nodiscard]] console::vt_output_processor<Surface> &output_processor() noexcept
+    {
+        return output_processor_;
+    }
+
     void fill_cells(interop::cell_rect area, char16_t character, std::uint16_t attributes) noexcept
     {
         buffer_.fill_chars(area, character);
@@ -1422,7 +1427,7 @@ class console_api
             const bool new_mouse = ((state_.input_mode & 0x0010) != 0) && !quick_edit;
             if (old_mouse != new_mouse)
             {
-                surface_.on_console_api_mouse_input(new_mouse);
+                output_processor_.mode_engine().set_console_api_mouse_input(new_mouse);
             }
         }
         else
@@ -1441,12 +1446,8 @@ class console_api
                 state_.output_mode |= 0x0002;
             }
             // Mode 7 and ENABLE_WRAP_AT_EOL_OUTPUT are the same state. Go through
-            // the canonical mode state so queries and API sync observe it.
-            (void)state_.set_private_mode(console::private_mode::auto_wrap, new_wrap);
-            if (previous_wrap != new_wrap)
-            {
-                surface_.on_console_api_auto_wrap(new_wrap);
-            }
+            // the canonical mode engine so queries and API sync observe it.
+            output_processor_.mode_engine().set_console_api_auto_wrap(new_wrap);
         }
         coreio::prepare_completion(message);
         return;
@@ -1464,13 +1465,7 @@ class console_api
             coreio::prepare_completion(message);
             return;
         }
-        surface_.on_console_api_alternate_screen(alternate);
-        buffer_.set_alternate(alternate);
-        state_.output.alternate_changed = true;
-        // WriteScreenInfo also resynchronizes the cursor and auto-wrap modes
-        // after the screen content has been emitted.
-        surface_.on_console_api_cursor_visibility(state_.cursor().visible);
-        surface_.on_console_api_auto_wrap(state_.private_mode_enabled(console::private_mode::auto_wrap));
+        output_processor_.mode_engine().set_console_api_alternate_screen(alternate);
         coreio::prepare_completion(message);
         return;
     }
@@ -2683,9 +2678,8 @@ class console_api
             coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
             return;
         }
-        state_.cursor().visible = info->Visible != FALSE;
         state_.cursor().size = info->CursorSize;
-        surface_.on_console_api_cursor_visibility(state_.cursor().visible);
+        output_processor_.mode_engine().set_console_api_cursor_visibility(info->Visible != FALSE);
         coreio::prepare_completion(message);
         return;
     }

@@ -54,8 +54,7 @@ class conpty_app
                    api_,
                    processes,
                    objects_,
-                   *this,
-                   surface_}
+                   *this}
     {
         context_.state().output_mode = 0x0001 | 0x0002 | 0x0004;
         LOG2("conpty handles in=%p out=%p type_in=%u type_out=%u", reinterpret_cast<void *>(vt_in.get()),

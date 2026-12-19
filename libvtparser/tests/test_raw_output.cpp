@@ -51,10 +51,11 @@ int main()
     {
         const auto first = parser.parse(u"\x1b[2");
         check(first.id == vtparser::vt_message_id::continue_, "partial CSI waits");
-        check(first.raw_output.empty(), "partial CSI has no completed raw output");
+        check(first.raw_output == u"\x1b[2", "partial CSI raw output is forwarded immediately");
         const auto second = parser.parse(u";3H");
         check(second.id == vtparser::vt_message_id::cursor_position, "split CSI completes");
-        check(second.raw_output == u"\x1b[2;3H", "split CSI raw output is complete");
+        check(second.raw_output == u";3H", "completed split CSI outputs only the new input");
+        check(second.raw_sequence == u"\x1b[2;3H", "completed split CSI keeps the full raw sequence");
         parser.reset();
     }
 

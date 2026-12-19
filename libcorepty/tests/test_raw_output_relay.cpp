@@ -59,6 +59,22 @@ void write_raw(Ingress &ingress, std::string_view text)
     (void)ingress.write_raw(std::span<const char>{text.data(), text.size()});
 }
 
+template <typename Api>
+void write_console_vt(Api &api, std::u16string_view text)
+{
+    corehost::coreio::io_msg message{};
+    message.descriptor.InputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG) + text.size() * sizeof(char16_t);
+    message.descriptor.OutputSize = sizeof(message.body);
+    auto *header = reinterpret_cast<CONSOLE_MSG_HEADER *>(message.body);
+    header->ApiNumber = ConsolepWriteConsole;
+    auto *request = reinterpret_cast<CONSOLE_WRITECONSOLE_MSG *>(message.body + sizeof(CONSOLE_MSG_HEADER));
+    request->Unicode = TRUE;
+    std::memcpy(message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG), text.data(),
+                text.size() * sizeof(char16_t));
+    api.handle(message);
+}
+
 bool has_pending_output(corehost::conpty::pipe_carrier &carrier, corehost::console::console_context &context)
 {
     return !carrier.compose(context.take_output()).empty();
@@ -93,8 +109,7 @@ int main()
     corehost::conpty::conpty_console_surface surface{carrier};
     corehost::consoleapi::console_api<corehost::conpty::conpty_console_surface> api{
         kernel.screen(), kernel.state(), kernel.input(), objects, window, processes, payload, surface};
-    corehost::console::console_kernel_ingress<corehost::conpty::conpty_console_surface> ingress{kernel.context(), api,
-                                                                                                surface};
+    corehost::console::console_kernel_ingress<corehost::conpty::conpty_console_surface> ingress{kernel.context(), api};
 
     std::unique_lock<win32::srwlock> console_lock{kernel.shared_state().lock()};
     (void)drain(read_pipe);
@@ -109,22 +124,18 @@ int main()
     check(!has_pending_output(carrier, kernel.context()), "raw text is not serialized a second time");
 
     kernel.state().output_mode |= 0x0004;
-    {
-        constexpr std::u16string_view text = u"CD";
-        corehost::coreio::io_msg message{};
-        message.descriptor.InputSize =
-            sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG) + text.size() * sizeof(char16_t);
-        message.descriptor.OutputSize = sizeof(message.body);
-        auto *header = reinterpret_cast<CONSOLE_MSG_HEADER *>(message.body);
-        header->ApiNumber = ConsolepWriteConsole;
-        auto *request = reinterpret_cast<CONSOLE_WRITECONSOLE_MSG *>(message.body + sizeof(CONSOLE_MSG_HEADER));
-        request->Unicode = TRUE;
-        std::memcpy(message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG), text.data(),
-                    text.size() * sizeof(char16_t));
-        api.handle(message);
-    }
+    write_console_vt(api, u"CD");
     check(drain(read_pipe) == "CD", "WriteConsole VT text is relayed raw");
     check(!has_pending_output(carrier, kernel.context()), "WriteConsole VT text is not serialized twice");
+
+    const auto cursor_before_partial = kernel.screen().cursor_position();
+    write_console_vt(api, u"\x1b[2");
+    check(drain(read_pipe) == "\x1b[2", "partial API VT sequence is forwarded immediately");
+    check(kernel.screen().cursor_position() == cursor_before_partial, "partial sequence is not applied locally");
+    write_raw(ingress, ";1H");
+    check(drain(read_pipe) == ";1H", "raw ingress completes the shared parser sequence");
+    check(kernel.screen().cursor_x() == 0 && kernel.screen().cursor_y() == 1,
+          "split sequence applies locally after completion");
 
     write_raw(ingress, "\x1b[1;1H");
     check(drain(read_pipe) == "\x1b[1;1H", "raw cursor sequence is forwarded");
@@ -141,11 +152,8 @@ int main()
           "LF without auto return keeps the column");
     write_raw(ingress, "\x1b[1;3H");
     (void)drain(read_pipe);
-    write_raw(ingress, "\x1b"
-                       "E");
-    check(drain(read_pipe) == "\x1b"
-                              "E",
-          "NEL is forwarded");
+    write_raw(ingress, "\033E");
+    check(drain(read_pipe) == "\033E", "NEL is forwarded");
     check(kernel.screen().cursor_x() == 0 && kernel.screen().cursor_y() == 1,
           "NEL returns to the left edge even when LF auto return is disabled");
     kernel.state().output_mode &= ~0x0008;
@@ -154,6 +162,14 @@ int main()
     check(drain(read_pipe) == "\x1b]0;T\x07", "raw title sequence is forwarded");
     check(kernel.state().title == u"T", "raw title updates local state");
     check(!has_pending_output(carrier, kernel.context()), "raw title is not serialized a second time");
+
+    write_raw(ingress, "\x1b[?25l");
+    check(drain(read_pipe) == "\x1b[?25l" && !kernel.state().cursor().visible,
+          "private mode command goes through the mode engine");
+    check(!has_pending_output(carrier, kernel.context()), "private mode command is absorbed");
+    write_raw(ingress, "\x1b[?25$p");
+    check(drain(read_pipe) == "\x1b[?25$p" && kernel.input().empty(),
+          "private mode query is forwarded without a local answer");
 
     write_raw(ingress, "\x1b[?1049h");
     check(drain(read_pipe) == "\x1b[?1049h" && kernel.screen().alternate_active(),

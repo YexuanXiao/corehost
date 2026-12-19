@@ -1,6 +1,7 @@
 #pragma once
 
 #include "console_surface.hpp"
+#include "private_mode_engine.hpp"
 
 #include "libvtparser/vt_parser.hpp"
 #include "libvtstate/apply.hpp"
@@ -24,7 +25,8 @@ class vt_output_processor
   public:
     vt_output_processor(Surface &surface, screen::screen_buffer &screen, console_state &state,
                         consoleinput::input_channel &input) noexcept
-        : surface_{surface}, screen_{screen}, state_{state}, input_{input}, parser_{raw_}
+        : surface_{surface}, screen_{screen}, state_{state}, input_{input},
+          mode_engine_{surface_, screen_, state_, input_, applier_}, parser_{raw_}
     {
     }
 
@@ -34,6 +36,11 @@ class vt_output_processor
     [[nodiscard]] vtstate::state_applier &applier() noexcept
     {
         return applier_;
+    }
+
+    [[nodiscard]] private_mode_engine<Surface> &mode_engine() noexcept
+    {
+        return mode_engine_;
     }
 
     std::size_t parse(std::u16string_view input) noexcept
@@ -48,6 +55,16 @@ class vt_output_processor
             remaining.remove_prefix(result.consumed);
             if (result.id == vtparser::vt_message_id::continue_)
             {
+                if (result.consumed != 0)
+                {
+                    if (!batch_started)
+                    {
+                        surface_.begin_application_vt();
+                        batch_started = true;
+                    }
+                    assert(!result.raw_output.empty());
+                    surface_.commit_application_vt(result, true);
+                }
                 break;
             }
             if (!batch_started)
@@ -57,7 +74,11 @@ class vt_output_processor
             }
 
             bool understood = true;
-            if (!handle_terminal_query(surface_, result, state_, screen_, input_))
+            if (result.id == vtparser::vt_message_id::private_mode)
+            {
+                understood = mode_engine_.apply_application(result);
+            }
+            else if (!handle_terminal_query(surface_, result, state_, screen_, input_))
             {
                 if ((result.id == vtparser::vt_message_id::apc_sequence ||
                      result.id == vtparser::vt_message_id::dcs_sequence) &&
@@ -83,6 +104,7 @@ class vt_output_processor
     console_state &state_;
     consoleinput::input_channel &input_;
     vtstate::state_applier applier_;
+    private_mode_engine<Surface> mode_engine_;
     utility::raw_u16buffer raw_;
     vtparser::vt_parser parser_;
 };

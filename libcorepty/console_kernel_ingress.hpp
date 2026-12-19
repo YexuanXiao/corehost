@@ -5,7 +5,6 @@
 #include "libconsole/input_focus.hpp"
 #include "libconsole/key_input.hpp"
 #include "libconsole/key_map.hpp"
-#include "libconsole/vt_output_processor.hpp"
 
 #include "libvtstate/apply.hpp"
 #include "libvtparser/vt_parser.hpp"
@@ -27,10 +26,8 @@ template <typename Surface = console::host_console_surface>
 class console_kernel_ingress
 {
   public:
-    console_kernel_ingress(console_context &context, consoleapi::console_api<Surface> &api,
-                           Surface surface = {}) noexcept
-        : context_{context}, api_{api}, surface_{std::move(surface)}, input_parser_{input_raw_},
-          output_processor_{surface_, context_.screen(), context_.state(), context_.input()}
+    console_kernel_ingress(console_context &context, consoleapi::console_api<Surface> &api) noexcept
+        : context_{context}, api_{api}, input_parser_{input_raw_}
     {
     }
 
@@ -112,7 +109,7 @@ class console_kernel_ingress
         text_.resize(static_cast<std::size_t>(units));
 
         auto input = std::u16string_view{text_};
-        (void)output_processor_.parse(input);
+        (void)api_.output_processor().parse(input);
         return units;
     }
 
@@ -618,17 +615,15 @@ class console_kernel_ingress
             return;
         }
 
-        (void)vtstate::apply(result.id, result.message, screen, state, output_processor_.applier());
+        (void)vtstate::apply(result.id, result.message, screen, state, api_.output_processor().applier());
     }
 
     console_context &context_;
     consoleapi::console_api<Surface> &api_;
-    Surface surface_;
     // 终端输入固定按 ANSI 解析（ConPTY 传输始终使用 Win32 输入序列）；
-    // 应用原始输出才随 DECANM 在 ANSI/VT52 间切换。
+    // 应用输出由 api_ 的共享 vt_output_processor 统一处理。
     utility::raw_u16buffer input_raw_;
     vtparser::vt_parser input_parser_;
-    vt_output_processor<Surface> output_processor_;
     utility::raw_u16string text_;
     std::size_t pending_text_offset_{};
     std::size_t pending_text_size_{};

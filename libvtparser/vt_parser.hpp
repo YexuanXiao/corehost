@@ -518,9 +518,10 @@ struct vt_parse_result
     // true 表示当前序列按 VT52 语法解析。VT52 序列在 ConPTY 中同样必须原样
     // 转发给终端，且不能与 ANSI 模式下同 id 的 CSI 序列混淆。
     bool vt52 = false;
-    // 本次结果对应的无损原始输出范围。控制序列和控制字符指向 parser 内部
-    // raw 缓冲，文本指向本次 parse 输入；只在下一次 parse/reset 或调用方
-    // 修改输入前有效。continue_ 时为空。
+    // 本次结果对应的无损原始输出范围。对文本和控制字符是本次 parse 输入的
+    // 已消费部分；对跨多次 parse 完成的控制序列也只是本次新增的部分（此前
+    // 的部分已在各自的结果中输出）；continue_ 时同样返回本次已消费的部分。
+    // 视图指向本次 parse 输入，只在下一次 parse/reset 或调用方修改输入前有效。
     std::u16string_view raw_output;
 };
 
@@ -599,7 +600,7 @@ class vt_parser
             if (id != vt_message_id::continue_)
                 return _make_result(id, i + 1, input);
         }
-        return {vt_message_id::continue_, input_size};
+        return {vt_message_id::continue_, input_size, {}, {}, false, input.substr(0, input_size)};
     }
 
   private:
@@ -624,12 +625,10 @@ class vt_parser
     {
         auto message = vt_message{};
         auto raw_sequence = std::u16string_view{};
-        auto raw_output = std::u16string_view{};
         if (id != vt_message_id::continue_)
         {
             message = _msg;
             raw_sequence = _raw_sequence();
-            raw_output = raw_sequence.empty() ? input.substr(0, std::min(consumed, input.size())) : raw_sequence;
         }
         return {
             id,
@@ -637,7 +636,7 @@ class vt_parser
             raw_sequence,
             message,
             _vt52_sequence,
-            raw_output,
+            input.substr(0, std::min(consumed, input.size())),
         };
     }
 
