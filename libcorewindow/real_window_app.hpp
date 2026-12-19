@@ -8,6 +8,7 @@
 #include "libcoreio/process_registry.hpp"
 #include "libconsole/console_context.hpp"
 #include "libconsole/console_shared_state.hpp"
+#include "libconsole/input_focus.hpp"
 #include "libcoreio/input_payload.hpp"
 #include "libcorepty/console_connect.hpp"
 #include "libinterop/dpi.hpp"
@@ -1021,6 +1022,8 @@ class real_window_app
     void handle_focus_input(const window_input_event &event)
     {
         focused_ = event.focused;
+        consoleinput::push_focus_input(context_.input(), context_.state(), event.focused,
+                                       event.focused ? u"\x1b[I" : u"\x1b[O");
         if (!focused_)
         {
             composition_.clear();

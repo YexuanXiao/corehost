@@ -2,6 +2,7 @@
 
 #include "libconsole/console_api.hpp"
 #include "libconsole/console_context.hpp"
+#include "libconsole/input_focus.hpp"
 #include "libconsole/key_map.hpp"
 
 #include "libvtstate/apply.hpp"
@@ -356,15 +357,16 @@ class console_kernel_ingress
 
         // 解析器已经把 `CSI I` / `CSI O` 识别成焦点序列（无参数形式）；
         // 输出方向对同一个 id 另有含义（CHT / 无动作），由 apply 处理。
+        // 焦点输入和主机窗口焦点必须共用同一投递规则。
         if (result.id == vtparser::vt_message_id::focus_in)
         {
-            input.push(consoleinput::input_event{consoleinput::focus_event{.focused = true}});
+            consoleinput::push_focus_input(input, state, true, result.raw_sequence);
             return;
         }
 
         if (result.id == vtparser::vt_message_id::focus_out)
         {
-            input.push(consoleinput::input_event{consoleinput::focus_event{.focused = false}});
+            consoleinput::push_focus_input(input, state, false, result.raw_sequence);
             return;
         }
 

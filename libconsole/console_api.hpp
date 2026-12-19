@@ -1406,7 +1406,8 @@ class console_api
             // tracking（1000/1002/1003/1006）由应用自己的输出序列管理；
             // edit.exe 会在不设置 ENABLE_MOUSE_INPUT 的情况下启用 SGR
             // mouse tracking，SetConsoleMode 不应清除这些私有模式。
-            state_.set_private_mode(1004, (state_.input_mode & 0x0008) != 0);
+            // 1004 同样是 VT 输入模式，不受 ENABLE_WINDOW_INPUT 控制；非 VT
+            // 输入模式的窗口焦点始终产生 FOCUS_EVENT。
         }
         else
         {

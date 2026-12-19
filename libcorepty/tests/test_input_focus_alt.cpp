@@ -71,6 +71,24 @@ int main()
         check(!events[0].focus().focused, "CSI O must clear focus");
     }
 
+    // 1b) VT 输入模式下，1004 控制焦点序列是否交回应用；终端仍持续发送
+    // 焦点序列时，本地状态必须按该模式过滤。
+    {
+        harness h;
+        h.kernel.state().input_mode |= 0x0200;
+        h.feed(u"\x1b[I");
+        input_event events[8]{};
+        check(h.read(events, 8) == 0, "VT focus without 1004 must be dropped");
+
+        (void)h.kernel.state().set_private_mode(corehost::console::private_mode::focus_events, true);
+        h.feed(u"\x1b[O");
+        const auto count = h.read(events, 8);
+        check(count == 6, "VT focus with 1004 must deliver CSI O characters");
+        check(count >= 1 && events[0].type() == input_event_type::key && events[0].key().character == 0x1b,
+              "VT focus must deliver the ESC character");
+        check(count >= 5 && events[4].key().character == u'O', "VT focus must deliver the final CSI O character");
+    }
+
     // 2) ESC + 字符 = Alt+字符。
     {
         harness h;

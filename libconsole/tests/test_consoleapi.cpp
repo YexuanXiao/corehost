@@ -1387,6 +1387,24 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         std::fprintf(stderr, "get input mode extended failed\n");
         return EXIT_FAILURE;
     }
+
+    // 1004 是 VT 焦点输入模式，不由 ENABLE_WINDOW_INPUT 设置或清除。
+    {
+        const auto saved_input_mode = state.input_mode;
+        const auto saved_focus_mode =
+            state.private_mode_enabled(corehost::console::private_mode::focus_events);
+        (void)state.set_private_mode(corehost::console::private_mode::focus_events, false);
+        set_mode_request->Mode = 0x0008;
+        mode_api.handle(set_mode_message);
+        if (state.private_mode_enabled(corehost::console::private_mode::focus_events))
+        {
+            std::fprintf(stderr, "ENABLE_WINDOW_INPUT must not set mode 1004\n");
+            return EXIT_FAILURE;
+        }
+        set_mode_request->Mode = saved_input_mode;
+        mode_api.handle(set_mode_message);
+        (void)state.set_private_mode(corehost::console::private_mode::focus_events, saved_focus_mode);
+    }
     const auto previous_input_mode = state.input_mode;
     set_mode_message.descriptor.Object = 0x55;
     set_mode_request->Mode = 0x4000;
