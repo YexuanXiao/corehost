@@ -384,9 +384,20 @@ class private_mode_state
         return mouse_encoding_;
     }
 
+    // Monotonic marker for consumers that mirror conhost's reset of the
+    // mouse filtering state whenever the tracking mode changes.
+    [[nodiscard]] std::uint32_t tracking_generation() const noexcept
+    {
+        return tracking_generation_;
+    }
+
     void reset_tracking() noexcept
     {
-        mouse_tracking_ = mouse_tracking_mode::none;
+        if (mouse_tracking_ != mouse_tracking_mode::none)
+        {
+            mouse_tracking_ = mouse_tracking_mode::none;
+            ++tracking_generation_;
+        }
     }
 
   private:
@@ -409,6 +420,7 @@ class private_mode_state
                 return false;
             }
             mouse_tracking_ = mode;
+            ++tracking_generation_;
             return true;
         }
         if (mouse_tracking_ == mouse_tracking_mode::none)
@@ -416,6 +428,7 @@ class private_mode_state
             return false;
         }
         mouse_tracking_ = mouse_tracking_mode::none;
+        ++tracking_generation_;
         return true;
     }
 
@@ -458,6 +471,7 @@ class private_mode_state
     bool win32_input_{};
     mouse_tracking_mode mouse_tracking_{mouse_tracking_mode::none};
     mouse_encoding_mode mouse_encoding_{mouse_encoding_mode::none};
+    std::uint32_t tracking_generation_{};
 };
 
 } // namespace corehost::console

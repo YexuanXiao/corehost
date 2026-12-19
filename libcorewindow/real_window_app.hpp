@@ -9,6 +9,7 @@
 #include "libconsole/console_context.hpp"
 #include "libconsole/console_shared_state.hpp"
 #include "libconsole/input_focus.hpp"
+#include "libconsole/mouse_input.hpp"
 #include "libcoreio/input_payload.hpp"
 #include "libcorepty/console_connect.hpp"
 #include "libinterop/dpi.hpp"
@@ -977,6 +978,11 @@ class real_window_app
         {
             return;
         }
+        if (vt_input_active() && !event.shift && !selection_.has_selection(context_) &&
+            try_forward_vt_mouse(event, mouse))
+        {
+            return;
+        }
         if (event.button == window_input_event::mouse_button::left)
         {
             if (quick_edit_active())
@@ -988,7 +994,7 @@ class real_window_app
                                     event.moved);
             }
         }
-        else if (quick_edit_active() && !event.button_down && !event.moved)
+        else if (quick_edit_active() && event.wheel_delta == 0 && !event.button_down && !event.moved)
         {
             // 右键：有选区则复制并清除，否则粘贴。只在"松开且未拖动"时动作，避免拖动中被当成点击。
             if (event.button == window_input_event::mouse_button::right)
@@ -1053,69 +1059,156 @@ class real_window_app
     }
 
   private:
-    [[nodiscard]] bool vt_mouse_active() const noexcept
+    [[nodiscard]] std::uint32_t pressed_mouse_buttons() const noexcept
     {
-        return (context_.state().input_mode & 0x0200) != 0 && context_.state().mouse_tracking() &&
-               context_.state().private_mode_enabled(console::private_mode::mouse_encoding_sgr);
-    }
-
-    void push_vt_mouse(int x, int y, std::uint32_t buttons, bool moved, bool wheel_event, int wheel_delta)
-    {
-        const auto sequence = window_app_calculations::vt_mouse_sequence(
-            x, y, buttons, moved, wheel_event, wheel_delta, (::GetKeyState(VK_SHIFT) & 0x8000) != 0,
-            (::GetKeyState(VK_MENU) & 0x8000) != 0, (::GetKeyState(VK_CONTROL) & 0x8000) != 0);
-        context_.input().push(consoleinput::input_event{std::move(sequence)});
-    }
-
-    void forward_mouse(const window_input_event &event, dip_point mouse)
-    {
-        if (!event.moved)
+        std::uint32_t buttons = 0;
+        if ((::GetKeyState(VK_LBUTTON) & 0x8000) != 0)
         {
-            LOG2("mouse button=%d down=%d x=%.2f y=%.2f mode=%x tracking=%d alt=%d", static_cast<int>(event.button),
-                 event.button_down ? 1 : 0, static_cast<double>(mouse.x), static_cast<double>(mouse.y),
-                 context_.state().input_mode, context_.state().mouse_tracking() ? 1 : 0,
-                 context_.screen().alternate_active() ? 1 : 0);
+            buttons |= 0x0001u;
         }
-        if (event.wheel_delta != 0)
+        if ((::GetKeyState(VK_RBUTTON) & 0x8000) != 0)
         {
-            forward_mouse_wheel(event, mouse);
+            buttons |= 0x0002u;
+        }
+        if ((::GetKeyState(VK_MBUTTON) & 0x8000) != 0)
+        {
+            buttons |= 0x0004u;
+        }
+        return buttons;
+    }
+
+    [[nodiscard]] static console::mouse_button to_mouse_button(window_input_event::mouse_button button) noexcept
+    {
+        switch (button)
+        {
+        case window_input_event::mouse_button::left:
+            return console::mouse_button::left;
+        case window_input_event::mouse_button::middle:
+            return console::mouse_button::middle;
+        case window_input_event::mouse_button::right:
+            return console::mouse_button::right;
+        }
+        std::unreachable();
+    }
+
+    void sync_mouse_filter_generation() noexcept
+    {
+        const auto generation = context_.state().mouse_tracking_generation();
+        if (generation == mouse_filter_generation_)
+        {
             return;
         }
-        forward_mouse_position(event, mouse);
+        mouse_filter_generation_ = generation;
+        mouse_last_cell_x_ = -1;
+        mouse_last_cell_y_ = -1;
+        mouse_last_was_move_ = false;
     }
 
-    void forward_mouse_wheel(const window_input_event &event, dip_point mouse)
+    [[nodiscard]] console::mouse_input_event mouse_input_from_window(const window_input_event &event,
+                                                                      std::int32_t x, std::int32_t y) const noexcept
     {
-        if (context_.screen().alternate_active() && vt_mouse_active())
+        console::mouse_input_event input;
+        input.x = x;
+        input.y = y;
+        input.pressed_buttons = pressed_mouse_buttons();
+        input.shift = event.shift;
+        input.alt = event.alt;
+        input.control = event.control;
+        if (event.wheel_delta != 0)
         {
-            const auto client = render_model_.client_size();
-            if (client.width > 0.0f && client.height > 0.0f)
+            if (event.wheel_horizontal)
             {
-                const auto columns = context_.screen().width();
-                const auto rows = context_.screen().height();
-                const auto [cell_x, cell_y] =
-                    window_app_calculations::cell_at_mouse(mouse, render_model_.presented_layout(), columns, rows);
-                push_vt_mouse(static_cast<int>(cell_x), static_cast<int>(cell_y), 0, false, true, event.wheel_delta);
+                input.action =
+                    event.wheel_delta > 0 ? console::mouse_action::wheel_right : console::mouse_action::wheel_left;
+            }
+            else
+            {
+                input.action =
+                    event.wheel_delta > 0 ? console::mouse_action::wheel_up : console::mouse_action::wheel_down;
+            }
+        }
+        else if (event.moved)
+        {
+            input.action = console::mouse_action::move;
+        }
+        else
+        {
+            input.button = to_mouse_button(event.button);
+            input.action = event.button_down ? console::mouse_action::press : console::mouse_action::release;
+        }
+        return input;
+    }
+
+    [[nodiscard]] bool mouse_filter_suppresses(const console::mouse_input_event &input) noexcept
+    {
+        const auto tracking = context_.state().tracking_mode();
+        if (input.action != console::mouse_action::move || tracking == console::mouse_tracking_mode::button)
+        {
+            return false;
+        }
+        if (tracking == console::mouse_tracking_mode::none)
+        {
+            return false;
+        }
+        sync_mouse_filter_generation();
+        return mouse_last_was_move_ && mouse_last_cell_x_ == input.x && mouse_last_cell_y_ == input.y;
+    }
+
+    void note_mouse_filter(const console::mouse_input_event &input) noexcept
+    {
+        const auto tracking = context_.state().tracking_mode();
+        if (tracking != console::mouse_tracking_mode::button_event && tracking != console::mouse_tracking_mode::any)
+        {
+            return;
+        }
+        sync_mouse_filter_generation();
+        mouse_last_cell_x_ = input.x;
+        mouse_last_cell_y_ = input.y;
+        mouse_last_was_move_ = input.action == console::mouse_action::move;
+    }
+
+    [[nodiscard]] bool try_forward_vt_mouse(const window_input_event &event, dip_point mouse)
+    {
+        const auto client = render_model_.client_size();
+        if (client.width <= 0.0f || client.height <= 0.0f)
+        {
+            return false;
+        }
+        const auto columns = context_.screen().width();
+        const auto rows = context_.screen().height();
+        const auto [cell_x, cell_y] =
+            window_app_calculations::cell_at_mouse(mouse, render_model_.presented_layout(), columns, rows);
+        auto input =
+            mouse_input_from_window(event, static_cast<std::int32_t>(cell_x), static_cast<std::int32_t>(cell_y));
+        if (mouse_filter_suppresses(input))
+        {
+            return false;
+        }
+        utility::raw_u16string sequence;
+        if (!console::try_encode_vt_mouse(context_.state(), context_.screen().alternate_active(), input, sequence))
+        {
+            return false;
+        }
+        note_mouse_filter(input);
+        context_.input().push(consoleinput::input_event{std::move(sequence)});
+        return true;
+    }
+
+    void forward_win32_mouse(const window_input_event &event, dip_point mouse)
+    {
+        const bool mouse_input = (context_.state().input_mode & 0x0010) != 0;
+        if (event.wheel_delta != 0)
+        {
+            if (!mouse_input)
+            {
+                if (!event.wheel_horizontal && !context_.screen().alternate_active())
+                {
+                    scroll_by_wheel(event.wheel_delta);
+                }
                 return;
             }
         }
-        LOG2("wheel delta=%d alternate=%d", event.wheel_delta, context_.screen().alternate_active() ? 1 : 0);
-        if (!context_.screen().alternate_active())
-        {
-            scroll_by_wheel(event.wheel_delta);
-            return;
-        }
-        context_.input().push(consoleinput::input_event{consoleinput::mouse_event{
-            .x = 0,
-            .y = 0,
-            .button_state = static_cast<std::uint32_t>(static_cast<std::uint16_t>(event.wheel_delta)) << 16,
-            .event_flags = 0x0004U,
-        }});
-    }
-
-    void forward_mouse_position(const window_input_event &event, dip_point mouse)
-    {
-        if ((context_.state().input_mode & 0x0010) == 0 && !context_.state().mouse_tracking())
+        else if (!mouse_input)
         {
             return;
         }
@@ -1125,41 +1218,49 @@ class real_window_app
         {
             return;
         }
-
         const auto columns = context_.screen().width();
         const auto rows = context_.screen().height();
         const auto [cell_x, cell_y] =
             window_app_calculations::cell_at_mouse(mouse, render_model_.presented_layout(), columns, rows);
 
-        std::uint32_t buttons = 0;
-        if (event.button_down)
+        consoleinput::mouse_event mouse_event;
+        mouse_event.x = static_cast<std::int32_t>(cell_x);
+        mouse_event.y = static_cast<std::int32_t>(cell_y);
+        mouse_event.button_state = pressed_mouse_buttons();
+        if (event.wheel_delta != 0)
         {
-            switch (event.button)
-            {
-            case window_input_event::mouse_button::left:
-                buttons = 0x0001;
-                break;
-            case window_input_event::mouse_button::right:
-                buttons = 0x0002;
-                break;
-            case window_input_event::mouse_button::middle:
-                buttons = 0x0004;
-                break;
-            }
+            mouse_event.button_state |=
+                static_cast<std::uint32_t>(static_cast<std::uint16_t>(event.wheel_delta)) << 16;
+            mouse_event.event_flags = event.wheel_horizontal ? 0x0008U : 0x0004U;
         }
-
-        if (vt_mouse_active())
+        else if (event.moved)
         {
-            push_vt_mouse(static_cast<int>(cell_x), static_cast<int>(cell_y), buttons, event.moved, false, 0);
+            mouse_event.event_flags = 0x0001U;
+        }
+        mouse_event.control_state = (event.shift ? 0x0010U : 0U) | (event.alt ? 0x0002U : 0U) |
+                                    (event.control ? 0x0008U : 0U);
+        context_.input().push(consoleinput::input_event{mouse_event});
+    }
+
+    void forward_mouse(const window_input_event &event, dip_point mouse)
+    {
+        if (!event.moved)
+        {
+            LOG2("mouse button=%d down=%d x=%.2f y=%.2f mode=%x tracking=%d alt=%d horizontal=%d",
+                 static_cast<int>(event.button), event.button_down ? 1 : 0, static_cast<double>(mouse.x),
+                 static_cast<double>(mouse.y), context_.state().input_mode,
+                 context_.state().mouse_tracking() ? 1 : 0, context_.screen().alternate_active() ? 1 : 0,
+                 event.wheel_horizontal ? 1 : 0);
+        }
+        if (vt_input_active())
+        {
+            if (event.wheel_delta != 0 && !event.wheel_horizontal && !context_.screen().alternate_active())
+            {
+                scroll_by_wheel(event.wheel_delta);
+            }
             return;
         }
-
-        context_.input().push(consoleinput::input_event{consoleinput::mouse_event{
-            .x = static_cast<std::int32_t>(cell_x),
-            .y = static_cast<std::int32_t>(cell_y),
-            .button_state = buttons,
-            .event_flags = event.moved ? 0x0001U : 0U,
-        }});
+        forward_win32_mouse(event, mouse);
     }
 
     void update_scrollbar_hover(dip_point mouse)
@@ -1393,12 +1494,12 @@ class real_window_app
         }
     }
 
-    // QuickEdit：没有 VT 鼠标跟踪时才由本端处理选区与右键粘贴。
-    // ENABLE_QUICK_EDIT_MODE 打开、或根本没有鼠标输入时成立。
+    // QuickEdit 标志启用时由本端处理选区与右键粘贴；VT 鼠标跟踪优先在
+    // terminal mouse 路径处理，只有未命中或 Shift/选区退让时才走到这里。
     [[nodiscard]] bool quick_edit_active() const noexcept
     {
-        return !vt_mouse_active() &&
-               ((context_.state().input_mode & 0x0040) != 0 || (context_.state().input_mode & 0x0010) == 0);
+        const auto &state = context_.state();
+        return ((state.input_mode | state.input_private_mode) & 0x0040) != 0;
     }
 
     void deliver_ctrl_event(DWORD event) noexcept
@@ -1731,6 +1832,10 @@ class real_window_app
     bool scrollbar_hovered_{};
     bool scrollbar_focused_{};
     bool dragging_scrollbar_{};
+    std::uint32_t mouse_filter_generation_{};
+    std::int32_t mouse_last_cell_x_{-1};
+    std::int32_t mouse_last_cell_y_{-1};
+    bool mouse_last_was_move_{};
     clipboard_action pending_clipboard_{clipboard_action::none};
     std::u16string pending_copy_text_{};
     window_scroll_repeat_state scroll_repeat_;

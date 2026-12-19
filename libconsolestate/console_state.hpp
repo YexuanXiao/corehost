@@ -266,6 +266,11 @@ class console_state
         return private_modes_.encoding();
     }
 
+    [[nodiscard]] std::uint32_t mouse_tracking_generation() const noexcept
+    {
+        return private_modes_.tracking_generation();
+    }
+
     [[nodiscard]] bool private_mode_enabled(private_mode mode) const noexcept
     {
         switch (mode)

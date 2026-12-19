@@ -304,64 +304,6 @@ inline void apply_window_opacity(HWND hwnd, const config::corehost_config &confi
     }
 }
 
-[[nodiscard]] inline utility::raw_u16string vt_mouse_sequence(int x, int y, std::uint32_t buttons, bool moved,
-                                                              bool wheel_event, int wheel_delta, bool shift, bool alt,
-                                                              bool control)
-{
-    int code = 3;
-    bool release = false;
-    if (wheel_event)
-    {
-        code = wheel_delta > 0 ? 64 : 65;
-    }
-    else if (moved)
-    {
-        code = 32;
-        if ((buttons & 0x0001u) != 0)
-            code += 0;
-        else if ((buttons & 0x0004u) != 0)
-            code += 1;
-        else if ((buttons & 0x0002u) != 0)
-            code += 2;
-        else
-            code += 3;
-    }
-    else if ((buttons & 0x0001u) != 0)
-    {
-        code = 0;
-    }
-    else if ((buttons & 0x0004u) != 0)
-    {
-        code = 1;
-    }
-    else if ((buttons & 0x0002u) != 0)
-    {
-        code = 2;
-    }
-    else
-    {
-        release = true;
-    }
-    if (shift)
-        code += 4;
-    if (alt)
-        code += 8;
-    if (control)
-        code += 16;
-
-    utility::raw_u16string sequence;
-    sequence.push_back(u'\x1b');
-    sequence.push_back(u'[');
-    sequence.push_back(u'<');
-    utility::append_integer(sequence, code);
-    sequence.push_back(u';');
-    utility::append_integer(sequence, x + 1);
-    sequence.push_back(u';');
-    utility::append_integer(sequence, y + 1);
-    sequence.push_back(release ? u'm' : u'M');
-    return sequence;
-}
-
 inline void append_exit_code_hex(std::u16string &out, DWORD exit_code)
 {
     out.append(u"0x");
