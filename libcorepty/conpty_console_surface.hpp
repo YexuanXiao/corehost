@@ -55,13 +55,13 @@ class conpty_console_surface
     void on_console_api_auto_wrap(bool enabled)
     {
         carrier_.flush_pending_output();
-        carrier_.write_private_mode(u8"7", enabled);
+        carrier_.write_private_mode(console::private_mode::auto_wrap, enabled);
     }
 
     void on_console_api_cursor_visibility(bool visible)
     {
         carrier_.flush_pending_output();
-        carrier_.write_private_mode(u8"25", visible);
+        carrier_.write_private_mode(console::private_mode::cursor_visible, visible);
     }
 
     void on_console_api_mouse_input(bool enabled)
@@ -73,7 +73,7 @@ class conpty_console_surface
     void on_console_api_alternate_screen(bool enabled)
     {
         carrier_.flush_pending_output();
-        carrier_.write_private_mode(u8"1049", enabled);
+        carrier_.write_private_mode(console::private_mode::alternate_screen, enabled);
     }
 
     template <typename InputChannel>
@@ -109,18 +109,18 @@ class conpty_console_surface
         }
         if (reassert_focus)
         {
-            carrier_.append_private_mode(u8"1004", true);
+            carrier_.append_private_mode(console::private_mode::focus_events, true);
         }
         if (reassert_win32_input)
         {
-            carrier_.append_private_mode(u8"9001", true);
+            carrier_.append_private_mode(console::private_mode::win32_input, true);
         }
     }
 
     void reassert_host_modes()
     {
-        carrier_.append_private_mode(u8"1004", true);
-        carrier_.append_private_mode(u8"9001", true);
+        carrier_.append_private_mode(console::private_mode::focus_events, true);
+        carrier_.append_private_mode(console::private_mode::win32_input, true);
     }
 
     pipe_carrier &carrier_;

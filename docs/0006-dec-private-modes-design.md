@@ -873,7 +873,7 @@ ConPTY 模式：
 ## 15. 文件/模块影响概览
 
 - `libvtparser`：模式参数 span、32 参数、DECRQM 语法、原始范围、删除 mode-specific 消息。
-- `libconsolestate`：模式目录/state/默认值/查询类别、canonical owner 字段。
+- `libconsolestate`：模式枚举和 DEC private mode 数字常量（`dec_private_mode.hpp`）、模式目录/state/默认值/查询类别、canonical owner 字段。
 - `libvtstate`：模式本地语义、模式引擎、删除旧 private mode bitset 处理。
 - `libconsole`：统一 `vt_output_processor`、console API 模式同步、输入共享 codec、查询路径。
 - `libcorepty`：ConPTY Surface、terminal stream/shadow、raw relay、启动/退出/重声明、输入适配。

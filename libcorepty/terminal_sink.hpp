@@ -103,7 +103,7 @@ class terminal_sink
     }
 
     // Append a mode reassertion produced by the current application transaction.
-    void append_private_mode(std::u8string_view mode, bool enabled)
+    void append_private_mode(console::private_mode mode, bool enabled)
     {
         assert(application_vt_batch_active_);
         assert(application_output_lock_.owns_lock());
@@ -133,7 +133,7 @@ class terminal_sink
         application_vt_batch_active_ = false;
     }
 
-    void write_private_mode(std::u8string_view mode, bool enabled)
+    void write_private_mode(console::private_mode mode, bool enabled)
     {
         assert(!application_vt_batch_active_);
         std::unique_lock<win32::srwlock> output_lock{output_mutex_};

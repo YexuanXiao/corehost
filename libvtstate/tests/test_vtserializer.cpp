@@ -210,7 +210,7 @@ int main()
     }
 
     buffer.clear();
-    append_private_mode(buffer, u8"1000", true);
+    append_private_mode(buffer, corehost::console::private_mode::mouse_tracking_button, true);
     if (buffer.bytes().size() != 8 || buffer.bytes()[2] != u'?' || buffer.bytes()[7] != u'h')
     {
         std::fprintf(stderr, "private mode sequence failed\n");

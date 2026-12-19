@@ -32,8 +32,8 @@ class pipe_carrier
         // 清屏 + 归位 + Focus Event Mode + Win32 Input Mode；inherit_cursor 时请求一次光标位置。
         vtserializer::append_clear_screen(writer_.buffer());
         vtserializer::append_cup(writer_.buffer(), 0, 0);
-        vtserializer::append_private_mode(writer_.buffer(), u8"1004", true);
-        vtserializer::append_private_mode(writer_.buffer(), u8"9001", true);
+        vtserializer::append_private_mode(writer_.buffer(), console::private_mode::focus_events, true);
+        vtserializer::append_private_mode(writer_.buffer(), console::private_mode::win32_input, true);
         if (inherit_cursor)
         {
             vtserializer::append_request_cursor_position(writer_.buffer());
@@ -60,7 +60,7 @@ class pipe_carrier
     }
 
     // 退出前同步写私有模式关闭序列（关闭 Win32 Input Mode / Focus Event Mode）。
-    void write_private_mode(std::u8string_view mode, bool enabled)
+    void write_private_mode(console::private_mode mode, bool enabled)
     {
         sink_.write_private_mode(mode, enabled);
     }
@@ -77,7 +77,7 @@ class pipe_carrier
         sink_.append_application_vt(sequence, understood, reset_shadow);
     }
 
-    void append_private_mode(std::u8string_view mode, bool enabled)
+    void append_private_mode(console::private_mode mode, bool enabled)
     {
         sink_.append_private_mode(mode, enabled);
     }

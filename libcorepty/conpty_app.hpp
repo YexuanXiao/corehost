@@ -102,8 +102,8 @@ class conpty_app
         // 以及 vt_in 读到 EOF（on_input_eof 置的 stop_event_）。后两者都不会
         // 置 window_close_/terminal_close_，所以这里不能只看那两个标志。
         LOG("conpty sending 1004l/9001l before teardown");
-        carrier_.write_private_mode(u8"1004", false);
-        carrier_.write_private_mode(u8"9001", false);
+        carrier_.write_private_mode(console::private_mode::focus_events, false);
+        carrier_.write_private_mode(console::private_mode::win32_input, false);
 
         // CTRL_CLOSE 不在退出主路径投递，而是在 vt_in 读到 EOF 的清理里发。
     }

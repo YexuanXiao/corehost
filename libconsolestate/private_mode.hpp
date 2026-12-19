@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dec_private_mode.hpp"
+
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -8,44 +10,6 @@
 
 namespace corehost::console
 {
-
-// The mode identifiers are dense so the state arrays and the metadata table
-// can be indexed without a number->index lookup. The DEC mode number is kept
-// in private_mode_definitions; it is not the enum value.
-enum class private_mode : std::uint8_t
-{
-    cursor_keys = 0,
-    ansi,
-    column_mode,
-    screen_reversed,
-    origin,
-    auto_wrap,
-    auto_repeat,
-    cursor_blinking,
-    cursor_visible,
-    allow_deccolm,
-    page_cursor_coupling,
-    keypad_application,
-    backarrow_application,
-    allow_declrmm,
-    sixel_display,
-    erase_color,
-    mouse_tracking_button,
-    mouse_tracking_button_event,
-    mouse_tracking_any,
-    focus_events,
-    mouse_encoding_utf8,
-    mouse_encoding_sgr,
-    alternate_scroll,
-    alternate_screen,
-    bracketed_paste,
-    synchronized_output,
-    text_measurement,
-    win32_input,
-    invalid,
-};
-
-inline constexpr std::size_t private_mode_count = static_cast<std::size_t>(private_mode::invalid);
 
 enum class private_mode_query_kind : std::uint8_t
 {
@@ -70,95 +34,115 @@ struct private_mode_definition
 // Keep this table in the same order as private_mode. Mode numbers are the
 // values used by DECSET/DECRST/DECRQM; all other consumers use the enum.
 inline constexpr std::array<private_mode_definition, private_mode_count> private_mode_definitions{{
-    {1, private_mode::cursor_keys, private_mode_query_kind::temporary, false, true, true},
-    {2, private_mode::ansi, private_mode_query_kind::temporary, true, false, true},
-    {3, private_mode::column_mode, private_mode_query_kind::temporary, false, false, true},
-    {5, private_mode::screen_reversed, private_mode_query_kind::temporary, false, false, true},
-    {6, private_mode::origin, private_mode_query_kind::temporary, false, true, true},
-    {7, private_mode::auto_wrap, private_mode_query_kind::temporary, true, true, true},
-    {8, private_mode::auto_repeat, private_mode_query_kind::temporary, true, false, true},
-    {12, private_mode::cursor_blinking, private_mode_query_kind::temporary, true, false, true},
-    {25, private_mode::cursor_visible, private_mode_query_kind::temporary, true, true, true},
-    {40, private_mode::allow_deccolm, private_mode_query_kind::temporary, false, false, true},
-    {64, private_mode::page_cursor_coupling, private_mode_query_kind::temporary, true, false, true},
-    {66, private_mode::keypad_application, private_mode_query_kind::temporary, false, true, true},
-    {67, private_mode::backarrow_application, private_mode_query_kind::temporary, false, false, true},
-    {69, private_mode::allow_declrmm, private_mode_query_kind::temporary, false, true, true},
-    {80, private_mode::sixel_display, private_mode_query_kind::temporary, false, false, true},
-    {117, private_mode::erase_color, private_mode_query_kind::temporary, false, false, true},
-    {1000, private_mode::mouse_tracking_button, private_mode_query_kind::temporary, false, false, true},
-    {1002, private_mode::mouse_tracking_button_event, private_mode_query_kind::temporary, false, false, true},
-    {1003, private_mode::mouse_tracking_any, private_mode_query_kind::temporary, false, false, true},
-    {1004, private_mode::focus_events, private_mode_query_kind::temporary, false, false, true},
-    {1005, private_mode::mouse_encoding_utf8, private_mode_query_kind::temporary, false, false, true},
-    {1006, private_mode::mouse_encoding_sgr, private_mode_query_kind::temporary, false, false, true},
-    {1007, private_mode::alternate_scroll, private_mode_query_kind::temporary, true, false, true},
-    {1049, private_mode::alternate_screen, private_mode_query_kind::derived, false, false, true},
-    {2004, private_mode::bracketed_paste, private_mode_query_kind::temporary, false, false, true},
-    {2026, private_mode::synchronized_output, private_mode_query_kind::temporary, false, false, true},
-    {2027, private_mode::text_measurement, private_mode_query_kind::permanent, true, false, false},
-    {9001, private_mode::win32_input, private_mode_query_kind::temporary, false, false, true},
+    {dec_private_mode::cursor_keys, private_mode::cursor_keys, private_mode_query_kind::temporary, false, true, true},
+    {dec_private_mode::ansi, private_mode::ansi, private_mode_query_kind::temporary, true, false, true},
+    {dec_private_mode::column_mode, private_mode::column_mode, private_mode_query_kind::temporary, false, false, true},
+    {dec_private_mode::screen_reversed, private_mode::screen_reversed, private_mode_query_kind::temporary, false, false,
+     true},
+    {dec_private_mode::origin, private_mode::origin, private_mode_query_kind::temporary, false, true, true},
+    {dec_private_mode::auto_wrap, private_mode::auto_wrap, private_mode_query_kind::temporary, true, true, true},
+    {dec_private_mode::auto_repeat, private_mode::auto_repeat, private_mode_query_kind::temporary, true, false, true},
+    {dec_private_mode::cursor_blinking, private_mode::cursor_blinking, private_mode_query_kind::temporary, true, false,
+     true},
+    {dec_private_mode::cursor_visible, private_mode::cursor_visible, private_mode_query_kind::temporary, true, true,
+     true},
+    {dec_private_mode::allow_deccolm, private_mode::allow_deccolm, private_mode_query_kind::temporary, false, false,
+     true},
+    {dec_private_mode::page_cursor_coupling, private_mode::page_cursor_coupling, private_mode_query_kind::temporary,
+     true, false, true},
+    {dec_private_mode::keypad_application, private_mode::keypad_application, private_mode_query_kind::temporary, false,
+     true, true},
+    {dec_private_mode::backarrow_application, private_mode::backarrow_application, private_mode_query_kind::temporary,
+     false, false, true},
+    {dec_private_mode::allow_declrmm, private_mode::allow_declrmm, private_mode_query_kind::temporary, false, true,
+     true},
+    {dec_private_mode::sixel_display, private_mode::sixel_display, private_mode_query_kind::temporary, false, false,
+     true},
+    {dec_private_mode::erase_color, private_mode::erase_color, private_mode_query_kind::temporary, false, false, true},
+    {dec_private_mode::mouse_tracking_button, private_mode::mouse_tracking_button, private_mode_query_kind::temporary,
+     false, false, true},
+    {dec_private_mode::mouse_tracking_button_event, private_mode::mouse_tracking_button_event,
+     private_mode_query_kind::temporary, false, false, true},
+    {dec_private_mode::mouse_tracking_any, private_mode::mouse_tracking_any, private_mode_query_kind::temporary, false,
+     false, true},
+    {dec_private_mode::focus_events, private_mode::focus_events, private_mode_query_kind::temporary, false, false,
+     true},
+    {dec_private_mode::mouse_encoding_utf8, private_mode::mouse_encoding_utf8, private_mode_query_kind::temporary,
+     false, false, true},
+    {dec_private_mode::mouse_encoding_sgr, private_mode::mouse_encoding_sgr, private_mode_query_kind::temporary, false,
+     false, true},
+    {dec_private_mode::alternate_scroll, private_mode::alternate_scroll, private_mode_query_kind::temporary, true,
+     false, true},
+    {dec_private_mode::alternate_screen, private_mode::alternate_screen, private_mode_query_kind::derived, false, false,
+     true},
+    {dec_private_mode::bracketed_paste, private_mode::bracketed_paste, private_mode_query_kind::temporary, false, false,
+     true},
+    {dec_private_mode::synchronized_output, private_mode::synchronized_output, private_mode_query_kind::temporary,
+     false, false, true},
+    {dec_private_mode::text_measurement, private_mode::text_measurement, private_mode_query_kind::permanent, true,
+     false, false},
+    {dec_private_mode::win32_input, private_mode::win32_input, private_mode_query_kind::temporary, false, false, true},
 }};
 
 [[nodiscard]] constexpr private_mode private_mode_from_number(std::uint16_t number) noexcept
 {
     switch (number)
     {
-    case 1:
+    case dec_private_mode::cursor_keys:
         return private_mode::cursor_keys;
-    case 2:
+    case dec_private_mode::ansi:
         return private_mode::ansi;
-    case 3:
+    case dec_private_mode::column_mode:
         return private_mode::column_mode;
-    case 5:
+    case dec_private_mode::screen_reversed:
         return private_mode::screen_reversed;
-    case 6:
+    case dec_private_mode::origin:
         return private_mode::origin;
-    case 7:
+    case dec_private_mode::auto_wrap:
         return private_mode::auto_wrap;
-    case 8:
+    case dec_private_mode::auto_repeat:
         return private_mode::auto_repeat;
-    case 12:
+    case dec_private_mode::cursor_blinking:
         return private_mode::cursor_blinking;
-    case 25:
+    case dec_private_mode::cursor_visible:
         return private_mode::cursor_visible;
-    case 40:
+    case dec_private_mode::allow_deccolm:
         return private_mode::allow_deccolm;
-    case 64:
+    case dec_private_mode::page_cursor_coupling:
         return private_mode::page_cursor_coupling;
-    case 66:
+    case dec_private_mode::keypad_application:
         return private_mode::keypad_application;
-    case 67:
+    case dec_private_mode::backarrow_application:
         return private_mode::backarrow_application;
-    case 69:
+    case dec_private_mode::allow_declrmm:
         return private_mode::allow_declrmm;
-    case 80:
+    case dec_private_mode::sixel_display:
         return private_mode::sixel_display;
-    case 117:
+    case dec_private_mode::erase_color:
         return private_mode::erase_color;
-    case 1000:
+    case dec_private_mode::mouse_tracking_button:
         return private_mode::mouse_tracking_button;
-    case 1002:
+    case dec_private_mode::mouse_tracking_button_event:
         return private_mode::mouse_tracking_button_event;
-    case 1003:
+    case dec_private_mode::mouse_tracking_any:
         return private_mode::mouse_tracking_any;
-    case 1004:
+    case dec_private_mode::focus_events:
         return private_mode::focus_events;
-    case 1005:
+    case dec_private_mode::mouse_encoding_utf8:
         return private_mode::mouse_encoding_utf8;
-    case 1006:
+    case dec_private_mode::mouse_encoding_sgr:
         return private_mode::mouse_encoding_sgr;
-    case 1007:
+    case dec_private_mode::alternate_scroll:
         return private_mode::alternate_scroll;
-    case 1049:
+    case dec_private_mode::alternate_screen:
         return private_mode::alternate_screen;
-    case 2004:
+    case dec_private_mode::bracketed_paste:
         return private_mode::bracketed_paste;
-    case 2026:
+    case dec_private_mode::synchronized_output:
         return private_mode::synchronized_output;
-    case 2027:
+    case dec_private_mode::text_measurement:
         return private_mode::text_measurement;
-    case 9001:
+    case dec_private_mode::win32_input:
         return private_mode::win32_input;
     default:
         return private_mode::invalid;
