@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <string_view>
 
 namespace
@@ -50,6 +51,48 @@ int main()
     (void)state.set_private_mode(corehost::console::private_mode::mouse_tracking_button, false);
     (void)state.set_private_mode(corehost::console::private_mode::win32_input, false);
     parser.reset();
+
+    {
+        // 32 stored parameters must all execute in order; a 33rd parameter is
+        // consumed but ignored. Alternating mouse-tracking modes make the final
+        // state depend on the last stored parameter.
+        std::u16string sequence = u"\x1b[?";
+        constexpr std::u16string_view modes[]{u"1000", u"1002", u"1003"};
+        for (std::size_t i = 0; i < 32; ++i)
+        {
+            if (i != 0)
+            {
+                sequence.push_back(u';');
+            }
+            sequence.append(modes[i % 3]);
+        }
+        sequence.push_back(u'h');
+        parser.reset();
+        const auto many = parser.parse(sequence);
+        check(many.id == vtparser::vt_message_id::private_mode, "32-parameter mode set parses");
+        check(corehost::vtstate::apply(many.id, many.message, buffer, state, applier),
+              "32-parameter mode set applies");
+        check(state.private_mode_enabled(corehost::console::private_mode::mouse_tracking_button_event),
+              "all 32 stored parameters execute in order");
+        check(!state.private_mode_enabled(corehost::console::private_mode::mouse_tracking_any),
+              "the last stored parameter selects the final tracking mode");
+
+        sequence.pop_back();
+        sequence.append(u";1000h");
+        parser.reset();
+        const auto too_many = parser.parse(sequence);
+        check(too_many.id == vtparser::vt_message_id::private_mode, "33-parameter mode set parses");
+        check(corehost::vtstate::apply(too_many.id, too_many.message, buffer, state, applier),
+              "33-parameter mode set applies");
+        check(state.private_mode_enabled(corehost::console::private_mode::mouse_tracking_button_event),
+              "the 33rd parameter is consumed without execution");
+        check(!state.private_mode_enabled(corehost::console::private_mode::mouse_tracking_button),
+              "the ignored 33rd parameter does not change tracking mode");
+        parser.reset();
+    }
+    (void)state.set_private_mode(corehost::console::private_mode::mouse_tracking_button, false);
+    (void)state.set_private_mode(corehost::console::private_mode::mouse_tracking_button_event, false);
+    (void)state.set_private_mode(corehost::console::private_mode::mouse_tracking_any, false);
 
     const auto query = [&](std::u16string_view sequence) {
         parser.reset();

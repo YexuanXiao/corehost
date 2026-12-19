@@ -40,6 +40,12 @@ add_test(NAME TerminalSink.Overlapped COMMAND test_terminal_sink_overlapped)
 set_tests_properties(TerminalSink.Overlapped PROPERTIES LABELS "terminalsink" TIMEOUT 30)
 set_tests_properties(TerminalSink.Reference PROPERTIES LABELS "terminalsink" TIMEOUT 30)
 
+add_executable(test_terminal_sink_backpressure
+    test_terminal_sink_backpressure.cpp)
+target_link_libraries(test_terminal_sink_backpressure PRIVATE libcorepty)
+add_test(NAME TerminalSink.Backpressure COMMAND test_terminal_sink_backpressure)
+set_tests_properties(TerminalSink.Backpressure PROPERTIES LABELS "terminalsink" TIMEOUT 30)
+
 add_executable(test_pipe_carrier
     test_pipe_carrier.cpp
 )
