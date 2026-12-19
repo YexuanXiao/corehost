@@ -62,8 +62,14 @@ class pipe_carrier
     // 退出前同步写私有模式关闭序列（关闭 Win32 Input Mode / Focus Event Mode）。
     void write_private_mode(std::u8string_view mode, bool enabled)
     {
-        vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
-        writer_.flush();
+        sink_.write_private_mode(mode, enabled);
+    }
+
+    // 应用原始 VT 中必须透传的序列（查询、未知序列及后续的模式序列）进入与
+    // 生成帧相同的有序终端输出路径。
+    void forward_application_vt(std::u16string_view sequence)
+    {
+        sink_.forward_application_vt(sequence);
     }
 
     [[nodiscard]] win32::event_view closed_event() const noexcept

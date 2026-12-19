@@ -21,11 +21,13 @@ namespace corehost::console
 // Kernel-side ingress for decoded ConPTY input. It owns the VT parser state
 // that used to live in corepty::session, but never touches HWND, pty handles,
 // terminal_writer, or the old session.
+template <typename Surface = console::host_console_surface>
 class console_kernel_ingress
 {
   public:
-    console_kernel_ingress(console_context &context, consoleapi::console_api &api) noexcept
-        : context_{context}, api_{api}, parser_{raw_}
+    console_kernel_ingress(console_context &context, consoleapi::console_api<Surface> &api,
+                           Surface surface = {}) noexcept
+        : context_{context}, api_{api}, surface_{std::move(surface)}, parser_{raw_}
     {
     }
 
@@ -115,7 +117,9 @@ class console_kernel_ingress
             {
                 break;
             }
-            if (respond_terminal_query(result))
+            surface_.forward_application_vt(result);
+            if (console::handle_terminal_query(surface_, result, context_.state(), context_.screen(),
+                                               context_.input()))
             {
                 parser_.reset();
                 continue;
@@ -168,19 +172,6 @@ class console_kernel_ingress
             utility::raw_u16string{original.substr(pending_text_offset_, pending_text_size_)}});
         pending_text_offset_ = 0;
         pending_text_size_ = 0;
-    }
-
-    [[nodiscard]] bool respond_terminal_query(const vtparser::vt_parse_result &result)
-    {
-        utility::raw_u16string response;
-        if (!vtstate::append_terminal_response(result.id, result.message, context_.state(), context_.screen(), response))
-        {
-            return false;
-        }
-        const auto size = response.size();
-        context_.input().push(consoleinput::input_event{std::move(response)});
-        LOG2("terminal response id=%d size=%zu", static_cast<int>(result.id), size);
-        return true;
     }
 
     [[nodiscard]] static std::u16string_view vt_input_sequence(consoleinput::virtual_key key) noexcept
@@ -574,7 +565,8 @@ class console_kernel_ingress
     }
 
     console_context &context_;
-    consoleapi::console_api &api_;
+    consoleapi::console_api<Surface> &api_;
+    Surface surface_;
     utility::raw_u16buffer raw_;
     vtparser::vt_parser parser_;
     vtstate::state_applier applier_;

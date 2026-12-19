@@ -35,7 +35,7 @@ struct harness
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 5}, processes, objects, window, payload, input_event.view()};
-    corehost::console::console_kernel_ingress ingress{kernel.context(), kernel.api()};
+    corehost::console::console_kernel_ingress<> ingress{kernel.context(), kernel.api()};
 
     std::size_t read(corehost::consoleinput::input_event *events, std::size_t count)
     {

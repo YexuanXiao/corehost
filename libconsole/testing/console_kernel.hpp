@@ -82,7 +82,7 @@ class console_kernel
         return processes_;
     }
 
-    [[nodiscard]] consoleapi::console_api &api() noexcept
+    [[nodiscard]] consoleapi::console_api<> &api() noexcept
     {
         return api_;
     }
@@ -126,7 +126,7 @@ class console_kernel
     console_shared_state shared_;
     console_context context_;
     coreio::process_registry &processes_;
-    consoleapi::console_api api_;
+    consoleapi::console_api<> api_;
 };
 
 } // namespace corehost::console

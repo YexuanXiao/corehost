@@ -1,6 +1,7 @@
 #pragma once
 
 #include "console_session.hpp"
+#include "conpty_console_surface.hpp"
 #include "libconsole/console_context.hpp"
 #include "libconsole/console_shared_state.hpp"
 #include "libcoreio/input_payload.hpp"
@@ -33,8 +34,7 @@ class conpty_app
                win32::handle_view input_event, interop::cell_extent size, config::text_measurement text_measurement,
                bool ambiguous_is_wide, bool inherit_cursor = false)
         : transport_{transport}, processes_{processes}, payload_{connection.server}, objects_{}, window_endpoint_{},
-          context_{size, input_event, text_measurement, ambiguous_is_wide},
-          api_{context_.screen(), context_.state(), context_.input(), objects_, window_endpoint_, processes, payload_},
+          shared_{}, context_{size, input_event, text_measurement, ambiguous_is_wide},
           window_{connection.server}, input_{vt_in, *this}, signal_{signal, *this},
           render_event_{win32::create_tag, false, false}, stop_event_{win32::create_tag, true, false},
           carrier_{vt_out,
@@ -44,7 +44,18 @@ class conpty_app
                    render_event_.view(),
                    window_.visibility_event(),
                    window_.visible_state()},
-          session_{transport_, std::move(connection), connection.server, context_, api_, processes, objects_, *this}
+          surface_{carrier_},
+          api_{context_.screen(), context_.state(), context_.input(), objects_, window_endpoint_, processes, payload_,
+               surface_},
+          session_{transport_,
+                   std::move(connection),
+                   connection.server,
+                   context_,
+                   api_,
+                   processes,
+                   objects_,
+                   *this,
+                   surface_}
     {
         context_.state().output_mode = 0x0001 | 0x0002 | 0x0004;
         LOG2("conpty handles in=%p out=%p type_in=%u type_out=%u", reinterpret_cast<void *>(vt_in.get()),
@@ -233,15 +244,17 @@ class conpty_app
     coreio::window_endpoint window_endpoint_;
     console::console_shared_state shared_;
     console::console_context context_;
-    // API 服务由 app 装配（C1 第 2 步）：它引用 context 的状态与三条通路。
-    consoleapi::console_api api_;
     conptyio::pseudo_window_source window_;
     conptyio::pty_input_source<conpty_app> input_;
     conptyio::pty_signal_source<conpty_app> signal_;
     win32::event render_event_;
     win32::event stop_event_;
     pipe_carrier carrier_;
-    console_session<Transport, Connection, conpty_app> session_;
+    // Surface 必须在 api_ 之前构造，因为 api_ 持有它；carrier_ 必须更早，
+    // 因为 Surface 的原始 VT 转发要进入同一个有序终端输出路径。
+    conpty_console_surface surface_;
+    consoleapi::console_api<conpty_console_surface> api_;
+    console_session<Transport, Connection, conpty_app, conpty_console_surface> session_;
     coreio::ctrl_delivery delivery_;
     bool window_close_{};
     bool terminal_close_{};

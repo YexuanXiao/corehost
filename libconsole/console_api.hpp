@@ -8,6 +8,7 @@
 #include "libscreen/screen_buffer.hpp"
 
 #include "libinterop/win32_types.hpp"
+#include "console_surface.hpp"
 #include "input.hpp"
 #include "line_editor.hpp"
 #include "libcoreio/input_payload.hpp"
@@ -153,7 +154,9 @@ static_assert(static_cast<std::uint32_t>(level3_api::set_current_font) ==
               static_cast<std::uint32_t>(ConsolepSetCurrentFont - CONSOLE_FIRST_API_NUMBER(3)));
 
 // Native console-facing operations. This layer owns cursor advancement and
-// ABI projection, while libscreen owns cell storage.
+// ABI projection, while libscreen owns cell storage. The compile-time Surface
+// isolates terminal-less and ConPTY output/query policy without virtual calls.
+template <typename Surface = console::host_console_surface>
 class console_api
 {
   public:
@@ -165,9 +168,9 @@ class console_api
     };
     console_api(screen::screen_buffer &buffer, console::console_state &state, consoleinput::input_channel &input,
                 coreio::condrv_objects &objects, coreio::window_endpoint &window, coreio::process_registry &processes,
-                coreio::input_payload_reader &payload) noexcept
+                coreio::input_payload_reader &payload, Surface surface = {}) noexcept
         : buffer_{buffer}, state_{state}, input_{input}, objects_{objects}, window_{window}, processes_{processes},
-          payload_{payload}
+          payload_{payload}, surface_{std::move(surface)}
     {
         state_.last_window_size = interop::cell_extent{buffer_.width(), buffer_.height()};
         state_.plain_style = buffer_.style_for_attributes(0x07);
@@ -2766,7 +2769,8 @@ class console_api
             {
                 break;
             }
-            if (append_terminal_response(result))
+            surface_.forward_application_vt(result);
+            if (console::handle_terminal_query(surface_, result, state_, buffer_, input_))
             {
                 vt_parser_.reset();
                 continue;
@@ -2795,20 +2799,6 @@ class console_api
             prepend_buffer_.push_back(std::move(event));
         }
         ++written;
-    }
-
-    // 终端查询（如 CPR）的回应必须回到输入队列，供客户端 ReadConsoleInput 读到。
-    [[nodiscard]] bool append_terminal_response(const vtparser::vt_parse_result &result)
-    {
-        utility::raw_u16string response;
-        if (!vtstate::append_terminal_response(result.id, result.message, state_, buffer_, response))
-        {
-            return false;
-        }
-        const auto size = response.size();
-        input_.push(consoleinput::input_event{std::move(response)});
-        LOG2("terminal response id=%d size=%zu", static_cast<int>(result.id), size);
-        return true;
     }
 
     std::size_t write_console_text(std::u16string_view text) noexcept
@@ -3092,6 +3082,7 @@ class console_api
     vtstate::state_applier vt_applier_;
     coreio::process_registry &processes_;
     coreio::input_payload_reader &payload_;
+    Surface surface_;
     utility::raw_byte_vector<std::u16string_view> alias_exes_seen_;
     utility::raw_byte_vector<std::int32_t> ctrl_targets_;
     // Large enough for one complete terminal reply (for example an OSC 4

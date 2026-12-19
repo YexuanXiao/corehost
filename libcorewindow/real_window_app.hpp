@@ -1707,7 +1707,7 @@ class real_window_app
     corehost::console::console_shared_state shared_;
     corehost::console::console_context context_;
     // API 服务由 app 装配（C1 第 2 步）。
-    consoleapi::console_api api_;
+    consoleapi::console_api<> api_;
     conpty::console_session<Transport, coreio::server_connection, real_window_app> session_;
     win32::handle_view server_handle_;
     Control control_;

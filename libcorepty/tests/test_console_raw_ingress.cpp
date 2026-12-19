@@ -15,7 +15,7 @@ int main()
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{80, 25}, processes, objects, window, payload, input_event.view()};
     kernel.state().input_mode &= ~0x0002;
-    corehost::console::console_kernel_ingress input_ingress{kernel.context(), kernel.api()};
+    corehost::console::console_kernel_ingress<> input_ingress{kernel.context(), kernel.api()};
     corehost::conpty::console_raw_ingress raw_ingress{kernel.context()};
 
     char empty[1]{};

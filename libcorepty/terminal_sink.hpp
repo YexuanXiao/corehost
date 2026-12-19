@@ -6,6 +6,7 @@
 #include "render_state.hpp"
 #include "terminal_writer.hpp"
 #include "utility/log.hpp"
+#include "libvtstate/text.hpp"
 
 #include "win32/event.hpp"
 #include "win32/io.hpp"
@@ -20,6 +21,7 @@
 #include <cassert>
 #include <cstddef>
 #include <atomic>
+#include <mutex>
 #include <span>
 #include <string_view>
 
@@ -58,6 +60,30 @@ class terminal_sink
     {
         assert(!thread_.valid());
         thread_ = win32::basic_thread{&terminal_sink::thread_entry, this, {.name = u"corehost-terminal-writer"}};
+    }
+
+    // App-originated VT (query/unknown/mode sequences) must enter the same
+    // ordered stream as generated frames. The caller normally holds the console
+    // lock; this method waits for the previous frame and writes synchronously so
+    // no second frame can be queued.
+    void forward_application_vt(std::u16string_view sequence)
+    {
+        if (sequence.empty())
+        {
+            return;
+        }
+        std::lock_guard<std::mutex> output_lock{output_mutex_};
+        writer_.buffer().clear();
+        vtserializer::append_utf16(writer_.buffer(), sequence);
+        write_frame(writer_.buffer().bytes());
+    }
+
+    void write_private_mode(std::u8string_view mode, bool enabled)
+    {
+        std::lock_guard<std::mutex> output_lock{output_mutex_};
+        writer_.buffer().clear();
+        vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
+        write_frame(writer_.buffer().bytes());
     }
     terminal_sink(const terminal_sink &) = delete;
     terminal_sink &operator=(const terminal_sink &) = delete;
@@ -143,6 +169,7 @@ class terminal_sink
             if (wait.index == 2)
             {
                 const bool visible = visible_state_.load(std::memory_order_relaxed);
+                std::lock_guard<std::mutex> output_lock{output_mutex_};
                 writer_.buffer().clear();
                 vtserializer::append_window_visibility(writer_.buffer(), visible);
                 write_frame(writer_.buffer().bytes());
@@ -151,9 +178,14 @@ class terminal_sink
             assert(wait.index == 0);
 
             std::span<const char8_t> bytes;
+            std::unique_lock<std::mutex> output_lock;
             {
                 std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
                 bytes = compose(context_.take_output());
+                if (!bytes.empty())
+                {
+                    output_lock = std::unique_lock<std::mutex>{output_mutex_};
+                }
             }
             if (bytes.empty())
             {
@@ -163,9 +195,14 @@ class terminal_sink
         }
 
         std::span<const char8_t> bytes;
+        std::unique_lock<std::mutex> output_lock;
         {
             std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
             bytes = compose(context_.take_output());
+            if (!bytes.empty())
+            {
+                output_lock = std::unique_lock<std::mutex>{output_mutex_};
+            }
         }
         if (!bytes.empty())
         {
@@ -262,6 +299,7 @@ class terminal_sink
     bool is_overlapped_{};
     win32::event io_event_;
     OVERLAPPED overlapped_{};
+    std::mutex output_mutex_;
     vtstate::terminal_progress progress_;
     // 过渡期：仍在做最终状态同步。应用原始 VT 透传落地后，这份白名单和
     // last_private_modes_ 会整体移除。

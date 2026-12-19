@@ -58,7 +58,7 @@ int main()
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 5}, processes, objects, window, payload, input_event.view()};
-    corehost::console::console_kernel_ingress ingress{kernel.context(), kernel.api()};
+    corehost::console::console_kernel_ingress<> ingress{kernel.context(), kernel.api()};
     kernel.state().set_private_mode(1000, true);
 
     // 左键按下：事件与状态都应显示 0x0001。

@@ -110,7 +110,7 @@ class defterm_app
     console::console_shared_state shared_;
     console::console_context context_;
     // API 服务由 app 装配（C1 第 2 步）。
-    consoleapi::console_api api_;
+    consoleapi::console_api<> api_;
     conpty::console_session<Transport, coreio::server_connection, defterm_app> session_;
     null_carrier carrier_;
     win32::handle_view server_handle_;

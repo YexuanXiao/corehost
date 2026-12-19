@@ -15,7 +15,7 @@ int main()
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 2}, processes, objects, window, payload, input_event.view()};
-    corehost::console::console_kernel_ingress ingress{kernel.context(), kernel.api()};
+    corehost::console::console_kernel_ingress<> ingress{kernel.context(), kernel.api()};
 
     ingress.feed_input(u"a");
     if (kernel.input().record_count() == 0)
