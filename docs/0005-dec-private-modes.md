@@ -946,7 +946,8 @@
 - 模式 6 与 69：引入左右滚动边距和 DECSLRM；原点模式使用绝对光标定位、边距原点和边距约束；ICH/DCH/IL/DL/SU/SD、换行、索引和文本换行按水平边距裁剪；DECSET 69、DECSTR、RIS 清除边距并复位行显示方向；ConPTY 透传 DECSET 69 和 DECSLRM。
 - `terminal_sink` 的最终状态模式白名单、模式快照和光标可见性/形状合成已移除。
 - `vt_output_processor<Surface>` 已统一 `console_api` VTP 输出和 `console_kernel_ingress` 原始输出的解析/应用；两者共用同一个 session 级处理器，所有应用 VT（文本、控制序列、模式、查询、图像和未知序列）按顺序原样转发，不再使用固定白名单。
-- `private_mode_engine<Surface>` 统一处理应用 private mode set/reset/query 和 console API 的模式同步（7/25/鼠标/1049），本地语义仍由共享的 `state_applier` 执行。
+- application VT 事务内的 raw relay 已合并写出：先 flush 旧 API 输出，再按结果追加 raw/partial/模式重声明，事务结束单次写入并一次吸收输出增量；保持单在途 frame、无队列和慢终端背压。
+- `private_mode_engine<Surface>` 统一处理应用 private mode set/reset/query 和 console API 的模式同步（7/25/鼠标/1049），本地语义仍由共享的 `state_applier` 执行。ConPTY 查询不构造本地响应；已建模 RIS 会清除 terminal shadow unknown。
 - ConPTY terminal shadow 已吸收已完全建模的本地输出增量；未建模/未知序列标记未知，下一次 API 屏幕输出强制整屏显式重绘。LF 按 `DISABLE_NEWLINE_AUTO_RETURN` 做 conhost 的 CRLF 转换。
 - 原始 VT/API 模式序列写入前会先 flush 尚未输出的 API 屏幕变化；所有终端写入共用同一有序输出路径。
 
@@ -955,4 +956,4 @@
 - 模式 66 的应用键盘编码按当前决定不支持；ConPTY 输入解析按 conhost 当前行为确定为只解析 SGR，默认 X10/UTF-8 不本地解析。
 - 模式 64 的更多页面按当前决定不实现（保留当前一个活动页和一个可见页的设计）；模式 2026 的实际同步按当前决定不实现，仅保留状态、查询和 ConPTY 转发。
 - 独立 Win32 screen buffer API 按当前决定不实现完整的 `CreateConsoleScreenBuffer`；现有单 buffer 模型保留。
-- 32 个存储参数和慢终端背压已有回归测试；模式密集、大屏/滚动性能基准仍需在独立测量环境执行。
+- 32 参数和慢终端背压已有回归测试；host 与 ConPTY 的 private-mode 密集、raw/API 交替和大屏输出基准已运行，结果记录在 0006 的 12.2。
