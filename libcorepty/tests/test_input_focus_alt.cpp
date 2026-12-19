@@ -12,9 +12,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <span>
+#include <string>
 
 namespace
 {
+using corehost::consoleinput::input_event;
+using corehost::consoleinput::input_event_type;
+
 int failures = 0;
 
 void check(bool condition, const char *what)
@@ -45,6 +49,28 @@ struct harness
     void feed(std::u16string_view text)
     {
         ingress.feed_input(text);
+    }
+
+    std::u16string read_units()
+    {
+        std::u16string result;
+        corehost::consoleinput::input_event events[64]{};
+        for (;;)
+        {
+            const auto count = read(events, 64);
+            if (count == 0)
+            {
+                break;
+            }
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                if (events[i].type() == input_event_type::key && events[i].key().key_down)
+                {
+                    result.push_back(events[i].key().character);
+                }
+            }
+        }
+        return result;
     }
 };
 } // namespace
@@ -156,6 +182,68 @@ int main()
         check(events[0].type() == input_event_type::key &&
                   events[0].key().key == corehost::consoleinput::virtual_key::up,
               "non-VT CSI A must become the Up key");
+    }
+
+    // 4c) Win32 Input Mode 序列在 VT 输入模式下必须经过本地键盘模式重新编码：
+    //     9001 关闭时得到普通 VT 序列，开启时保持 Win32 序列；模式 1 和
+    //     DECARM 同样作用在重新编码路径上。
+    {
+        harness h;
+        h.kernel.state().input_mode |= 0x0200;
+        h.feed(u"\x1b[38;72;0;1;0;1_");
+        check(h.read_units() == u"\x1b[A", "Win32 Up must encode to normal VT Up");
+    }
+    {
+        harness h;
+        h.kernel.state().input_mode |= 0x0200;
+        (void)h.kernel.state().set_private_mode(corehost::console::private_mode::cursor_keys, true);
+        h.feed(u"\x1b[38;72;0;1;0;1_");
+        check(h.read_units() == u"\x1bOA", "Win32 Up must honor DECCKM");
+    }
+    {
+        harness h;
+        h.kernel.state().input_mode |= 0x0200;
+        (void)h.kernel.state().set_private_mode(corehost::console::private_mode::auto_repeat, false);
+        h.feed(u"\x1b[38;72;0;1;0;1_");
+        check(h.read_units() == u"\x1b[A", "first Win32 Up must be delivered");
+        h.feed(u"\x1b[38;72;0;1;0;1_");
+        check(h.read_units().empty(), "repeated Win32 Up must be dropped by DECARM");
+    }
+    {
+        harness h;
+        h.kernel.state().input_mode |= 0x0200;
+        (void)h.kernel.state().set_private_mode(corehost::console::private_mode::ansi, false);
+        h.feed(u"\x1b[38;72;0;1;0;1_");
+        check(h.read_units() == u"\x1b" u"A", "Win32 Up must encode to VT52 Up");
+    }
+    {
+        harness h;
+        h.kernel.state().input_mode |= 0x0200;
+        (void)h.kernel.state().set_private_mode(corehost::console::private_mode::backarrow_application, true);
+        h.feed(u"\x1b[8;14;0;1;0;1_");
+        check(h.read_units() == u"\x08", "Win32 Backspace must honor DECBKM");
+    }
+    {
+        harness h;
+        h.kernel.state().input_mode |= 0x0200;
+        (void)h.kernel.state().set_private_mode(corehost::console::private_mode::win32_input, true);
+        h.feed(u"\x1b[38;72;0;1;0;1_");
+        check(h.read_units() == u"\x1b[38;72;0;1;0;1_", "Win32 Up must stay Win32 when 9001 is enabled");
+    }
+    {
+        harness h;
+        h.kernel.state().input_mode |= 0x0200;
+        h.feed(u"\x1b[65;30;97;1;0;1_");
+        check(h.read_units() == u"a", "Win32 text must encode to its Unicode character");
+    }
+    {
+        harness h;
+        h.feed(u"\x1b[38;72;0;1;0;1_");
+        input_event events[4]{};
+        const auto count = h.read(events, 4);
+        check(count == 1 && events[0].type() == input_event_type::key &&
+                  events[0].key().key == corehost::consoleinput::virtual_key::up,
+              "non-VT Win32 Up must become a key event");
     }
 
     // 5) 带参数的 CSI I 不是焦点。

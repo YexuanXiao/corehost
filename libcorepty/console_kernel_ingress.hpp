@@ -3,6 +3,7 @@
 #include "libconsole/console_api.hpp"
 #include "libconsole/console_context.hpp"
 #include "libconsole/input_focus.hpp"
+#include "libconsole/key_input.hpp"
 #include "libconsole/key_map.hpp"
 
 #include "libvtstate/apply.hpp"
@@ -325,6 +326,81 @@ class console_kernel_ingress
             {
                 return; // Alt+Esc
             }
+            if ((state.input_mode & 0x0200) != 0)
+            {
+                // The outer terminal keeps sending Win32 input even after the
+                // application disables 9001. Re-encode the parsed key event
+                // through the same local keyboard codec as host input, which
+                // produces a canonical Win32 sequence when 9001 is enabled and
+                // ordinary VT input text when it is disabled.
+                key_input_event input_key;
+                input_key.virtual_key = static_cast<std::uint16_t>(std::to_underlying(key->key));
+                input_key.scan_code = static_cast<std::uint16_t>(key->scan_code & 0x00FFu);
+                input_key.character = key->character;
+                input_key.control_state = key->control_state;
+                input_key.repeat_count = key->repeat_count;
+                input_key.key_down = key->key_down;
+                const bool local_win32 = state.private_mode_enabled(private_mode::win32_input);
+                if (!local_win32)
+                {
+                    if (input_key.key_down)
+                    {
+                        input_key.key_repeat = has_last_win32_virtual_key_ &&
+                                               last_win32_virtual_key_ == input_key.virtual_key;
+                        has_last_win32_virtual_key_ = true;
+                        last_win32_virtual_key_ = input_key.virtual_key;
+                    }
+                    else
+                    {
+                        has_last_win32_virtual_key_ = false;
+                    }
+                }
+                utility::raw_u16string sequence;
+                if (try_encode_host_key(state, input_key, sequence))
+                {
+                    if (!sequence.empty())
+                    {
+                        input.push(consoleinput::input_event{std::move(sequence)});
+                    }
+                    return;
+                }
+                if (input_key.key_down)
+                {
+                    const bool alt = key_alt(input_key.control_state);
+                    const bool control = key_control(input_key.control_state);
+                    const bool shift = key_shift(input_key.control_state);
+                    const auto key_code = input_key.virtual_key;
+                    if (input_key.character != 0)
+                    {
+                        if (control)
+                        {
+                            input_key.character = control_character(input_key.character);
+                        }
+                        if (alt && state.private_mode_enabled(private_mode::ansi))
+                        {
+                            sequence.push_back(u'\x1b');
+                        }
+                        sequence.push_back(input_key.character);
+                    }
+                    else if (alt && !control && key_code >= u'A' && key_code <= u'Z')
+                    {
+                        if (state.private_mode_enabled(private_mode::ansi))
+                        {
+                            sequence.push_back(u'\x1b');
+                        }
+                        sequence.push_back(static_cast<char16_t>(shift ? key_code : key_code - u'A' + u'a'));
+                    }
+                    else if (control && !alt && key_code >= u'A' && key_code <= u'Z')
+                    {
+                        sequence.push_back(control_character(static_cast<char16_t>(key_code)));
+                    }
+                    if (!sequence.empty())
+                    {
+                        input.push(consoleinput::input_event{std::move(sequence)});
+                    }
+                }
+                return;
+            }
             if (key->character == 0 && screen.alternate_active())
             {
                 if (key->key_down)
@@ -394,7 +470,6 @@ class console_kernel_ingress
             return;
         }
         //
-        // 整段作为一个 text 事件入队：read() 在队列边界把它展开成逐单元的 down/up 对，
         // 整段作为一个 text 事件入队：read() 在队列边界把它展开成逐单元的 down/up 对，
         // 消费方看到的记录与逐字符入队完全一致，而队列只存一个事件、只唤醒一次。
         // 原样入队也意味着不经过键盘映射重新编码。
@@ -577,6 +652,8 @@ class console_kernel_ingress
     utility::raw_u16string text_;
     std::size_t pending_text_offset_{};
     std::size_t pending_text_size_{};
+    bool has_last_win32_virtual_key_{};
+    std::uint16_t last_win32_virtual_key_{};
 };
 
 } // namespace corehost::console
