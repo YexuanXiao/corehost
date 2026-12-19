@@ -700,7 +700,7 @@ ConPTY 模式：
 - `ENABLE_WINDOW_INPUT` 不映射 1004。
 - 鼠标 API 同步不修改 private mouse tracking/encoding 状态。
 - 任何 API 同步序列都必须走 ConPTY Surface 的有序输出入口，禁止绕过输出路径直接写 vt_out。
-- conhost 在切换/移除活动屏幕缓冲区时通过 `WriteScreenInfo` 重新同步 `?1049l/h`、屏幕内容、`?25` 光标可见性和 `?7` 自动换行。corehost 目前没有实现独立的 Win32 screen buffer API（`CreateConsoleScreenBuffer`/`SetConsoleActiveScreenBuffer`）；如果后续实现这些 API，必须复用同一个 Surface 和有序输出入口，并同步 `?1049`、`?25`、`?7`，不能另开一套模式输出路径。
+- conhost 在切换/移除活动屏幕缓冲区时通过 `WriteScreenInfo` 重新同步 `?1049l/h`、屏幕内容、`?25` 光标可见性和 `?7` 自动换行。corehost 目前没有实现独立的 Win32 screen buffer API（`CreateConsoleScreenBuffer`/`SetConsoleActiveScreenBuffer`）；如果后续实现这些 API，必须复用同一个 Surface 和有序输出入口，并同步 `?1049`、`?25`、`?7`，不能另开一套模式输出路径。（不实现完整的CreateConsoleScreenBuffer）
 
 ## 11. 断言、诊断和日志
 
@@ -846,7 +846,7 @@ ConPTY 模式：
 - 性能：
   - 模式密集输入、长参数序列、慢终端背压、大屏幕输出。
 - 回归：
-  - 现有 88 个测试全部通过，并新增上述覆盖。
+  - 现有 90 个测试全部通过，并新增上述覆盖。
 
 ## 15. 文件/模块影响概览
 
@@ -876,19 +876,19 @@ ConPTY 模式：
 - 主机 VT 鼠标输出已接入共享 codec：1000/1002/1003 跟踪过滤、1005/1006/默认 X10 编码、水平滚轮、1002/1003 去重、1007 备用屏幕滚轮转换，以及 Shift/选区退让；非 VT 输入严格由 `ENABLE_MOUSE_INPUT` 控制。
 - 主机 VT 键盘输出已接入共享 codec：模式 1/2/8/67/9001；窗口事件携带 key down/key repeat/repeat count，并转发 WM_KEYUP/SYSKEYUP。模式 8 抑制重复；模式 67 采用 conhost 语义（设置=BS、复位=DEL、Ctrl 反转）；模式 9001 生成完整 Win32 输入序列。模式 66 按决定不支持应用键盘编码。
 - ConPTY VT 输入模式下普通终端键序列原样透传；Win32 输入序列经同一键盘 codec 按本地 9001 和其他模式重新编码。
-- 模式 2 已实现 ANSI/VT52 输出解析器语法切换、VT52 动作/识别序列、DECANM 字符集软复位，以及 ConPTY 的 VT52 序列透传。`console_kernel_ingress` 拆分为独立的输入/输出 parser 和 raw buffer：终端输入保持 ANSI，应用原始输出随 DECANM 切换。
+- 模式 2 已实现 ANSI/VT52 输出解析器语法切换、VT52 动作/识别序列、DECANM 字符集软复位，以及 ConPTY 的 VT52 序列透传。`console_kernel_ingress` 保留独立的输入 parser 和 raw buffer；应用输出由共享 `vt_output_processor` 持有 parser，并按 DECANM 切换 ANSI/VT52。
 - 模式 5 已接入渲染器：全局反显与 SGR 反显位异或，模式变化触发全量重绘，且不修改屏幕数据。
 - 模式 117 已接入擦除/空白填充路径：关闭保留当前颜色并清除修饰与超链接，启用使用默认属性/颜色。
 - 模式 80 已接入 Sixel 放置：启用时整页左上角截断且不滚动，复位时按光标、滚动区域和左右边距放置；ConPTY 已转发 DCS/APC 图像序列。
 - 模式 6 与 69 已实现：左右滚动边距和 DECSLRM；原点相对光标定位与边距约束；ICH/DCH/IL/DL/SU/SD、换行、索引和文本换行按水平边距裁剪；DECSET 69、DECSTR、RIS 清除边距并复位行显示方向；ConPTY 透传 DECSET 69 和 DECSLRM。
+- 输出侧已合并到 `vt_output_processor<Surface>`：parser 为每个结果提供无损 `raw_output`；console API VTP 与 kernel 原始输出统一执行 flush、本地 apply、raw 转发和 shadow 吸收。ConPTY 转发全部应用 VT（文本、控制序列、查询、模式、图像和未知序列），LF 按 `DISABLE_NEWLINE_AUTO_RETURN` 做 conhost CRLF 翻译；terminal shadow 吸收已建模输出，未建模序列强制下一次 API 屏幕输出整屏显式重绘。
 
 尚未完成：
 
-- 设计中的 `vt_output_processor<Surface>` 与 `private_mode_engine<Surface>` 尚未合并为独立单类型；当前两条 parser/apply 路径仍存在，公共查询逻辑已共享。
-- 完整屏幕 raw VT relay 和 terminal shadow 尚未实现；已识别的屏幕/光标位置输出仍由最终状态序列化器生成。
+- 输出解析/应用已由 `vt_output_processor<Surface>` 合并；`private_mode_engine<Surface>` 尚未拆成独立单类型。
 - 模式 66 的应用键盘编码按当前决定不支持。ConPTY 输入解析按 conhost 当前状态机只处理 SGR，默认 X10/UTF-8 不本地解析。
 - 模式 64 的更多页面按当前决定不实现（保留当前一个活动页和一个可见页的设计）；模式 2026 的实际同步按当前决定不实现，仅保留状态、查询和 ConPTY 转发。
-- 独立 Win32 screen buffer API。
+- 独立 Win32 screen buffer API 按当前决定不实现完整的 `CreateConsoleScreenBuffer`；现有单 buffer 模型保留。
 
 ## 17. 结论
 

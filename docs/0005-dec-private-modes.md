@@ -945,13 +945,14 @@
 - 模式 80：Sixel 显示模式启用时从页面左上角放置并截断到整页内、不滚动、不移动文本光标；复位时从当前光标按滚动区域和左右边距放置并在到达底部时滚动。ConPTY 原样转发 DCS/APC 图像序列。
 - 模式 6 与 69：引入左右滚动边距和 DECSLRM；原点模式使用绝对光标定位、边距原点和边距约束；ICH/DCH/IL/DL/SU/SD、换行、索引和文本换行按水平边距裁剪；DECSET 69、DECSTR、RIS 清除边距并复位行显示方向；ConPTY 透传 DECSET 69 和 DECSLRM。
 - `terminal_sink` 的最终状态模式白名单、模式快照和光标可见性/形状合成已移除。
+- `vt_output_processor<Surface>` 已统一 `console_api` VTP 输出和 `console_kernel_ingress` 原始输出的解析/应用；所有应用 VT（文本、控制序列、模式、查询、图像和未知序列）按顺序原样转发，不再使用固定白名单。
+- ConPTY terminal shadow 已吸收已完全建模的本地输出增量；未建模/未知序列标记未知，下一次 API 屏幕输出强制整屏显式重绘。LF 按 `DISABLE_NEWLINE_AUTO_RETURN` 做 conhost 的 CRLF 转换。
 - 原始 VT/API 模式序列写入前会先 flush 尚未输出的 API 屏幕变化；所有终端写入共用同一有序输出路径。
 
 仍然缺少：
 
-- `vt_output_processor<Surface>` 和 `private_mode_engine<Surface>` 尚未合并成单一实现；`console_api` 与 `console_kernel_ingress` 仍各有一条 parser/apply 路径。
-- 完整屏幕 raw VT relay 与 terminal shadow 尚未实现；已识别的屏幕内容仍由最终状态序列化器生成，未知序列转发后没有显式的阴影/重绘策略。
+- `vt_output_processor<Surface>` 已合并输出解析/应用；`private_mode_engine<Surface>` 尚未拆成单一模式引擎类型。
 - 模式 66 的应用键盘编码按当前决定不支持；ConPTY 输入解析按 conhost 当前行为确定为只解析 SGR，默认 X10/UTF-8 不本地解析。
 - 模式 64 的更多页面按当前决定不实现（保留当前一个活动页和一个可见页的设计）；模式 2026 的实际同步按当前决定不实现，仅保留状态、查询和 ConPTY 转发。
-- 独立 Win32 screen buffer API 仍缺。
+- 独立 Win32 screen buffer API 按当前决定不实现完整的 `CreateConsoleScreenBuffer`；现有单 buffer 模型保留。
 - 上述剩余模式的逐项回归测试、慢终端背压和大屏幕性能验证。
