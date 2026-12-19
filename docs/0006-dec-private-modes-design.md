@@ -909,7 +909,7 @@ ConPTY 模式：
 - `private_mode_engine<Surface>` 已由 `vt_output_processor` 持有，统一处理 private mode set/reset/query 和 console API 模式同步；console API 与 ingress 共用同一个 session 级 output processor。
 - 验证覆盖：32 个存储参数按顺序执行且第 33 个参数被忽略；慢终端下 raw VT 写阻塞、第二次输出等待而非排队，且最终字节顺序正确；host 与 ConPTY 的 private-mode 密集、raw/API 交替和大屏输出基准已运行（见 12.2）。
 
-尚未完成：
+已决定的排除项与验证状态：
 
 - 模式 66 的应用键盘编码按当前决定不支持。ConPTY 输入解析按 conhost 当前状态机只处理 SGR，默认 X10/UTF-8 不本地解析。
 - 模式 64 的更多页面按当前决定不实现（保留当前一个活动页和一个可见页的设计）；模式 2026 的实际同步按当前决定不实现，仅保留状态、查询和 ConPTY 转发。
