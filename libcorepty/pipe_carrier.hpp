@@ -29,9 +29,10 @@ class pipe_carrier
                  win32::event_view visibility_event, const std::atomic<bool> &visible_state)
         : writer_{vt_out}, sink_{writer_, context, shared, render_event, visibility_event, visible_state}
     {
-        // 清屏 + 归位 + Win32 Input Mode；inherit_cursor 时请求一次光标位置。
+        // 清屏 + 归位 + Focus Event Mode + Win32 Input Mode；inherit_cursor 时请求一次光标位置。
         vtserializer::append_clear_screen(writer_.buffer());
         vtserializer::append_cup(writer_.buffer(), 0, 0);
+        vtserializer::append_private_mode(writer_.buffer(), u8"1004", true);
         vtserializer::append_private_mode(writer_.buffer(), u8"9001", true);
         if (inherit_cursor)
         {

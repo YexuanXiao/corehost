@@ -40,6 +40,13 @@ add_test(NAME TerminalSink.Overlapped COMMAND test_terminal_sink_overlapped)
 set_tests_properties(TerminalSink.Overlapped PROPERTIES LABELS "terminalsink" TIMEOUT 30)
 set_tests_properties(TerminalSink.Reference PROPERTIES LABELS "terminalsink" TIMEOUT 30)
 
+add_executable(test_pipe_carrier
+    test_pipe_carrier.cpp
+)
+target_link_libraries(test_pipe_carrier PRIVATE libcorepty)
+add_test(NAME ConptyIO.PipeCarrier COMMAND test_pipe_carrier)
+set_tests_properties(ConptyIO.PipeCarrier PROPERTIES LABELS "conptyio" TIMEOUT 30)
+
 
 add_executable(test_console_kernel_ingress
     test_console_kernel_ingress.cpp

@@ -93,20 +93,14 @@ class conpty_app
         LOG("conpty main loop exit window_close=%d terminal_close=%d", window_close_ ? 1 : 0, terminal_close_ ? 1 : 0);
 
         // 退出前必须往输出管道写一次模式关闭序列，把启动时开的 Focus Event
-        // Mode 和 Win32 Input Mode 关掉。
-        //
-        // 启动时我们发了 "\x1b[?9001h" 打开 Win32 Input Mode（构造函数里），
-        // 但退出时从不发送对应的关闭序列。客户端于是仍处在这个模式下去读输入，
-        // 而宿主已经开始销毁控制台——PSReadLine 的后台 ReadKey 因此在
-        // System.Console.ReadKey 里抛未捕获的 InvalidOperationException：
-        //   WER Fault bucket 1326533859606945315, type 5
-        //   P6: System.Console.ReadKey   P7: PSRead..adKey Thread
-        // cmd.exe 不用后台 ReadKey，所以不受影响，与实测一致。
+        // Mode 和 Win32 Input Mode 关掉。不关闭的话，客户端会停在这些模式下读输入，
+        // 而宿主已经开始销毁控制台；PSReadLine 的后台 ReadKey 可能在
+        // System.Console.ReadKey 里得到无效操作。
         //
         // 三种退出原因都意味着"终端没了"：窗口主动要求关闭、输出管道断开、
         // 以及 vt_in 读到 EOF（on_input_eof 置的 stop_event_）。后两者都不会
         // 置 window_close_/terminal_close_，所以这里不能只看那两个标志。
-        LOG("conpty sending 9001l/1004l before teardown");
+        LOG("conpty sending 1004l/9001l before teardown");
         carrier_.write_private_mode(u8"1004", false);
         carrier_.write_private_mode(u8"9001", false);
 
