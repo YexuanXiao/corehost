@@ -397,21 +397,21 @@ class console_kernel_ingress
             return;
         }
 
-        // 鼠标按键状态归 input_state；先取到本地，解析后无条件写回。
-        // mouse_from_message 只对鼠标消息改动它，因此非鼠标消息写回是空操作。
+        // Mouse input encoding is carried by the sequence itself. In VT input
+        // mode the raw sequence belongs to the application; otherwise it is
+        // converted to a Win32 MOUSE_EVENT. Private tracking state controls what
+        // the terminal sends, not how a received sequence is delivered.
         std::uint32_t buttons = context_.input().mouse_buttons();
         const auto mouse = consoleinput::mouse_from_message(result.id, result.message, &buttons);
-        context_.input().set_mouse_buttons(buttons);
-        if (mouse.has_value() && state.mouse_tracking())
+        if (mouse.has_value())
         {
-            if (screen.alternate_active())
+            if ((state.input_mode & 0x0200) != 0)
             {
-                for (const auto ch : result.raw_sequence)
-                {
-                    input.push(consoleinput::input_event{consoleinput::key_from_character(ch, true)});
-                }
+                assert(!result.raw_sequence.empty());
+                input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
                 return;
             }
+            context_.input().set_mouse_buttons(buttons);
             input.push(consoleinput::input_event{*mouse});
             return;
         }
