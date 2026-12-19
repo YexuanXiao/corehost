@@ -65,11 +65,16 @@ class pipe_carrier
         sink_.write_private_mode(mode, enabled);
     }
 
-    // 应用原始 VT 中必须透传的序列（查询、未知序列及后续的模式序列）进入与
-    // 生成帧相同的有序终端输出路径。
-    void forward_application_vt(std::u16string_view sequence)
+    void begin_application_vt()
     {
-        sink_.forward_application_vt(sequence);
+        sink_.begin_application_vt();
+    }
+
+    // 应用原始 VT 进入与生成帧相同的有序终端输出路径；本地应用结果已应用后
+    // 调用，并由 terminal shadow 吸收对应的本地输出增量。
+    void forward_application_vt(std::u16string_view sequence, bool understood)
+    {
+        sink_.forward_application_vt(sequence, understood);
     }
 
     void write_mouse_input_mode(bool enabled)

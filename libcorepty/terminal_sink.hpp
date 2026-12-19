@@ -55,11 +55,21 @@ class terminal_sink
         thread_ = win32::basic_thread{&terminal_sink::thread_entry, this, {.name = u"corehost-terminal-writer"}};
     }
 
-    // App-originated VT (query/unknown/mode sequences) must enter the same
-    // ordered stream as generated frames. The caller normally holds the console
-    // lock; this method waits for the previous frame and writes synchronously so
-    // no second frame can be queued.
-    void forward_application_vt(std::u16string_view sequence)
+    // Start one application output batch. Pending API-driven output must be
+    // written before the first raw VT sequence, and LF translation state is
+    // scoped to the batch like conhost's WriteCharsVT call.
+    void begin_application_vt()
+    {
+        flush_pending_output();
+        application_vt_previous_cr_ = false;
+    }
+
+    // App-originated VT is forwarded verbatim into the same ordered stream as
+    // generated frames. The call happens after the local application result has
+    // been applied, while the console lock is held. The local output flags and
+    // screen damage for that result are absorbed here because the terminal has
+    // already received the raw sequence.
+    void forward_application_vt(std::u16string_view sequence, bool understood)
     {
         if (sequence.empty())
         {
@@ -67,8 +77,16 @@ class terminal_sink
         }
         std::unique_lock<win32::srwlock> output_lock{output_mutex_};
         writer_.buffer().clear();
-        vtserializer::append_utf16(writer_.buffer(), sequence);
+        if ((context_.state().output_mode & 0x0008) != 0)
+        {
+            vtserializer::append_utf16(writer_.buffer(), sequence);
+        }
+        else
+        {
+            vtserializer::append_utf16_translate_crlf(writer_.buffer(), sequence, application_vt_previous_cr_);
+        }
         write_frame(writer_.buffer().bytes());
+        absorb_application_vt(understood);
     }
 
     void write_private_mode(std::u8string_view mode, bool enabled)
@@ -130,7 +148,18 @@ class terminal_sink
         const auto snapshot = corepty::render_snapshot::from_flags(
             output.scroll_lines, output.alternate_changed, output.viewport_changed, output.damage,
             output.cursor_changed);
-        corepty::render_snapshot_frame(snapshot, *output.screen, *output.state, progress_, writer_.buffer());
+        if (shadow_unknown_ && snapshot.kind() != corepty::render_frame_kind::none)
+        {
+            const auto cursor = output.screen->cursor_position();
+            vtserializer::render_viewport(writer_.buffer(), *output.screen, cursor, output.state, false, true);
+            output.screen->clear_damage();
+            corepty::note_terminal_cursor(progress_, *output.screen, cursor);
+            shadow_unknown_ = false;
+        }
+        else
+        {
+            corepty::render_snapshot_frame(snapshot, *output.screen, *output.state, progress_, writer_.buffer());
+        }
 
         return writer_.buffer().bytes();
     }
@@ -148,6 +177,24 @@ class terminal_sink
     }
 
   private:
+    void absorb_application_vt(bool understood) noexcept
+    {
+        auto output = context_.take_output();
+        output.screen->clear_damage();
+        if (!understood)
+        {
+            shadow_unknown_ = true;
+        }
+        if (shadow_unknown_)
+        {
+            progress_.invalidate();
+        }
+        else
+        {
+            corepty::note_terminal_cursor(progress_, *output.screen, output.screen->cursor_position());
+        }
+    }
+
     static DWORD WINAPI thread_entry(LPVOID self)
     {
         static_cast<terminal_sink *>(self)->run();
@@ -306,6 +353,8 @@ class terminal_sink
     OVERLAPPED overlapped_{};
     win32::srwlock output_mutex_;
     vtstate::terminal_progress progress_;
+    bool shadow_unknown_{};
+    bool application_vt_previous_cr_{};
     win32::basic_thread thread_;
 };
 

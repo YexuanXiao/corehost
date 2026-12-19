@@ -5,6 +5,7 @@
 #include "libconsole/input_focus.hpp"
 #include "libconsole/key_input.hpp"
 #include "libconsole/key_map.hpp"
+#include "libconsole/vt_output_processor.hpp"
 
 #include "libvtstate/apply.hpp"
 #include "libvtparser/vt_parser.hpp"
@@ -29,7 +30,7 @@ class console_kernel_ingress
     console_kernel_ingress(console_context &context, consoleapi::console_api<Surface> &api,
                            Surface surface = {}) noexcept
         : context_{context}, api_{api}, surface_{std::move(surface)}, input_parser_{input_raw_},
-          output_parser_{output_raw_}
+          output_processor_{surface_, context_.screen(), context_.state(), context_.input()}
     {
     }
 
@@ -111,32 +112,7 @@ class console_kernel_ingress
         text_.resize(static_cast<std::size_t>(units));
 
         auto input = std::u16string_view{text_};
-        while (!input.empty())
-        {
-            sync_parser_mode();
-            const auto result = output_parser_.parse(input);
-            input.remove_prefix(result.consumed);
-            if (result.id == vtparser::vt_message_id::continue_)
-            {
-                break;
-            }
-            surface_.forward_application_vt(result);
-            if (console::handle_terminal_query(surface_, result, context_.state(), context_.screen(),
-                                               context_.input()))
-            {
-                output_parser_.reset();
-                continue;
-            }
-            if ((result.id == vtparser::vt_message_id::apc_sequence ||
-                 result.id == vtparser::vt_message_id::dcs_sequence) &&
-                applier_.apply_image(result.raw_sequence, context_.screen(), context_.state()))
-            {
-                output_parser_.reset();
-                continue;
-            }
-            (void)vtstate::apply(result.id, result.message, context_.screen(), context_.state(), applier_);
-            output_parser_.reset();
-        }
+        (void)output_processor_.parse(input);
         return units;
     }
 
@@ -281,11 +257,6 @@ class console_kernel_ingress
             state |= 0x0008u; // LEFT_CTRL_PRESSED
         }
         return state;
-    }
-
-    void sync_parser_mode() noexcept
-    {
-        output_parser_.set_ansi_mode(context_.state().private_mode_enabled(private_mode::ansi));
     }
 
     void consume(const vtparser::vt_parse_result &result)
@@ -647,7 +618,7 @@ class console_kernel_ingress
             return;
         }
 
-        (void)vtstate::apply(result.id, result.message, screen, state, applier_);
+        (void)vtstate::apply(result.id, result.message, screen, state, output_processor_.applier());
     }
 
     console_context &context_;
@@ -657,9 +628,7 @@ class console_kernel_ingress
     // 应用原始输出才随 DECANM 在 ANSI/VT52 间切换。
     utility::raw_u16buffer input_raw_;
     vtparser::vt_parser input_parser_;
-    utility::raw_u16buffer output_raw_;
-    vtparser::vt_parser output_parser_;
-    vtstate::state_applier applier_;
+    vt_output_processor<Surface> output_processor_;
     utility::raw_u16string text_;
     std::size_t pending_text_offset_{};
     std::size_t pending_text_size_{};

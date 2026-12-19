@@ -10,6 +10,7 @@
 #include "libinterop/win32_types.hpp"
 #include "console_surface.hpp"
 #include "input.hpp"
+#include "vt_output_processor.hpp"
 #include "line_editor.hpp"
 #include "libcoreio/input_payload.hpp"
 #include "libcoreio/process_registry.hpp"
@@ -170,7 +171,7 @@ class console_api
                 coreio::condrv_objects &objects, coreio::window_endpoint &window, coreio::process_registry &processes,
                 coreio::input_payload_reader &payload, Surface surface = {}) noexcept
         : buffer_{buffer}, state_{state}, input_{input}, objects_{objects}, window_{window}, processes_{processes},
-          payload_{payload}, surface_{std::move(surface)}
+          payload_{payload}, surface_{std::move(surface)}, output_processor_{surface_, buffer_, state_, input_}
     {
         state_.last_window_size = interop::cell_extent{buffer_.width(), buffer_.height()};
         state_.plain_style = buffer_.style_for_attributes(0x07);
@@ -2786,34 +2787,7 @@ class console_api
     {
         LOG2("parse_output_text attrs=%04x style=%u len=%zu", state_.default_attributes,
              static_cast<unsigned>(state_.default_style), input.size());
-        const auto size = input.size();
-        auto remaining = input;
-        while (!remaining.empty())
-        {
-            const auto result = vt_parser_.parse(remaining);
-            remaining.remove_prefix(result.consumed);
-            if (result.id == vtparser::vt_message_id::continue_)
-            {
-                break;
-            }
-            surface_.forward_application_vt(result);
-            if (console::handle_terminal_query(surface_, result, state_, buffer_, input_))
-            {
-                vt_parser_.reset();
-                continue;
-            }
-            if ((result.id == vtparser::vt_message_id::apc_sequence ||
-                 result.id == vtparser::vt_message_id::dcs_sequence) &&
-                vt_applier_.apply_image(result.raw_sequence, buffer_, state_))
-            {
-                vt_parser_.reset();
-                continue;
-            }
-            (void)vtstate::apply(result.id, result.message, buffer_, state_, vt_applier_);
-            vt_parser_.set_ansi_mode(state_.private_mode_enabled(console::private_mode::ansi));
-            vt_parser_.reset();
-        }
-        return size;
+        return output_processor_.parse(input);
     }
 
     void push_converted_input(consoleinput::input_event event, bool append, std::size_t &written)
@@ -3103,14 +3077,10 @@ class console_api
     coreio::condrv_objects &objects_;
     // 窗口通路的端点由入口拥有，这里只读引用。
     coreio::window_endpoint &window_;
-    // 输出方向的 VT 解析器。输入方向在 console_kernel_ingress 里另有自己的一份，
-    // 两者不共享状态。
-    utility::raw_u16buffer vt_raw_;
-    vtparser::vt_parser vt_parser_{vt_raw_};
-    vtstate::state_applier vt_applier_;
     coreio::process_registry &processes_;
     coreio::input_payload_reader &payload_;
     Surface surface_;
+    console::vt_output_processor<Surface> output_processor_;
     utility::raw_byte_vector<std::u16string_view> alias_exes_seen_;
     utility::raw_byte_vector<std::int32_t> ctrl_targets_;
     // Large enough for one complete terminal reply (for example an OSC 4

@@ -60,4 +60,43 @@ inline void append_utf16(byte_buffer &output, std::u16string_view text)
     output.resize(offset + static_cast<std::size_t>(last - first));
 }
 
+// Conhost passes application VT through unchanged except that, when
+// DISABLE_NEWLINE_AUTO_RETURN is clear, an LF not already preceded by CR gets a
+// CR prepended. The previous-character state is kept across parser results
+// because CR and LF arrive as separate results from the same output write.
+inline void append_utf16_translate_crlf(byte_buffer &output, std::u16string_view text, bool &previous_was_cr)
+{
+    std::size_t position = 0;
+    while (position < text.size())
+    {
+        auto next = position;
+        while (next < text.size() && text[next] != u'\n')
+        {
+            ++next;
+        }
+        append_utf16(output, text.substr(position, next - position));
+        if (next != position)
+        {
+            previous_was_cr = text[next - 1] == u'\r';
+        }
+        position = next;
+        if (position == text.size())
+        {
+            break;
+        }
+        if (!previous_was_cr)
+        {
+            append_utf16_unit(output, u'\r');
+        }
+        auto end = position + 1;
+        while (end < text.size() && (text[end] == u'\n' || text[end] == u'\r'))
+        {
+            ++end;
+        }
+        append_utf16(output, text.substr(position, end - position));
+        previous_was_cr = text[end - 1] == u'\r';
+        position = end;
+    }
+}
+
 } // namespace corehost::vtserializer

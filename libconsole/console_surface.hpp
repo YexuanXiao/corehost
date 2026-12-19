@@ -15,7 +15,11 @@ namespace corehost::console
 // application VT.
 struct host_console_surface
 {
-    void forward_application_vt(const vtparser::vt_parse_result &) noexcept
+    void begin_application_vt() noexcept
+    {
+    }
+
+    void commit_application_vt(const vtparser::vt_parse_result &, bool) noexcept
     {
     }
 

@@ -25,16 +25,17 @@ class conpty_console_surface
     {
     }
 
-    void forward_application_vt(const vtparser::vt_parse_result &result)
+    void begin_application_vt()
     {
-        if (!should_forward(result))
-        {
-            return;
-        }
         assert(carrier_ != nullptr);
-        assert(!result.raw_sequence.empty());
-        carrier_->flush_pending_output();
-        carrier_->forward_application_vt(result.raw_sequence);
+        carrier_->begin_application_vt();
+    }
+
+    void commit_application_vt(const vtparser::vt_parse_result &result, bool understood)
+    {
+        assert(carrier_ != nullptr);
+        assert(!result.raw_output.empty());
+        carrier_->forward_application_vt(result.raw_output, understood);
         if (result.id == vtparser::vt_message_id::full_reset)
         {
             reassert_host_modes();
@@ -83,30 +84,6 @@ class conpty_console_surface
     }
 
   private:
-    [[nodiscard]] static bool should_forward(const vtparser::vt_parse_result &result) noexcept
-    {
-        if (result.vt52)
-        {
-            return true;
-        }
-        switch (result.id)
-        {
-        case vtparser::vt_message_id::unknown_sequence:
-        case vtparser::vt_message_id::report_cursor_position:
-        case vtparser::vt_message_id::device_attributes:
-        case vtparser::vt_message_id::private_mode:
-        case vtparser::vt_message_id::set_cursor_shape:
-        case vtparser::vt_message_id::soft_reset:
-        case vtparser::vt_message_id::full_reset:
-        case vtparser::vt_message_id::set_left_right_margin:
-        case vtparser::vt_message_id::dcs_sequence:
-        case vtparser::vt_message_id::apc_sequence:
-            return true;
-        default:
-            return false;
-        }
-    }
-
     void reassert_reset_host_modes(const vtparser::vt_message &message)
     {
         const auto &mode = message.payload.private_mode;

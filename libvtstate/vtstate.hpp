@@ -1150,6 +1150,21 @@ class state_applier
 
     void apply_line_feed(screen::screen_buffer &buffer, console::console_state &state)
     {
+        apply_line_feed_impl(buffer, state, (state.output_mode & 0x0008) == 0);
+    }
+
+    void apply_next_line(screen::screen_buffer &buffer, console::console_state &state)
+    {
+        apply_line_feed_impl(buffer, state, true);
+    }
+
+    void apply_line_feed_impl(screen::screen_buffer &buffer, console::console_state &state, bool with_return)
+    {
+        if (!with_return)
+        {
+            apply_index(buffer, state);
+            return;
+        }
         const auto x = buffer.cursor_x();
         const auto y = buffer.cursor_y();
         const auto top = state.scroll_top();
@@ -1172,11 +1187,6 @@ class state_applier
 
         scroll_margin_up(buffer, state, erase_style(buffer, state));
         buffer.set_cursor_position(new_x, bottom);
-    }
-
-    void apply_next_line(screen::screen_buffer &buffer, console::console_state &state)
-    {
-        apply_line_feed(buffer, state);
     }
 
     void apply_cursor_position(const vtparser::vt_message &message, screen::screen_buffer &buffer,

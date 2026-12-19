@@ -50,7 +50,11 @@ struct recording_surface
 {
     api_surface_record *record{};
 
-    void forward_application_vt(const corehost::vtparser::vt_parse_result &) noexcept
+    void begin_application_vt() noexcept
+    {
+    }
+
+    void commit_application_vt(const corehost::vtparser::vt_parse_result &, bool) noexcept
     {
     }
 

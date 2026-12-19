@@ -61,6 +61,13 @@ target_link_libraries(test_conpty_surface PRIVATE libcorepty)
 add_test(NAME ConptyIO.Surface COMMAND test_conpty_surface)
 set_tests_properties(ConptyIO.Surface PROPERTIES LABELS "conptyio" TIMEOUT 30)
 
+add_executable(test_raw_output_relay
+    test_raw_output_relay.cpp
+)
+target_link_libraries(test_raw_output_relay PRIVATE libcorepty)
+add_test(NAME ConptyIO.RawOutputRelay COMMAND test_raw_output_relay)
+set_tests_properties(ConptyIO.RawOutputRelay PROPERTIES LABELS "conptyio" TIMEOUT 30)
+
 
 add_executable(test_console_kernel_ingress
     test_console_kernel_ingress.cpp

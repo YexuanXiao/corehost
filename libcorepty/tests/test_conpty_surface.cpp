@@ -62,7 +62,7 @@ int main()
                 ::CloseHandle(read_pipe);
                 return EXIT_FAILURE;
             }
-            surface.forward_application_vt(result);
+            surface.commit_application_vt(result, true);
             (void)corehost::console::handle_terminal_query(surface, result, kernel.state(), kernel.screen(),
                                                             kernel.input());
             parser.reset();
@@ -77,7 +77,7 @@ int main()
             ::CloseHandle(read_pipe);
             return EXIT_FAILURE;
         }
-        surface.forward_application_vt(unknown);
+        surface.commit_application_vt(unknown, true);
         parser.reset();
 
         parser.set_ansi_mode(false);
@@ -93,7 +93,7 @@ int main()
                 ::CloseHandle(read_pipe);
                 return EXIT_FAILURE;
             }
-            surface.forward_application_vt(result);
+            surface.commit_application_vt(result, true);
             (void)corehost::console::handle_terminal_query(surface, result, kernel.state(), kernel.screen(),
                                                             kernel.input());
             parser.reset();
@@ -109,7 +109,7 @@ int main()
             ::CloseHandle(read_pipe);
             return EXIT_FAILURE;
         }
-        surface.forward_application_vt(sixel);
+        surface.commit_application_vt(sixel, true);
         parser.reset();
 
         const auto margins = parser.parse(u"\x1b[2;5s");
@@ -120,7 +120,7 @@ int main()
             ::CloseHandle(read_pipe);
             return EXIT_FAILURE;
         }
-        surface.forward_application_vt(margins);
+        surface.commit_application_vt(margins, true);
         parser.reset();
 
         constexpr std::u16string_view modes[]{
@@ -138,7 +138,7 @@ int main()
                 ::CloseHandle(read_pipe);
                 return EXIT_FAILURE;
             }
-            surface.forward_application_vt(result);
+            surface.commit_application_vt(result, true);
             parser.reset();
         }
 
@@ -165,7 +165,8 @@ int main()
             ::CloseHandle(read_pipe);
             return EXIT_FAILURE;
         }
-        surface.forward_application_vt(ordered);
+        surface.begin_application_vt();
+        surface.commit_application_vt(ordered, true);
         parser.reset();
 
         parser.reset();
@@ -177,7 +178,8 @@ int main()
             ::CloseHandle(read_pipe);
             return EXIT_FAILURE;
         }
-        surface.forward_application_vt(reset);
+        surface.begin_application_vt();
+        surface.commit_application_vt(reset, true);
         parser.reset();
 
         if (!kernel.input().empty())
