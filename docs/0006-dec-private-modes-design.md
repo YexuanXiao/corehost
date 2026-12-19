@@ -883,6 +883,8 @@ ConPTY 模式：
 
 ## 16. 实现进度（持续更新）
 
+逐模式实现状态和支持能力汇总见 [0007-dec-private-mode-state.md](0007-dec-private-mode-state.md)。
+
 当前实现：
 
 - 模式目录、32 参数上限、多参数逐项执行和 DECRQM 查询已落地。
