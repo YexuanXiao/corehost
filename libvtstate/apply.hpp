@@ -70,12 +70,10 @@ namespace corehost::vtstate
         applier.apply_cursor_relative(message, buffer, state, -1, 0);
         return true;
     case vtparser::vt_message_id::cursor_next_line:
-        applier.apply_cursor_relative(message, buffer, state, 0, 1);
-        buffer.set_cursor_position(std::size_t{0}, buffer.cursor_y());
+        applier.apply_cursor_line_relative(message, buffer, state, 1);
         return true;
     case vtparser::vt_message_id::cursor_prev_line:
-        applier.apply_cursor_relative(message, buffer, state, 0, -1);
-        buffer.set_cursor_position(std::size_t{0}, buffer.cursor_y());
+        applier.apply_cursor_line_relative(message, buffer, state, -1);
         return true;
     case vtparser::vt_message_id::carriage_return:
         buffer.set_cursor_position(std::size_t{0}, buffer.cursor_y());
@@ -156,7 +154,6 @@ namespace corehost::vtstate
         applier.apply_cursor_shape(message, state);
         return true;
     case vtparser::vt_message_id::save_cursor:
-    case vtparser::vt_message_id::ansi_save_cursor:
         applier.apply_save_cursor(buffer, state);
         return true;
     case vtparser::vt_message_id::restore_cursor:
@@ -168,6 +165,9 @@ namespace corehost::vtstate
         return true;
     case vtparser::vt_message_id::set_scrolling_region:
         applier.apply_scroll_region(message, buffer, state);
+        return true;
+    case vtparser::vt_message_id::set_left_right_margin:
+        applier.apply_left_right_margin(message, buffer, state);
         return true;
     case vtparser::vt_message_id::scroll_up:
         applier.apply_scroll(message, buffer, state, true);

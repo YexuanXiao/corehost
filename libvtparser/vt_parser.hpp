@@ -127,7 +127,6 @@ enum class vt_message_id
     cursor_position,
     save_cursor,
     restore_cursor,
-    ansi_save_cursor,
     ansi_restore_cursor,
     set_cursor_shape,
 
@@ -153,6 +152,7 @@ enum class vt_message_id
     erase_in_display,
     erase_in_line,
     set_scrolling_region,
+    set_left_right_margin,
     set_line_rendition,
     resize_window, // \x1b[8;height;width t — terminal resize notification
     window_show,   // \x1b[1 t — de-iconify / show window (XTWINOPS)
@@ -245,6 +245,13 @@ struct vt_scroll_region_payload
     short top = 1;
     // DECSTBM bottom margin，0 表示未显式提供，调用方使用 viewport 最后一行。
     short bottom = 0;
+};
+
+struct vt_horizontal_margin_payload
+{
+    // DECSLRM left/right margins，1-based；0 表示使用默认边界。
+    short left = 0;
+    short right = 0;
 };
 
 struct vt_resize_payload
@@ -454,6 +461,8 @@ union vt_message_payload {
     short erase_mode;
     // DECSTBM 滚动区域参数。
     vt_scroll_region_payload scroll_region;
+    // DECSLRM 左右边距参数。
+    vt_horizontal_margin_payload horizontal_margin;
     // DEC line rendition: 3/4/5/6（DECDWL/DECDHL top/bottom）。
     short line_rendition = 0;
     // DECSCUSR 光标形状参数，0 表示未指定形状。
@@ -1671,10 +1680,6 @@ class vt_parser
             m.payload.position.modifier =
                 (m.payload.position.row == 1 && _param_index > 1) ? _get_param(1, 1) : static_cast<short>(0);
             return vt_message_id::cursor_position;
-        case u's':
-            if (!priv)
-                return vt_message_id::ansi_save_cursor;
-            return vt_message_id::continue_;
         case u'u':
             if (!priv)
                 return vt_message_id::ansi_restore_cursor;
@@ -1889,6 +1894,16 @@ class vt_parser
             m.payload.scroll_region.top = _clamp(_get_param(0, 1));
             m.payload.scroll_region.bottom = _clamp(_get_param(1, 0));
             return vt_message_id::set_scrolling_region;
+
+        // 左右边距；模式 69 关闭时由上层解释为 ANSI 保存光标。
+        case u's':
+            if (priv)
+            {
+                return vt_message_id::continue_;
+            }
+            m.payload.horizontal_margin.left = _get_param(0, 0);
+            m.payload.horizontal_margin.right = _get_param(1, 0);
+            return vt_message_id::set_left_right_margin;
 
         // 查询
         case u'n':

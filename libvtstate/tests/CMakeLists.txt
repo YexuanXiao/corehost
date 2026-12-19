@@ -63,3 +63,10 @@ add_executable(test_sixel_display
 target_link_libraries(test_sixel_display PRIVATE libvtstate)
 add_test(NAME VtState.SixelDisplay COMMAND test_sixel_display)
 set_tests_properties(VtState.SixelDisplay PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_horizontal_margins
+    test_horizontal_margins.cpp
+)
+target_link_libraries(test_horizontal_margins PRIVATE libvtstate)
+add_test(NAME VtState.HorizontalMargins COMMAND test_horizontal_margins)
+set_tests_properties(VtState.HorizontalMargins PROPERTIES LABELS "vtstate" TIMEOUT 30)

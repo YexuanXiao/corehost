@@ -112,6 +112,17 @@ int main()
         surface.forward_application_vt(sixel);
         parser.reset();
 
+        const auto margins = parser.parse(u"\x1b[2;5s");
+        if (margins.id != corehost::vtparser::vt_message_id::set_left_right_margin)
+        {
+            std::fprintf(stderr, "DECSLRM did not parse\n");
+            ::CloseHandle(write_pipe);
+            ::CloseHandle(read_pipe);
+            return EXIT_FAILURE;
+        }
+        surface.forward_application_vt(margins);
+        parser.reset();
+
         constexpr std::u16string_view modes[]{
             u"\x1b[?1000h", u"\x1b[?25l", u"\x1b[?1049h", u"\x1b[?7l", u"\x1b[?1004l",
             u"\x1b[?9001l", u"\x1b[?1004;9001l", u"\x1b[?47h", u"\x1b[?2026h", u"\x1b[?25h",
@@ -198,6 +209,7 @@ int main()
         "\x1bY #",
         "\x1b" "Z",
         "\x1bPq#0;2;100;100;100#0!2~\x1b\\",
+        "\x1b[2;5s",
         "\x1b[?1000h",
         "\x1b[?25l",
         "\x1b[?1049h",

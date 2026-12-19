@@ -214,9 +214,26 @@ class console_state
         return scroll_bottom_;
     }
 
+    [[nodiscard]] interop::column_count scroll_left() const noexcept
+    {
+        return scroll_left_;
+    }
+
+    [[nodiscard]] interop::column_count scroll_right() const noexcept
+    {
+        return scroll_right_;
+    }
+
+    [[nodiscard]] bool in_horizontal_margins(interop::column_count x) const noexcept
+    {
+        return x >= scroll_left_ && x <= scroll_right_;
+    }
+
     // 尺寸来自 screen_buffer，这里只在设置滚动区时按需传入。
     void set_scroll_region(interop::row_count top, interop::row_count bottom, interop::row_count height);
     void reset_scroll_region(interop::row_count height) noexcept;
+    void set_horizontal_margins(interop::column_count left, interop::column_count right) noexcept;
+    void reset_horizontal_margins(interop::column_count width) noexcept;
     [[nodiscard]] bool in_scroll_region(interop::row_count y) const noexcept;
 
     [[nodiscard]] tab_stop_table &tabs() noexcept
@@ -458,6 +475,8 @@ class console_state
     cursor_state cursor_;
     interop::row_count scroll_top_{};
     interop::row_count scroll_bottom_{};
+    interop::column_count scroll_left_{};
+    interop::column_count scroll_right_{};
     tab_stop_table tabs_;
     selection_range selection_;
 };
@@ -538,6 +557,7 @@ inline console_state::console_state(interop::column_count width, interop::row_co
     input_code_page = initial_console_code_page();
     output_code_page = input_code_page;
     scroll_bottom_ = interop::to_row_count(height - 1);
+    reset_horizontal_margins(width);
     input_mode = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0040;
     input_private_mode = 0x0020 | 0x0040 | 0x0100;
     output_mode = 0x0001 | 0x0002;
@@ -550,6 +570,7 @@ inline void console_state::resize(interop::column_count width, interop::row_coun
 
     tabs_.resize(width, false);
     reset_scroll_region(height);
+    reset_horizontal_margins(width);
     clear_selection();
 }
 
@@ -618,6 +639,20 @@ inline void console_state::reset_scroll_region(interop::row_count height) noexce
 inline bool console_state::in_scroll_region(interop::row_count y) const noexcept
 {
     return y >= scroll_top_ && y <= scroll_bottom_;
+}
+
+inline void console_state::set_horizontal_margins(interop::column_count left, interop::column_count right) noexcept
+{
+    assert(left <= right);
+    scroll_left_ = left;
+    scroll_right_ = right;
+}
+
+inline void console_state::reset_horizontal_margins(interop::column_count width) noexcept
+{
+    assert(width != 0);
+    scroll_left_ = 0;
+    scroll_right_ = interop::to_column_count(width - 1);
 }
 
 inline void console_state::reset_tab_stops(interop::column_count width)

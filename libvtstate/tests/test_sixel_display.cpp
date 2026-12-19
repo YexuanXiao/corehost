@@ -28,8 +28,7 @@ void check(bool condition, const char *what)
     }
 }
 
-constexpr std::u16string_view sixel =
-    u"\x1bP0;0;0q\"1;1;16;64#0;2;100;100;100#0!2~\x1b\\";
+constexpr std::u16string_view sixel = u"\x1bP0;0;0q\"1;1;16;64#0;2;100;100;100#0!2~\x1b\\";
 
 } // namespace
 
@@ -64,6 +63,19 @@ int main()
         check(!buffer.at(0, 0).has_image(), "normal Sixel must keep its horizontal origin");
         check(buffer.cursor_x() == 1 && buffer.cursor_y() == 2,
               "normal Sixel cursor uses the original column and final image row");
+    }
+
+    {
+        corehost::screen::screen_buffer buffer{corehost::interop::cell_extent{8, 3}};
+        corehost::console::console_state state{8, 3};
+        corehost::vtstate::state_applier applier;
+        state.set_horizontal_margins(1, 4);
+        buffer.set_cursor_position(2, 0);
+        check(applier.apply_image(sixel, buffer, state), "margin-clipped Sixel must apply");
+        check(buffer.at(2, 0).has_image() && buffer.at(3, 2).has_image(),
+              "normal Sixel is clipped to the horizontal margins");
+        check(!buffer.at(1, 0).has_image() && !buffer.at(4, 0).has_image(),
+              "normal Sixel does not draw outside the horizontal margins");
     }
 
     if (failures != 0)
