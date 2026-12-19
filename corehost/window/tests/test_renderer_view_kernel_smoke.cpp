@@ -23,9 +23,7 @@ struct kernel_view_provider
 
     bool provide(corehost::window::renderer_view &view, corehost::window::renderer_composition_state &)
     {
-        corehost::window::renderer_sync_input input;
-        input.screen = &kernel->screen();
-        input.state = &kernel->state();
+        corehost::window::renderer_sync_input input{kernel->screen(), kernel->state()};
         input.force_full = true;
         input.focused = true;
         input.client_size = {320, 200};

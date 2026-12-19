@@ -11,9 +11,7 @@ namespace
     const corehost::console::selection_range *selection_override = nullptr)
 {
     corehost::window::renderer_view view{source.screen().buffer_size()};
-    corehost::window::renderer_sync_input input;
-    input.screen = &source.screen();
-    input.state = &source.state();
+    corehost::window::renderer_sync_input input{source.screen(), source.state()};
     input.force_full = true;
     input.virtual_full = true;
     input.focused = focused;

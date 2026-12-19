@@ -26,8 +26,8 @@ namespace corehost::window
 // 折算成这里的布尔值。
 struct renderer_sync_input
 {
-    screen::screen_buffer *screen{};
-    corehost::console::console_state *state{};
+    screen::screen_buffer &screen;
+    corehost::console::console_state &state;
     bool force_full{};
     bool virtual_full{};
     interop::row_count scrolled_rows{};
@@ -36,6 +36,11 @@ struct renderer_sync_input
     interop::window_extent client_size{};
     UINT dpi{};
     const corehost::console::selection_range *selection_override{};
+
+    renderer_sync_input(screen::screen_buffer &screen_value, corehost::console::console_state &state_value) noexcept
+        : screen{screen_value}, state{state_value}
+    {
+    }
 };
 
 // Complete renderer snapshot. It owns a screen/state copy so render_worker can
@@ -252,8 +257,8 @@ class renderer_view
 
 [[nodiscard]] inline bool renderer_view::sync_from(const renderer_sync_input &input)
 {
-    auto &source = *input.screen;
-    auto &source_state = *input.state;
+    auto &source = input.screen;
+    auto &source_state = input.state;
 
     bool full = input.force_full;
     history_trimmed_this_sync_ = 0;

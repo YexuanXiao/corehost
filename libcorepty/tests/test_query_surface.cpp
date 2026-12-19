@@ -62,7 +62,8 @@ int main()
     corehost::screen::screen_buffer buffer{corehost::interop::cell_extent{10, 5}};
     corehost::console::console_state state{10, 5};
     corehost::console::host_console_surface host;
-    corehost::conpty::conpty_console_surface conpty;
+    static_assert(!corehost::conpty::conpty_console_surface::owns_terminal_queries,
+                  "ConPTY must leave query responses to the terminal");
 
     buffer.set_cursor_position(2, 1);
 
@@ -89,13 +90,8 @@ int main()
     check(host_input.events.size() == 1 && host_input.events[0].text() == u"\x1b[?1000;2$y",
           "host DECRPM response");
 
-    recording_input conpty_input;
-    check(query(conpty, u"\x1b[6n", conpty_input), "ConPTY must classify CPR as a terminal query");
-    check(query(conpty, u"\x1b[?1000$p", conpty_input), "ConPTY must classify DECRQM as a terminal query");
-    check(conpty_input.events.empty(), "ConPTY must not deliver local query responses");
-
-    drop_surface drop;
     recording_input drop_input;
+    drop_surface drop;
     check(query(drop, u"\x1b[6n", drop_input), "non-answering surface classifies CPR");
     check(query(drop, u"\x1b[?1000$p", drop_input), "non-answering surface classifies DECRQM");
     check(drop_input.events.empty(), "non-answering surface never builds or delivers a response");

@@ -125,7 +125,7 @@ inline void render_snapshot_frame(const render_snapshot &snapshot, screen::scree
         progress.invalidate();
         if (snapshot.kind() == render_frame_kind::full)
         {
-            vtserializer::render_viewport(output, screen, cursor, &console, false, move_cursor, false);
+            vtserializer::render_viewport(output, screen, cursor, console, false, move_cursor, false);
         }
         else
         {
@@ -139,7 +139,7 @@ inline void render_snapshot_frame(const render_snapshot &snapshot, screen::scree
     switch (snapshot.kind())
     {
     case render_frame_kind::full:
-        vtserializer::render_viewport(output, screen, cursor, &console, false, move_cursor);
+        vtserializer::render_viewport(output, screen, cursor, console, false, move_cursor, true);
         screen.clear_damage();
         note_terminal_cursor(progress, screen, cursor);
         break;

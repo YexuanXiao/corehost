@@ -157,7 +157,7 @@ static_assert(static_cast<std::uint32_t>(level3_api::set_current_font) ==
 // Native console-facing operations. This layer owns cursor advancement and
 // ABI projection, while libscreen owns cell storage. The compile-time Surface
 // isolates terminal-less and ConPTY output/query policy without virtual calls.
-template <typename Surface = console::host_console_surface>
+template <typename Surface>
 class console_api
 {
   public:
@@ -169,7 +169,7 @@ class console_api
     };
     console_api(screen::screen_buffer &buffer, console::console_state &state, consoleinput::input_channel &input,
                 coreio::condrv_objects &objects, coreio::window_endpoint &window, coreio::process_registry &processes,
-                coreio::input_payload_reader &payload, Surface surface = {}) noexcept
+                coreio::input_payload_reader &payload, Surface surface) noexcept
         : buffer_{buffer}, state_{state}, input_{input}, objects_{objects}, window_{window}, processes_{processes},
           payload_{payload}, surface_{std::move(surface)}, output_processor_{surface_, buffer_, state_, input_}
     {
@@ -3090,5 +3090,7 @@ class console_api
     bool cancel_pending_{};
     utility::raw_byte_vector<std::pair<DWORD, DWORD>> ctrl_events_;
 };
+
+using host_console_api = console_api<console::host_console_surface>;
 
 } // namespace corehost::consoleapi

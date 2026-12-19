@@ -54,7 +54,7 @@ namespace corehost::window
 
 // Real-window composition: real HWND input, ConDrv server, console kernel and
 // renderer_view worker. Clipboard/UIA/TSF composition are separate modules.
-template <typename Transport, typename Control = local_console_control, typename Initializer = no_connect_initializer>
+template <typename Transport, typename Control, typename Initializer>
 class real_window_app
 {
   public:
@@ -67,7 +67,8 @@ class real_window_app
                                         interop::to_row_count(static_cast<std::size_t>(height))},
                    input_event, config.console.text_measurement, config.console.ambiguous_is_wide,
                    input_space_event_.view()},
-          api_{context_.screen(), context_.state(), context_.input(), objects_, window_endpoint_, processes, payload_},
+          api_{context_.screen(), context_.state(), context_.input(), objects_, window_endpoint_, processes, payload_,
+               console::host_console_surface{}},
           session_{transport_, coreio::server_connection{server}, server, context_, api_, processes, objects_, *this},
           server_handle_{server}, control_{std::move(control)}, initializer_{std::move(initializer)}, config_{config},
           window_{config_, launch, *this}, title_{initial_title.data(), initial_title.size()}, clipboard_{config_},
@@ -1722,9 +1723,7 @@ class real_window_app
         LOG2("provider screen=%zux%zu cursor=(%d,%d)", screen.width(), screen.height(), screen.cursor_x(),
              screen.cursor_y());
 
-        renderer_sync_input input;
-        input.screen = &screen;
-        input.state = &state;
+        renderer_sync_input input{screen, state};
         input.focused = focused_;
         input.client_size = client_size_.extent();
         input.dpi = render_model_.dpi();
@@ -1883,8 +1882,8 @@ class real_window_app
     corehost::console::console_shared_state shared_;
     corehost::console::console_context context_;
     // API 服务由 app 装配（C1 第 2 步）。
-    consoleapi::console_api<> api_;
-    conpty::console_session<Transport, coreio::server_connection, real_window_app> session_;
+    consoleapi::host_console_api api_;
+    conpty::host_console_session<Transport, coreio::server_connection, real_window_app> session_;
     win32::handle_view server_handle_;
     Control control_;
     Initializer initializer_;

@@ -40,7 +40,7 @@ int main()
     win32::event input_event{win32::create_tag, true, false};
     corehost::coreio::set_server_info(server.view(), input_event.view());
     corehost::coreio::process_registry processes;
-    corehost::conpty::conpty_app<corehost::coreio::win32_transport> app{
+    corehost::conpty::conpty_app<corehost::coreio::win32_transport, corehost::coreio::server_connection> app{
         transport,
         processes,
         corehost::coreio::server_connection{server.view()},

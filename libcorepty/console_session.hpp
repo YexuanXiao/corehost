@@ -22,8 +22,7 @@
 namespace corehost::conpty
 {
 
-template <typename Transport, typename Connection, typename Receiver,
-          typename Surface = console::host_console_surface>
+template <typename Transport, typename Connection, typename Receiver, typename Surface>
 class console_session
 {
   public:
@@ -93,5 +92,8 @@ class console_session
     console_server_frame_pump<Connection, Surface> pump_;
     coreio::condrv_server_source<Transport, Receiver> server_;
 };
+
+template <typename Transport, typename Connection, typename Receiver>
+using host_console_session = console_session<Transport, Connection, Receiver, console::host_console_surface>;
 
 } // namespace corehost::conpty

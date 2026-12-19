@@ -106,9 +106,9 @@ int main()
     corehost::conpty::pipe_carrier carrier{
         win32::handle_view{write_pipe}, false,  kernel.context(), kernel.shared_state(), render_event.view(),
         visibility_event.view(),        visible};
-    corehost::conpty::conpty_console_surface surface{carrier};
     corehost::consoleapi::console_api<corehost::conpty::conpty_console_surface> api{
-        kernel.screen(), kernel.state(), kernel.input(), objects, window, processes, payload, surface};
+        kernel.screen(), kernel.state(), kernel.input(), objects, window, processes, payload,
+        corehost::conpty::conpty_console_surface{carrier}};
     corehost::console::console_kernel_ingress<corehost::conpty::conpty_console_surface> ingress{kernel.context(), api};
 
     std::unique_lock<win32::srwlock> console_lock{kernel.shared_state().lock()};

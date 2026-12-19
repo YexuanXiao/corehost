@@ -17,11 +17,11 @@ int main()
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 2}, processes, objects, window, payload, input_event.view()};
     kernel.state().input_mode &= ~0x0002;
-    corehost::console::console_kernel_ingress<> kernel_ingress{kernel.context(), kernel.api()};
+    corehost::console::host_console_kernel_ingress kernel_ingress{kernel.context(), kernel.api()};
     corehost::conpty::console_connection_ingress<corehost::coreio::server_connection> connection{
         win32::handle_view{}, kernel.processes(), objects};
     corehost::conpty::console_raw_ingress raw{kernel.context()};
-    corehost::conpty::console_server_ingress<corehost::coreio::server_connection> server{connection, kernel_ingress,
+    corehost::conpty::console_server_ingress<corehost::coreio::server_connection, corehost::console::host_console_surface> server{connection, kernel_ingress,
                                                                                          raw, win32::handle_view{}};
 
     corehost::coreio::io_msg read{};

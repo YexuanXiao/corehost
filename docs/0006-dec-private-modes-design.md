@@ -906,6 +906,7 @@ ConPTY 模式：
 - 输出侧已合并到 `vt_output_processor<Surface>`：parser 为每个结果提供无损 `raw_output`；console API VTP 与 kernel 原始输出统一执行 flush、本地 apply、raw 转发和 shadow 吸收。ConPTY 转发全部应用 VT（文本、控制序列、查询、模式、图像和未知序列），LF 按 `DISABLE_NEWLINE_AUTO_RETURN` 做 conhost CRLF 翻译；terminal shadow 吸收已建模输出，未建模序列强制下一次 API 屏幕输出整屏显式重绘。
 - raw relay 已按 application VT 事务批量化：`begin` 完成旧 API 输出 flush 并持有 output lock，`append` 追加 raw/partial/重声明序列，`end` 单次写入并一次吸收输出增量；顺序和正确性不变量见 12.1。
 - ConPTY 查询通过编译期 `owns_terminal_queries=false` 走无响应构造路径；host 仍构造并投递本地响应。API 自动换行与模式 7 的规范状态更新集中到 `private_mode_engine`，已建模 RIS 清除 terminal shadow unknown。
+- 模板参数显式化：Surface/Connection 不再使用默认模板实参，`console_api` 的 Surface 构造参数必须显式传入。必然存在的依赖改为引用存储，包括 `conpty_console_surface` 的 `pipe_carrier &`、`console_output` 和 `renderer_sync_input` 的 screen/state 引用、`render_viewport` 的 `console_state &`；仅可选或瞬态数据保留指针。
 - `private_mode_engine<Surface>` 已由 `vt_output_processor` 持有，统一处理 private mode set/reset/query 和 console API 模式同步；console API 与 ingress 共用同一个 session 级 output processor。
 - 验证覆盖：32 个存储参数按顺序执行且第 33 个参数被忽略；慢终端下 raw VT 写阻塞、第二次输出等待而非排队，且最终字节顺序正确；host 与 ConPTY 的 private-mode 密集、raw/API 交替和大屏输出基准已运行（见 12.2）。
 

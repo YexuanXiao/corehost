@@ -21,24 +21,20 @@ class conpty_console_surface
   public:
     static constexpr bool owns_terminal_queries = false;
 
-    conpty_console_surface() noexcept = default;
-
-    explicit conpty_console_surface(pipe_carrier &carrier) noexcept : carrier_{&carrier}
+    explicit conpty_console_surface(pipe_carrier &carrier) noexcept : carrier_{carrier}
     {
     }
 
     void begin_application_vt()
     {
-        assert(carrier_ != nullptr);
-        carrier_->begin_application_vt();
+        carrier_.begin_application_vt();
     }
 
     void commit_application_vt(const vtparser::vt_parse_result &result, bool understood)
     {
-        assert(carrier_ != nullptr);
         assert(!result.raw_output.empty());
         const bool reset_shadow = result.id == vtparser::vt_message_id::full_reset && understood;
-        carrier_->append_application_vt(result.raw_output, understood, reset_shadow);
+        carrier_.append_application_vt(result.raw_output, understood, reset_shadow);
         if (result.id == vtparser::vt_message_id::full_reset)
         {
             reassert_host_modes();
@@ -51,38 +47,33 @@ class conpty_console_surface
 
     void end_application_vt()
     {
-        assert(carrier_ != nullptr);
-        carrier_->end_application_vt();
+        carrier_.end_application_vt();
     }
 
     // Console API changes must reach the terminal through the same ordering
     // point as application VT. Host surfaces have no terminal and do nothing.
     void on_console_api_auto_wrap(bool enabled)
     {
-        assert(carrier_ != nullptr);
-        carrier_->flush_pending_output();
-        carrier_->write_private_mode(u8"7", enabled);
+        carrier_.flush_pending_output();
+        carrier_.write_private_mode(u8"7", enabled);
     }
 
     void on_console_api_cursor_visibility(bool visible)
     {
-        assert(carrier_ != nullptr);
-        carrier_->flush_pending_output();
-        carrier_->write_private_mode(u8"25", visible);
+        carrier_.flush_pending_output();
+        carrier_.write_private_mode(u8"25", visible);
     }
 
     void on_console_api_mouse_input(bool enabled)
     {
-        assert(carrier_ != nullptr);
-        carrier_->flush_pending_output();
-        carrier_->write_mouse_input_mode(enabled);
+        carrier_.flush_pending_output();
+        carrier_.write_mouse_input_mode(enabled);
     }
 
     void on_console_api_alternate_screen(bool enabled)
     {
-        assert(carrier_ != nullptr);
-        carrier_->flush_pending_output();
-        carrier_->write_private_mode(u8"1049", enabled);
+        carrier_.flush_pending_output();
+        carrier_.write_private_mode(u8"1049", enabled);
     }
 
     template <typename InputChannel>
@@ -118,21 +109,21 @@ class conpty_console_surface
         }
         if (reassert_focus)
         {
-            carrier_->append_private_mode(u8"1004", true);
+            carrier_.append_private_mode(u8"1004", true);
         }
         if (reassert_win32_input)
         {
-            carrier_->append_private_mode(u8"9001", true);
+            carrier_.append_private_mode(u8"9001", true);
         }
     }
 
     void reassert_host_modes()
     {
-        carrier_->append_private_mode(u8"1004", true);
-        carrier_->append_private_mode(u8"9001", true);
+        carrier_.append_private_mode(u8"1004", true);
+        carrier_.append_private_mode(u8"9001", true);
     }
 
-    pipe_carrier *carrier_{};
+    pipe_carrier &carrier_;
 };
 
 } // namespace corehost::conpty

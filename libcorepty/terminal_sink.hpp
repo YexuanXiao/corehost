@@ -120,14 +120,14 @@ class terminal_sink
         write_frame(writer_.buffer().bytes());
 
         auto output = context_.take_output();
-        output.screen->clear_damage();
+        output.screen.clear_damage();
         if (shadow_unknown_)
         {
             progress_.invalidate();
         }
         else
         {
-            corepty::note_terminal_cursor(progress_, *output.screen, output.screen->cursor_position());
+            corepty::note_terminal_cursor(progress_, output.screen, output.screen.cursor_position());
         }
         application_output_lock_.unlock();
         application_vt_batch_active_ = false;
@@ -177,7 +177,7 @@ class terminal_sink
         // 标题变化用 OSC 0 通知宿主；当前帧由 console_output 带出。
         if (output.title_changed)
         {
-            const auto &title = output.state->title;
+            const auto &title = output.state.title;
             vtserializer::append_window_title(writer_.buffer(), std::u16string_view{title.data(), title.size()});
         }
 
@@ -189,7 +189,7 @@ class terminal_sink
 
         if (output.window_visibility_changed)
         {
-            vtserializer::append_window_visibility(writer_.buffer(), output.state->window_visible);
+            vtserializer::append_window_visibility(writer_.buffer(), output.state.window_visible);
         }
 
         const auto snapshot = corepty::render_snapshot::from_flags(
@@ -197,15 +197,15 @@ class terminal_sink
             output.cursor_changed);
         if (shadow_unknown_ && snapshot.kind() != corepty::render_frame_kind::none)
         {
-            const auto cursor = output.screen->cursor_position();
-            vtserializer::render_viewport(writer_.buffer(), *output.screen, cursor, output.state, false, true);
-            output.screen->clear_damage();
-            corepty::note_terminal_cursor(progress_, *output.screen, cursor);
+            const auto cursor = output.screen.cursor_position();
+            vtserializer::render_viewport(writer_.buffer(), output.screen, cursor, output.state, false, true, true);
+            output.screen.clear_damage();
+            corepty::note_terminal_cursor(progress_, output.screen, cursor);
             shadow_unknown_ = false;
         }
         else
         {
-            corepty::render_snapshot_frame(snapshot, *output.screen, *output.state, progress_, writer_.buffer());
+            corepty::render_snapshot_frame(snapshot, output.screen, output.state, progress_, writer_.buffer());
         }
 
         return writer_.buffer().bytes();

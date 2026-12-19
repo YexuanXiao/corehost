@@ -38,16 +38,6 @@ void check(bool condition, const char *what)
 int main()
 {
     // 1) 只有标题/只有私有模式的帧必须被判定为"有变化"。
-    {
-        corehost::console::console_output output;
-        check(!corehost::console::output_changed(output), "empty output must not be publishable");
-
-        output.title_changed = true;
-        check(corehost::console::output_changed(output), "title-only frame must be publishable");
-
-        output.title_changed = false;
-    }
-
     HANDLE read_pipe = nullptr;
     HANDLE write_pipe = nullptr;
     if (::CreatePipe(&read_pipe, &write_pipe, nullptr, 0) == FALSE)
@@ -63,6 +53,13 @@ int main()
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 5}, processes, objects, window, payload, input_event.view()};
+    {
+        corehost::console::console_output output{kernel.screen(), kernel.state()};
+        check(!corehost::console::output_changed(output), "empty output must not be publishable");
+
+        output.title_changed = true;
+        check(corehost::console::output_changed(output), "title-only frame must be publishable");
+    }
     corehost::conptyio::terminal_writer writer{win32::handle_view{write_pipe}};
 
     // 2) 标题写成 OSC 0，且只发一次。

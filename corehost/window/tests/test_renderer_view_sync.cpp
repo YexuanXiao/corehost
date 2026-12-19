@@ -35,9 +35,7 @@ void check(bool condition, const char *what)
 bool sync(renderer_view &view, screen_buffer &screen, console_state &state, bool force_full, bool cleared = false,
           std::size_t scrolled_rows = 0, UINT dpi = 96)
 {
-    renderer_sync_input input;
-    input.screen = &screen;
-    input.state = &state;
+    renderer_sync_input input{screen, state};
     input.force_full = force_full;
     input.scrolled_rows = scrolled_rows;
     input.scrollback_cleared = cleared;
@@ -149,9 +147,7 @@ int main()
         (void)flag_screen.write_scalar(0, 0, u'X', flag_style);
         flag_state.output.alternate_changed = true;
 
-        renderer_sync_input input;
-        input.screen = &flag_screen;
-        input.state = &flag_state;
+        renderer_sync_input input{flag_screen, flag_state};
         input.force_full = true;
         input.dpi = 96;
         check(flag_view.sync_from(input), "flag sync reports initial change");

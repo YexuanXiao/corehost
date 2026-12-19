@@ -78,10 +78,10 @@ int main()
     result = parser.parse(u"\x1b[1t");
     check(result.id == corehost::vtparser::vt_message_id::window_show, "CSI 1 t must parse as window_show");
     (void)corehost::vtstate::apply(result.id, result.message, kernel.screen(), kernel.state(), applier);
-    frame = kernel.take_output();
-    check(frame.window_visibility_changed, "window show must mark output visibility changed");
+    auto shown_frame = kernel.take_output();
+    check(shown_frame.window_visibility_changed, "window show must mark output visibility changed");
     check(kernel.state().window_visible, "window show must update console state");
-    check(view_of(sink.compose(frame)).find("\x1b[1t") != std::string::npos,
+    check(view_of(sink.compose(shown_frame)).find("\x1b[1t") != std::string::npos,
           "VT carrier must emit CSI 1 t for window show");
 
     ::CloseHandle(write_pipe);

@@ -44,7 +44,7 @@ struct fixture
     corehost::coreio::window_endpoint window;
     corehost::coreio::process_registry processes;
     corehost::coreio::input_payload_reader payload{win32::handle_view{}};
-    corehost::consoleapi::console_api<> api{buffer, state, input, objects, window, processes, payload};
+    corehost::consoleapi::host_console_api api{buffer, state, input, objects, window, processes, payload, corehost::console::host_console_surface{}};
 
     result read_console(std::size_t capacity_units)
     {

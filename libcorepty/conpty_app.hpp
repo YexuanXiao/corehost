@@ -25,7 +25,7 @@ namespace corehost::conpty
 
 // Standalone ConPTY composition. It owns the new sources, kernel, ingress and
 // terminal sink; it does not use corepty::session or session_loop.
-template <typename Transport, typename Connection = coreio::server_connection>
+template <typename Transport, typename Connection>
 class conpty_app
 {
   public:
@@ -44,9 +44,8 @@ class conpty_app
                    render_event_.view(),
                    window_.visibility_event(),
                    window_.visible_state()},
-          surface_{carrier_},
           api_{context_.screen(), context_.state(), context_.input(), objects_, window_endpoint_, processes, payload_,
-               surface_},
+               conpty_console_surface{carrier_}},
           session_{transport_,
                    std::move(connection),
                    connection.server,
@@ -248,10 +247,8 @@ class conpty_app
     conptyio::pty_signal_source<conpty_app> signal_;
     win32::event render_event_;
     win32::event stop_event_;
+    // carrier_ 必须先于 api_ 构造：API 持有的 Surface 引用它。
     pipe_carrier carrier_;
-    // Surface 必须在 api_ 之前构造，因为 api_ 持有它；carrier_ 必须更早，
-    // 因为 Surface 的原始 VT 转发要进入同一个有序终端输出路径。
-    conpty_console_surface surface_;
     consoleapi::console_api<conpty_console_surface> api_;
     console_session<Transport, Connection, conpty_app, conpty_console_surface> session_;
     coreio::ctrl_delivery delivery_;

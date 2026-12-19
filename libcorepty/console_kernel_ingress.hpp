@@ -22,7 +22,7 @@ namespace corehost::console
 // Kernel-side ingress for decoded ConPTY input. It owns the separate input and
 // output VT parser states that used to live in corepty::session, but never
 // touches HWND, pty handles, terminal_writer, or the old session.
-template <typename Surface = console::host_console_surface>
+template <typename Surface>
 class console_kernel_ingress
 {
   public:
@@ -630,5 +630,7 @@ class console_kernel_ingress
     bool has_last_win32_virtual_key_{};
     std::uint16_t last_win32_virtual_key_{};
 };
+
+using host_console_kernel_ingress = console_kernel_ingress<host_console_surface>;
 
 } // namespace corehost::console

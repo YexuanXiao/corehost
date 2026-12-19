@@ -13,8 +13,8 @@ namespace corehost::console
 // they need before returning.
 struct console_output
 {
-    screen::screen_buffer *screen{};
-    console::console_state *state{};
+    screen::screen_buffer &screen;
+    console_state &state;
     std::size_t scroll_lines{};
     bool alternate_changed : 1 {};
     bool viewport_changed : 1 {};
@@ -26,6 +26,11 @@ struct console_output
     bool scrollback_cleared : 1 {};
     // 应用通过 XTWINOPS CSI 1 t / CSI 2 t 请求显示/隐藏终端窗口。
     bool window_visibility_changed : 1 {};
+
+    console_output(screen::screen_buffer &screen_value, console_state &state_value) noexcept
+        : screen{screen_value}, state{state_value}
+    {
+    }
 };
 
 static_assert(sizeof(console_output) == 32, "console_output flags must stay packed");

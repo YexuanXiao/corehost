@@ -164,8 +164,8 @@ inline void render_damage(byte_buffer &output, const screen::screen_buffer &buff
 // Full viewport repaint used when the terminal may have lost local content,
 // notably after switching to/from the alternate buffer.
 inline void render_viewport(byte_buffer &output, const screen::screen_buffer &buffer, screen::coord cursor,
-                            const corehost::console::console_state *state = nullptr,
-                            bool include_cursor_visibility = true, bool move_cursor = true, bool clear_screen = true)
+                            const corehost::console::console_state &state, bool include_cursor_visibility,
+                            bool move_cursor, bool clear_screen)
 {
     const auto origin = buffer.viewport_origin();
     const auto size = buffer.viewport_size();
@@ -259,9 +259,9 @@ inline void render_viewport(byte_buffer &output, const screen::screen_buffer &bu
     }
     if (move_cursor)
         append_cup(output, static_cast<unsigned>(cursor.y - origin.y), static_cast<unsigned>(cursor.x - origin.x));
-    if (state != nullptr && include_cursor_visibility)
+    if (include_cursor_visibility)
     {
-        append_cursor_visibility(output, state->cursor().visible);
+        append_cursor_visibility(output, state.cursor().visible);
     }
 }
 } // namespace corehost::vtserializer
