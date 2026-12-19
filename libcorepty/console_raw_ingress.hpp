@@ -186,8 +186,7 @@ class console_raw_ingress
         auto &state = context_.state();
         (void)screen.write_text_lines(text, state.measurement, state.ambiguous_is_wide, state.default_style,
                                       (state.output_mode & 0x0001) != 0, state.scroll_top(), state.scroll_bottom(),
-                                      std::all_of(text.begin(), text.end(), [](char16_t ch) { return ch < 0x80; }),
-                                      state.default_hyperlink);
+                                      consoleinput::is_ascii_text(text), state.default_hyperlink);
     }
 
     void redraw_line()

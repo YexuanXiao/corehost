@@ -38,21 +38,23 @@ struct color_cache_key
     friend bool operator==(const color_cache_key &, const color_cache_key &) = default;
 };
 
+[[nodiscard]] inline std::size_t mix_color_hash(std::size_t seed, std::size_t part) noexcept
+{
+    return seed ^ (part + 0x9e3779b9u + (seed << 6) + (seed >> 2));
+}
+
 struct color_cache_key_hash
 {
     [[nodiscard]] std::size_t operator()(const color_cache_key &value) const noexcept
     {
         auto result = std::hash<std::u16string>{}(value.text);
-        const auto mix = [](std::size_t seed, std::size_t part) noexcept {
-            return seed ^ (part + 0x9e3779b9u + (seed << 6) + (seed >> 2));
-        };
         for (const auto &span : value.colors)
         {
-            result = mix(result, std::hash<std::uint32_t>{}(span.offset));
-            result = mix(result, std::hash<std::uint32_t>{}(span.length));
-            result = mix(result, std::hash<std::uint32_t>{}(span.color));
+            result = mix_color_hash(result, std::hash<std::uint32_t>{}(span.offset));
+            result = mix_color_hash(result, std::hash<std::uint32_t>{}(span.length));
+            result = mix_color_hash(result, std::hash<std::uint32_t>{}(span.color));
         }
-        result = mix(result, std::hash<std::uint32_t>{}(value.foreground));
+        result = mix_color_hash(result, std::hash<std::uint32_t>{}(value.foreground));
         return result;
     }
 };
@@ -190,13 +192,6 @@ class color_cell_atlas
         const auto saved_shelf_x = shelf_x_;
         const auto saved_shelf_y = shelf_y_;
         const auto saved_shelf_height = shelf_height_;
-        const auto rollback = [&]() {
-            regions.resize(first_region);
-            shelf_x_ = saved_shelf_x;
-            shelf_y_ = saved_shelf_y;
-            shelf_height_ = saved_shelf_height;
-            return std::span<const color_atlas_region>{};
-        };
         for (const auto &layer : scratch_)
         {
             const auto width = static_cast<std::uint32_t>(layer.width);
@@ -208,7 +203,7 @@ class color_cell_atlas
                 // A dropped layer would be a corrupt glyph; do not cache a
                 // partial multi-layer run.
                 growth_requested_ = size_ < 4096;
-                return rollback();
+                return rollback_color_layers(first_region, saved_shelf_x, saved_shelf_y, saved_shelf_height);
             }
 
             if (shelf_x_ + width + 2 > size_)
@@ -220,7 +215,7 @@ class color_cell_atlas
             if (shelf_y_ + height + 2 > size_)
             {
                 growth_requested_ = size_ < 4096;
-                return rollback();
+                return rollback_color_layers(first_region, saved_shelf_x, saved_shelf_y, saved_shelf_height);
             }
 
             assert(shelf_x_ + 1 <= std::numeric_limits<std::uint16_t>::max());
@@ -333,6 +328,18 @@ class color_cell_atlas
     }
 
   private:
+    [[nodiscard]] std::span<const color_atlas_region> rollback_color_layers(std::size_t first_region,
+                                                                            std::uint32_t shelf_x,
+                                                                            std::uint32_t shelf_y,
+                                                                            std::uint32_t shelf_height) noexcept
+    {
+        regions_.resize(first_region);
+        shelf_x_ = shelf_x;
+        shelf_y_ = shelf_y;
+        shelf_height_ = shelf_height;
+        return {};
+    }
+
     struct cached_color_layer
     {
         std::vector<std::uint8_t> alpha;

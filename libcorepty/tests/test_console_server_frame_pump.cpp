@@ -129,10 +129,7 @@ int main()
         }
 
         // 2) 之后又有输入到达（新的帧把它带进来）。
-        corehost::consoleinput::input_event typed{};
-        typed.reset(corehost::consoleinput::input_event_type::text);
-        typed.text().push_back(u'Z');
-        kernel.input().push(std::move(typed));
+        kernel.input().push(corehost::consoleinput::input_event{corehost::utility::raw_u16string{u"Z"}});
 
         // 3) 收尾：输入非空就完成挂起帧。
         if (kernel.input().empty())

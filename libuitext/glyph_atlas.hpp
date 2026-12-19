@@ -101,10 +101,7 @@ class glyph_atlas
     void release(atlas_region region) noexcept
     {
         assert(!region.transient);
-        assert(std::none_of(free_regions_.begin(), free_regions_.end(), [&](const atlas_region &value) {
-            return value.x == region.x && value.y == region.y && value.width == region.width &&
-                   value.height == region.height;
-        }));
+        assert(std::none_of(free_regions_.begin(), free_regions_.end(), same_region_predicate{region}));
         region.color = no_glyph_color;
         free_regions_.push_back(region);
     }
@@ -133,9 +130,8 @@ class glyph_atlas
         bool reused = false;
         if (!transient)
         {
-            const auto found = std::find_if(free_regions_.begin(), free_regions_.end(), [&](const atlas_region &value) {
-                return value.width >= width && value.height >= height;
-            });
+            const auto found =
+                std::find_if(free_regions_.begin(), free_regions_.end(), region_fits_predicate{width, height});
             if (found != free_regions_.end())
             {
                 out = *found;
@@ -227,6 +223,38 @@ class glyph_atlas
     }
 
   private:
+    [[nodiscard]] static bool same_region(const atlas_region &left, const atlas_region &right) noexcept
+    {
+        return left.x == right.x && left.y == right.y && left.width == right.width && left.height == right.height;
+    }
+
+    [[nodiscard]] static bool region_fits(const atlas_region &region, std::uint32_t width,
+                                          std::uint32_t height) noexcept
+    {
+        return region.width >= width && region.height >= height;
+    }
+
+    struct same_region_predicate final
+    {
+        const atlas_region &region;
+
+        [[nodiscard]] bool operator()(const atlas_region &value) const noexcept
+        {
+            return same_region(value, region);
+        }
+    };
+
+    struct region_fits_predicate final
+    {
+        std::uint32_t width;
+        std::uint32_t height;
+
+        [[nodiscard]] bool operator()(const atlas_region &value) const noexcept
+        {
+            return region_fits(value, width, height);
+        }
+    };
+
     [[nodiscard]] bool allocate(std::uint32_t width, std::uint32_t height, bool transient,
                                 atlas_region &region) noexcept
     {

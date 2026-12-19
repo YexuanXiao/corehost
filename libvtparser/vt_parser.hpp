@@ -58,6 +58,27 @@
 namespace corehost::vtparser
 {
 
+[[nodiscard]] inline bool is_not_space(char16_t ch) noexcept
+{
+    return ch != u' ';
+}
+
+[[nodiscard]] inline bool is_not_slash(char16_t ch) noexcept
+{
+    return ch != u'/';
+}
+
+struct osc_terminator_predicate final
+{
+    std::u16string_view sequence;
+
+    [[nodiscard]] bool operator()(std::size_t index) const noexcept
+    {
+        return sequence[index] == 0x07 ||
+               (sequence[index] == 0x1B && index + 1 < sequence.size() && sequence[index + 1] == u'\\');
+    }
+};
+
 // ── vt_message_id ────────────────────────────────────
 // 所有可能的解析结果标识。
 // continue_: 需要继续喂入字符，当前未产出完整消息。
@@ -1287,7 +1308,7 @@ class vt_parser
     // 从 OSC payload 的 pos 位置解析最多 5 位十进制数；pos 返回首个非数字位置。
     short _parse_osc_decimal_8(std::u16string_view s, size_t &pos) const noexcept
     {
-        auto first = std::ranges::find_if(s.begin() + pos, s.end(), [](char16_t ch) { return ch != u' '; });
+        auto first = std::ranges::find_if(s.begin() + pos, s.end(), is_not_space);
         pos = static_cast<size_t>(first - s.begin());
         const auto value = corehost::utility::parse_integer_prefix<std::uint16_t>(s, pos, 10, 5);
         if (!value || *value > static_cast<std::uint16_t>(std::numeric_limits<short>::max()))
@@ -1308,7 +1329,7 @@ class vt_parser
         }
 
         // 跳过可能存在的分隔符 '/'
-        auto slash_end = std::ranges::find_if(buf.begin() + pos, buf.end(), [](char16_t ch) { return ch != u'/'; });
+        auto slash_end = std::ranges::find_if(buf.begin() + pos, buf.end(), is_not_slash);
         pos = static_cast<size_t>(slash_end - buf.begin());
 
         return value.value_or(0);
@@ -1339,9 +1360,7 @@ class vt_parser
 
         // 查找终止符：BEL (0x07) 或 ST (ESC \)
         auto indices = std::views::iota(pos, seq.size());
-        auto terminator = std::ranges::find_if(indices, [seq](size_t i) {
-            return seq[i] == 0x07 || (seq[i] == 0x1B && i + 1 < seq.size() && seq[i + 1] == u'\\');
-        });
+        auto terminator = std::ranges::find_if(indices, osc_terminator_predicate{seq});
         const auto end_pos = terminator == indices.end() ? std::u16string_view::npos : *terminator;
         if (end_pos == std::u16string_view::npos)
             return vt_message_id::continue_;

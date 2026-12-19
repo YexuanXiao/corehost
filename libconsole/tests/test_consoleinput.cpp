@@ -110,10 +110,7 @@ int main()
     }
 
     queue.clear();
-    input_event metadata_text_event{};
-    metadata_text_event.reset(input_event_type::text);
-    metadata_text_event.text() = corehost::utility::raw_u16string{u"A"};
-    queue.push(std::move(metadata_text_event));
+    queue.push(input_event{corehost::utility::raw_u16string{u"A"}});
     input_event text_events[2]{};
     if (queue.read(text_events) != 2 || text_events[0].key().character != u'A' ||
         text_events[0].key().key != static_cast<virtual_key>(0) || text_events[0].key().scan_code != 0 ||
@@ -163,10 +160,7 @@ int main()
     }
 
     queue.clear();
-    input_event text_event{};
-    text_event.reset(input_event_type::text);
-    text_event.text() = corehost::utility::raw_u16string{u"ABC"};
-    queue.push(std::move(text_event));
+    queue.push(input_event{corehost::utility::raw_u16string{u"ABC"}});
     if (queue.record_count() != 6 || !queue.has_key())
     {
         std::fprintf(stderr, "text batch accounting failed\n");
@@ -187,8 +181,7 @@ int main()
     }
 
     queue.clear();
-    text_event.text() = corehost::utility::raw_u16string{u"AB"};
-    queue.push(std::move(text_event));
+    queue.push(input_event{corehost::utility::raw_u16string{u"AB"}});
     input_event one[1]{};
     if (queue.read(one) != 1 || !one[0].key().key_down || one[0].key().character != u'A')
     {

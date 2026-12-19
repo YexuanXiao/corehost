@@ -17,11 +17,22 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <variant>
 
 namespace corehost::consoleinput
 {
+
+[[nodiscard]] inline bool is_ascii_unit(char16_t value) noexcept
+{
+    return value < 0x80;
+}
+
+[[nodiscard]] inline bool is_ascii_text(std::u16string_view text) noexcept
+{
+    return std::all_of(text.begin(), text.end(), is_ascii_unit);
+}
 
 enum class virtual_key : std::uint16_t
 {
@@ -171,29 +182,6 @@ struct input_event
             return input_event_type::text;
         default:
             return input_event_type::focus;
-        }
-    }
-
-    // 切换种类：同时换掉分支，不存在"type 改了 payload 没改"的中间态。
-    void reset(input_event_type kind)
-    {
-        switch (kind)
-        {
-        case input_event_type::key:
-            payload.emplace<0>(key_event{});
-            break;
-        case input_event_type::mouse:
-            payload.emplace<1>(mouse_event{});
-            break;
-        case input_event_type::window:
-            payload.emplace<2>(window_event{});
-            break;
-        case input_event_type::text:
-            payload.emplace<3>(utility::raw_u16string{});
-            break;
-        case input_event_type::focus:
-            payload.emplace<4>(focus_event{});
-            break;
         }
     }
 
@@ -437,10 +425,7 @@ class input_state
 
     [[nodiscard]] static input_event make_text_key(char16_t character, bool key_down) noexcept
     {
-        input_event event{};
-        event.reset(input_event_type::key);
-        event.key() = key_from_text_character(character, key_down);
-        return event;
+        return input_event{key_from_text_character(character, key_down)};
     }
 
     // Expands a text batch into down/up key records without splitting a batch

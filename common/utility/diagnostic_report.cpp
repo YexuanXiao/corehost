@@ -10,6 +10,11 @@
 namespace diagnostic_report
 {
 
+[[nodiscard]] const wchar_t *wide_text(win32::u16cstring_view text) noexcept
+{
+    return reinterpret_cast<const wchar_t *>(text.c_str());
+}
+
 [[nodiscard]] unsigned long long current_process_creation_unix_time() noexcept
 {
     FILETIME creation_time{};
@@ -74,14 +79,12 @@ std::u16string write_connect_report(win32::u16cstring_view reason, DWORD client_
     if (file == nullptr)
         return {};
 
-    // fwprintf 是 C 运行时 / wchar_t 边界：格式串和 %ls 对应的实参都要转成
-    // wchar_t。实参是 u16cstring_view，其字符是 char16_t。
-    const auto wide = [](win32::u16cstring_view text) { return reinterpret_cast<const wchar_t *>(text.c_str()); };
-    std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"%.*ls\n"), static_cast<int>(reason.size()), wide(reason));
+    std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"%.*ls\n"), static_cast<int>(reason.size()),
+                  wide_text(reason));
     std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"ClientPid: %lu\n"), client_pid);
     std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"ProcessGroupId: %lu\n"), process_group_id);
     std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"CommandLine: %.*ls\n"),
-                  static_cast<int>(command_line.size()), wide(command_line));
+                  static_cast<int>(command_line.size()), wide_text(command_line));
     std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"ShowWindow: %lu\n"), show_window);
     std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"StartupFlags: 0x%08lx\n"), startup_flags);
     std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"WindowVisible: %u\n"), window_visible ? 1u : 0u);

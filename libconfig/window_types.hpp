@@ -50,6 +50,19 @@ enum class client_exit_policy : std::uint8_t
     return exit_code != 0;
 }
 
+[[nodiscard]] inline std::u16string_view trim_policy_token(std::u16string_view token) noexcept
+{
+    while (!token.empty() && (token.front() == u' ' || token.front() == u'\t'))
+    {
+        token.remove_prefix(1);
+    }
+    while (!token.empty() && (token.back() == u' ' || token.back() == u'\t'))
+    {
+        token.remove_suffix(1);
+    }
+    return token;
+}
+
 [[nodiscard]] inline bool parse_client_exit_policy(std::u16string_view value, client_exit_policy &result) noexcept
 {
     static constexpr std::pair<std::u16string_view, client_exit_policy> names[]{
@@ -58,26 +71,14 @@ enum class client_exit_policy : std::uint8_t
         {u"open_on_error"sv, client_exit_policy::open_on_error},
         {u"open_on_readed_input"sv, client_exit_policy::open_on_readed_input}};
 
-    const auto trim = [](std::u16string_view token) noexcept {
-        while (!token.empty() && (token.front() == u' ' || token.front() == u'\t'))
-        {
-            token.remove_prefix(1);
-        }
-        while (!token.empty() && (token.back() == u' ' || token.back() == u'\t'))
-        {
-            token.remove_suffix(1);
-        }
-        return token;
-    };
-
     client_exit_policy parsed = client_exit_policy::none;
     bool any = false;
     std::size_t begin = 0;
     while (begin <= value.size())
     {
         const auto end = value.find_first_of(u"|,", begin);
-        const auto token =
-            trim(value.substr(begin, end == std::u16string_view::npos ? std::u16string_view::npos : end - begin));
+        const auto token = trim_policy_token(
+            value.substr(begin, end == std::u16string_view::npos ? std::u16string_view::npos : end - begin));
         if (token.empty())
         {
             return false;

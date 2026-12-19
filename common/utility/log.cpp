@@ -31,12 +31,16 @@ namespace corehost::log
     return ::GetCurrentPackageFullName(&length, nullptr) != APPMODEL_ERROR_NO_PACKAGE;
 }
 
+[[nodiscard]] char16_t lower_character(char16_t ch) noexcept
+{
+    return static_cast<char16_t>(std::towlower(ch));
+}
+
 FILE *init_log_file() noexcept
 {
     std::u16string exe_dir = shell::get_module_dir_path();
     auto lower_exe_dir = exe_dir;
-    std::ranges::transform(lower_exe_dir, lower_exe_dir.begin(),
-                           [](char16_t ch) { return static_cast<char16_t>(std::towlower(ch)); });
+    std::ranges::transform(lower_exe_dir, lower_exe_dir.begin(), lower_character);
     if (is_packaged() || lower_exe_dir.find(u"\\system32") != std::u16string::npos)
         exe_dir = ::utility::temp_directory();
 

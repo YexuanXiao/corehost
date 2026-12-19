@@ -8,6 +8,12 @@
 #include <cstdlib>
 #include <vector>
 
+[[nodiscard]] std::uint8_t atlas_pixel(std::span<const std::uint8_t> pixels, std::uint32_t atlas_size, std::uint32_t x,
+                                       std::uint32_t y)
+{
+    return pixels[static_cast<std::size_t>(y) * atlas_size + x];
+}
+
 int main()
 {
     try
@@ -132,11 +138,8 @@ int main()
         }
         const auto pixels = atlas.pixels();
         const auto atlas_size = atlas.size();
-        const auto pixel_at = [&](std::uint32_t x, std::uint32_t y) {
-            return pixels[static_cast<std::size_t>(y) * atlas_size + x];
-        };
-        if (pixel_at(first->x - 1, first->y - 1) != 0 ||
-            pixel_at(first->x + first->width, first->y + first->height) != 0)
+        if (atlas_pixel(pixels, atlas_size, first->x - 1, first->y - 1) != 0 ||
+            atlas_pixel(pixels, atlas_size, first->x + first->width, first->y + first->height) != 0)
         {
             std::fprintf(stderr, "cell atlas padding was not cleared\n");
             return EXIT_FAILURE;
@@ -179,8 +182,8 @@ int main()
         }
         for (const auto &shaped : shaped_runs)
         {
-            if (pixel_at(shaped.x - 1, shaped.y - 1) != 0 ||
-                pixel_at(shaped.x + shaped.width, shaped.y + shaped.height) != 0)
+            if (atlas_pixel(pixels, atlas_size, shaped.x - 1, shaped.y - 1) != 0 ||
+                atlas_pixel(pixels, atlas_size, shaped.x + shaped.width, shaped.y + shaped.height) != 0)
             {
                 std::fprintf(stderr, "shaped atlas padding was not cleared\n");
                 return EXIT_FAILURE;

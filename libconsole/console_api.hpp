@@ -486,10 +486,7 @@ class console_api
             return;
         }
         state_.last_window_size = size;
-        consoleinput::input_event event;
-        event.reset(consoleinput::input_event_type::window);
-        event.window().size = size;
-        input_.push(std::move(event));
+        input_.push(consoleinput::input_event{consoleinput::window_event{.size = size}});
     }
 
     void get_cursor_info(coreio::io_msg &message) noexcept
@@ -1262,7 +1259,6 @@ class console_api
         const auto input_code_page = state_.input_code_page;
         for (std::size_t i = 0; i < records; ++i)
         {
-            consoleinput::input_event converted;
             if (input[i].EventType == KEY_EVENT)
             {
                 consoleinput::key_event key;
@@ -1290,38 +1286,32 @@ class console_api
                 key.control_state = input[i].Event.KeyEvent.dwControlKeyState;
                 key.repeat_count = input[i].Event.KeyEvent.wRepeatCount;
                 key.key_down = input[i].Event.KeyEvent.bKeyDown != FALSE;
-                converted.key() = key;
+                push_converted_input(consoleinput::input_event{key}, append, written);
             }
             else if (input[i].EventType == MOUSE_EVENT)
             {
-                converted.reset(consoleinput::input_event_type::mouse);
-                const auto mouse = interop::from_console_position(interop::win32::coord{
+                consoleinput::mouse_event mouse{};
+                const auto position = interop::from_console_position(interop::win32::coord{
                     input[i].Event.MouseEvent.dwMousePosition.X, input[i].Event.MouseEvent.dwMousePosition.Y});
-                converted.mouse().x = mouse.x;
-                converted.mouse().y = mouse.y;
-                converted.mouse().button_state = input[i].Event.MouseEvent.dwButtonState;
-                converted.mouse().control_state = input[i].Event.MouseEvent.dwControlKeyState;
-                converted.mouse().event_flags = input[i].Event.MouseEvent.dwEventFlags;
+                mouse.x = position.x;
+                mouse.y = position.y;
+                mouse.button_state = input[i].Event.MouseEvent.dwButtonState;
+                mouse.control_state = input[i].Event.MouseEvent.dwControlKeyState;
+                mouse.event_flags = input[i].Event.MouseEvent.dwEventFlags;
+                push_converted_input(consoleinput::input_event{mouse}, append, written);
             }
             else if (input[i].EventType == WINDOW_BUFFER_SIZE_EVENT)
             {
-                converted.reset(consoleinput::input_event_type::window);
-                converted.window().size = interop::from_console_size(interop::win32::coord{
-                    input[i].Event.WindowBufferSizeEvent.dwSize.X, input[i].Event.WindowBufferSizeEvent.dwSize.Y});
+                push_converted_input(consoleinput::input_event{consoleinput::window_event{
+                                         .size = interop::from_console_size(
+                                             interop::win32::coord{input[i].Event.WindowBufferSizeEvent.dwSize.X,
+                                                                   input[i].Event.WindowBufferSizeEvent.dwSize.Y})}},
+                                     append, written);
             }
             else
             {
                 continue;
             }
-            if (append)
-            {
-                input_.push(std::move(converted));
-            }
-            else
-            {
-                prepend.push_back(std::move(converted));
-            }
-            ++written;
         }
         for (auto iterator = prepend.rbegin(); iterator != prepend.rend(); ++iterator)
         {
@@ -2784,17 +2774,29 @@ class console_api
         return size;
     }
 
+    void push_converted_input(consoleinput::input_event event, bool append, std::size_t &written)
+    {
+        if (append)
+        {
+            input_.push(std::move(event));
+        }
+        else
+        {
+            prepend_buffer_.push_back(std::move(event));
+        }
+        ++written;
+    }
+
     // 终端查询（如 CPR）的回应必须回到输入队列，供客户端 ReadConsoleInput 读到。
     [[nodiscard]] bool append_terminal_response(const vtparser::vt_parse_result &result)
     {
-        consoleinput::input_event event{};
-        event.reset(consoleinput::input_event_type::text);
-        if (!vtstate::append_terminal_response(result.id, state_, buffer_, event.text()))
+        utility::raw_u16string response;
+        if (!vtstate::append_terminal_response(result.id, state_, buffer_, response))
         {
             return false;
         }
-        const auto size = event.text().size();
-        input_.push(std::move(event));
+        const auto size = response.size();
+        input_.push(consoleinput::input_event{std::move(response)});
         LOG2("terminal response id=%d size=%zu", static_cast<int>(result.id), size);
         return true;
     }
@@ -2809,8 +2811,7 @@ class console_api
         }
         return buffer_.write_text_lines(text, state_.measurement, state_.ambiguous_is_wide, state_.default_style,
                                         (state_.output_mode & 0x0001) != 0, state_.scroll_top(), state_.scroll_bottom(),
-                                        std::all_of(text.begin(), text.end(), [](char16_t ch) { return ch < 0x80; }),
-                                        state_.default_hyperlink);
+                                        consoleinput::is_ascii_text(text), state_.default_hyperlink);
     }
 
   private:
@@ -2891,6 +2892,24 @@ class console_api
         }
         column += static_cast<std::size_t>(std::max(cluster_width, 1));
     }
+
+    template <typename Range>
+    void draw_echo_clusters(Range clusters, screen::coord origin, std::int32_t width, std::int32_t height,
+                            std::size_t &column, std::size_t &drawn_units, std::size_t cursor_units,
+                            std::size_t &cursor_column, bool &cursor_column_set) const noexcept
+    {
+        for (const auto &cluster : clusters)
+        {
+            if (!cursor_column_set && drawn_units >= cursor_units)
+            {
+                cursor_column = column;
+                cursor_column_set = true;
+            }
+            draw_echo_cluster(origin, width, height, column, cluster.text, cluster.width);
+            drawn_units += cluster.text.size();
+        }
+    }
+
     void redraw_echo_line(const char16_t *output, std::size_t units, std::size_t cursor, bool echo,
                           screen::coord origin, std::size_t &echo_length, screen::coord &echo_cursor) const noexcept
     {
@@ -2907,43 +2926,34 @@ class console_api
         std::size_t drawn_units = 0;
         std::size_t cursor_column = 0;
         bool cursor_column_set = false;
-        const auto draw_cluster = [&](std::span<const char16_t> cluster, int cluster_width) {
-            if (!cursor_column_set && drawn_units >= cursor_units)
-            {
-                cursor_column = column;
-                cursor_column_set = true;
-            }
-            draw_echo_cluster(origin, width, height, column, cluster, cluster_width);
-            drawn_units += cluster.size();
-        };
         switch (state_.measurement)
         {
         case config::text_measurement::console:
-            for (const auto cluster : screen::grapheme_range<config::text_measurement::console>{text})
-                draw_cluster(cluster.text, cluster.width);
+            draw_echo_clusters(screen::grapheme_range<config::text_measurement::console>{text}, origin, width, height,
+                               column, drawn_units, cursor_units, cursor_column, cursor_column_set);
             break;
         case config::text_measurement::graphemes:
             if (state_.ambiguous_is_wide)
             {
-                for (const auto cluster : screen::grapheme_range<config::text_measurement::graphemes, true>{text})
-                    draw_cluster(cluster.text, cluster.width);
+                draw_echo_clusters(screen::grapheme_range<config::text_measurement::graphemes, true>{text}, origin,
+                                   width, height, column, drawn_units, cursor_units, cursor_column, cursor_column_set);
             }
             else
             {
-                for (const auto cluster : screen::grapheme_range<config::text_measurement::graphemes, false>{text})
-                    draw_cluster(cluster.text, cluster.width);
+                draw_echo_clusters(screen::grapheme_range<config::text_measurement::graphemes, false>{text}, origin,
+                                   width, height, column, drawn_units, cursor_units, cursor_column, cursor_column_set);
             }
             break;
         case config::text_measurement::wcswidth:
             if (state_.ambiguous_is_wide)
             {
-                for (const auto cluster : screen::grapheme_range<config::text_measurement::wcswidth, true>{text})
-                    draw_cluster(cluster.text, cluster.width);
+                draw_echo_clusters(screen::grapheme_range<config::text_measurement::wcswidth, true>{text}, origin,
+                                   width, height, column, drawn_units, cursor_units, cursor_column, cursor_column_set);
             }
             else
             {
-                for (const auto cluster : screen::grapheme_range<config::text_measurement::wcswidth, false>{text})
-                    draw_cluster(cluster.text, cluster.width);
+                draw_echo_clusters(screen::grapheme_range<config::text_measurement::wcswidth, false>{text}, origin,
+                                   width, height, column, drawn_units, cursor_units, cursor_column, cursor_column_set);
             }
             break;
         }

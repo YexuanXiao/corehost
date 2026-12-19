@@ -76,7 +76,6 @@ class renderer_thread_host
                                            bool &clock_driven, bool &damage_pending) noexcept
     {
         damage_pending = false;
-        const auto damage_is_signaled = [&]() { return win32::wait_one(damage_event, 0).signaled(); };
         if (animation_active)
         {
             const auto result = win32::wait_for_compositor_clock(stop_event(), wake_event(), damage_event, INFINITE);
@@ -84,7 +83,7 @@ class renderer_thread_host
             if (win32::compositor_tick(result, animation_handles))
             {
                 clock_driven = true;
-                damage_pending = damage_is_signaled();
+                damage_pending = win32::wait_one(damage_event, 0).signaled();
                 return false;
             }
             clock_driven = false;
@@ -94,7 +93,7 @@ class renderer_thread_host
             }
             else if (result.signaled() && result.index == 1)
             {
-                damage_pending = damage_is_signaled();
+                damage_pending = win32::wait_one(damage_event, 0).signaled();
             }
             return result.abandoned() || (result.signaled() && result.index == 0);
         }
@@ -106,7 +105,7 @@ class renderer_thread_host
         }
         else if (wait.signaled() && wait.index == 1)
         {
-            damage_pending = damage_is_signaled();
+            damage_pending = win32::wait_one(damage_event, 0).signaled();
         }
         return wait.abandoned() || (wait.signaled() && wait.index == 0);
     }
