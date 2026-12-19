@@ -9,7 +9,6 @@
 #include "libuitext/text_engine.hpp"
 #include "real_window_source.hpp"
 #include "utility/numeric.hpp"
-#include "utility/raw_buffer.hpp"
 
 #include <Windows.h>
 #include <dwmapi.h>
@@ -203,105 +202,6 @@ inline void apply_window_opacity(HWND hwnd, const config::corehost_config &confi
     apply_window_frame(hwnd, config);
     apply_window_opacity(hwnd, config);
     return backdrop_applied;
-}
-
-[[nodiscard]] inline utility::raw_u16string vt_key_with_parameters(int code, char16_t final, bool tilde, int modifiers)
-{
-    utility::raw_u16string text;
-    text.push_back(u'\x1b');
-    text.push_back(u'[');
-    utility::append_integer(text, code);
-    if (modifiers != 1)
-    {
-        text.push_back(u';');
-        utility::append_integer(text, modifiers);
-    }
-    text.push_back(final);
-    if (tilde)
-    {
-        text.push_back(u'~');
-    }
-    return text;
-}
-
-[[nodiscard]] inline utility::raw_u16string vt_cursor_key(char16_t final, int modifiers)
-{
-    if (modifiers == 1)
-    {
-        return utility::raw_u16string{u'\x1b', u'[', final};
-    }
-    return vt_key_with_parameters(1, final, false, modifiers);
-}
-
-[[nodiscard]] inline utility::raw_u16string vt_key_sequence(std::uint16_t key, char16_t character, bool control,
-                                                            bool shift, bool alt)
-{
-    if (alt && !control)
-    {
-        if (character >= u' ' && character <= u'~')
-        {
-            return utility::raw_u16string{u'\x1b', character};
-        }
-        if (key >= u'A' && key <= u'Z')
-        {
-            return utility::raw_u16string{u'\x1b', static_cast<char16_t>(shift ? key : key - u'A' + u'a')};
-        }
-    }
-    const auto modifiers = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (control ? 4 : 0);
-
-    switch (key)
-    {
-    case VK_UP:
-        return vt_cursor_key(u'A', modifiers);
-    case VK_DOWN:
-        return vt_cursor_key(u'B', modifiers);
-    case VK_RIGHT:
-        return vt_cursor_key(u'C', modifiers);
-    case VK_LEFT:
-        return vt_cursor_key(u'D', modifiers);
-    case VK_HOME:
-        return vt_cursor_key(u'H', modifiers);
-    case VK_END:
-        return vt_cursor_key(u'F', modifiers);
-    case VK_INSERT:
-        return vt_key_with_parameters(2, u'~', false, modifiers);
-    case VK_DELETE:
-        return vt_key_with_parameters(3, u'~', false, modifiers);
-    case VK_PRIOR:
-        return vt_key_with_parameters(5, u'~', false, modifiers);
-    case VK_NEXT:
-        return vt_key_with_parameters(6, u'~', false, modifiers);
-    case VK_F1:
-        return modifiers == 1 ? utility::raw_u16string{u'\x1b', u'O', u'P'}
-                              : vt_key_with_parameters(1, u'P', false, modifiers);
-    case VK_F2:
-        return modifiers == 1 ? utility::raw_u16string{u'\x1b', u'O', u'Q'}
-                              : vt_key_with_parameters(1, u'Q', false, modifiers);
-    case VK_F3:
-        return modifiers == 1 ? utility::raw_u16string{u'\x1b', u'O', u'R'}
-                              : vt_key_with_parameters(1, u'R', false, modifiers);
-    case VK_F4:
-        return modifiers == 1 ? utility::raw_u16string{u'\x1b', u'O', u'S'}
-                              : vt_key_with_parameters(1, u'S', false, modifiers);
-    case VK_F5:
-        return vt_key_with_parameters(15, u'~', false, modifiers);
-    case VK_F6:
-        return vt_key_with_parameters(17, u'~', false, modifiers);
-    case VK_F7:
-        return vt_key_with_parameters(18, u'~', false, modifiers);
-    case VK_F8:
-        return vt_key_with_parameters(19, u'~', false, modifiers);
-    case VK_F9:
-        return vt_key_with_parameters(20, u'~', false, modifiers);
-    case VK_F10:
-        return vt_key_with_parameters(21, u'~', false, modifiers);
-    case VK_F11:
-        return vt_key_with_parameters(23, u'~', false, modifiers);
-    case VK_F12:
-        return vt_key_with_parameters(24, u'~', false, modifiers);
-    default:
-        return {};
-    }
 }
 
 inline void append_exit_code_hex(std::u16string &out, DWORD exit_code)

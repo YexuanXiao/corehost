@@ -80,10 +80,13 @@ struct window_input_event
     bool shift : 1 {};
     bool alt : 1 {};
     bool wheel_horizontal : 1 {};
+    bool key_down : 1 {true};
+    bool key_repeat : 1 {};
     winrt::WindowsUdk::UI::Themes::VisualTheme visual_theme{};
     char16_t character{};
     std::uint16_t virtual_key{};
     std::uint16_t scan_code{};
+    std::uint16_t repeat_count{1};
     kind type{};
     mouse_button button{};
 };
@@ -535,6 +538,8 @@ class real_window_source
             event.character = static_cast<char16_t>(wparam);
             event.virtual_key = paired_key;
             event.scan_code = paired_scan;
+            event.repeat_count = static_cast<std::uint16_t>(LOWORD(lparam));
+            event.key_repeat = (lparam & 0x40000000) != 0;
             event.control = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
             event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
             event.alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
@@ -553,6 +558,8 @@ class real_window_source
             event.character = static_cast<char16_t>(wparam);
             event.virtual_key = paired_key;
             event.scan_code = paired_scan;
+            event.repeat_count = static_cast<std::uint16_t>(LOWORD(lparam));
+            event.key_repeat = (lparam & 0x40000000) != 0;
             event.control = control;
             event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
             event.alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
@@ -567,6 +574,24 @@ class real_window_source
             event.type = window_input_event::kind::key;
             event.virtual_key = static_cast<std::uint16_t>(wparam);
             event.scan_code = static_cast<std::uint16_t>(HIWORD(lparam));
+            event.repeat_count = static_cast<std::uint16_t>(LOWORD(lparam));
+            event.key_repeat = (lparam & 0x40000000) != 0;
+            event.control = control;
+            event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            event.alt = alt;
+            self->deliver(std::move(event));
+            return 0;
+        }
+        case WM_KEYUP:
+        case WM_SYSKEYUP: {
+            const bool control = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            const bool alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
+            window_input_event event;
+            event.type = window_input_event::kind::key;
+            event.virtual_key = static_cast<std::uint16_t>(wparam);
+            event.scan_code = static_cast<std::uint16_t>(HIWORD(lparam));
+            event.repeat_count = static_cast<std::uint16_t>(LOWORD(lparam));
+            event.key_down = false;
             event.control = control;
             event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
             event.alt = alt;

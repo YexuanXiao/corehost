@@ -9,6 +9,7 @@
 #include "libconsole/console_context.hpp"
 #include "libconsole/console_shared_state.hpp"
 #include "libconsole/input_focus.hpp"
+#include "libconsole/key_input.hpp"
 #include "libconsole/mouse_input.hpp"
 #include "libcoreio/input_payload.hpp"
 #include "libcorepty/console_connect.hpp"
@@ -720,6 +721,10 @@ class real_window_app
 
     [[nodiscard]] bool handle_control_shortcut(const window_input_event &event) noexcept
     {
+        if (event.type == window_input_event::kind::key && !event.key_down)
+        {
+            return false;
+        }
         if (!event.control || event.alt)
         {
             return false;
@@ -853,39 +858,104 @@ class real_window_app
         return false;
     }
 
+    [[nodiscard]] std::uint32_t key_control_state(const window_input_event &event) const noexcept
+    {
+        std::uint32_t state = 0;
+        if (event.shift)
+        {
+            state |= SHIFT_PRESSED;
+        }
+        if (event.control)
+        {
+            if ((::GetKeyState(VK_LCONTROL) & 0x8000) != 0)
+            {
+                state |= LEFT_CTRL_PRESSED;
+            }
+            if ((::GetKeyState(VK_RCONTROL) & 0x8000) != 0)
+            {
+                state |= RIGHT_CTRL_PRESSED;
+            }
+            if ((state & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) == 0)
+            {
+                state |= LEFT_CTRL_PRESSED;
+            }
+        }
+        if (event.alt)
+        {
+            if ((::GetKeyState(VK_LMENU) & 0x8000) != 0)
+            {
+                state |= LEFT_ALT_PRESSED;
+            }
+            if ((::GetKeyState(VK_RMENU) & 0x8000) != 0)
+            {
+                state |= RIGHT_ALT_PRESSED;
+            }
+            if ((state & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)) == 0)
+            {
+                state |= LEFT_ALT_PRESSED;
+            }
+        }
+        if ((event.scan_code & 0x0100) != 0)
+        {
+            state |= ENHANCED_KEY;
+        }
+        if ((::GetKeyState(VK_CAPITAL) & 0x0001) != 0)
+        {
+            state |= CAPSLOCK_ON;
+        }
+        if ((::GetKeyState(VK_NUMLOCK) & 0x0001) != 0)
+        {
+            state |= NUMLOCK_ON;
+        }
+        if ((::GetKeyState(VK_SCROLL) & 0x0001) != 0)
+        {
+            state |= SCROLLLOCK_ON;
+        }
+        return state;
+    }
+
+    [[nodiscard]] console::key_input_event key_input_from_window(const window_input_event &event) const noexcept
+    {
+        console::key_input_event key;
+        key.virtual_key = event.virtual_key;
+        key.scan_code = static_cast<std::uint16_t>(event.scan_code & 0x00FFu);
+        key.character = event.character;
+        key.control_state = key_control_state(event);
+        key.repeat_count = event.repeat_count;
+        key.key_down = event.key_down;
+        key.key_repeat = event.key_repeat;
+        return key;
+    }
+
+    [[nodiscard]] bool try_encode_window_key(const window_input_event &event)
+    {
+        utility::raw_u16string sequence;
+        if (!console::try_encode_host_key(context_.state(), key_input_from_window(event), sequence))
+        {
+            return false;
+        }
+        if (!sequence.empty())
+        {
+            push_text_input(sequence);
+        }
+        return true;
+    }
+
     void handle_text_input(const window_input_event &event)
     {
         scrollbar_focused_ = false;
         stop_scroll_repeat();
+        if (vt_input_active() && try_encode_window_key(event))
+        {
+            return;
+        }
         if (context_.screen().alternate_active() && (event.control || event.alt) &&
             (event.character == u'\b' || event.character == u'\x7f'))
         {
             return;
         }
-        if (vt_input_active() && event.character == u'\b')
-        {
-            if (event.control)
-            {
-                return;
-            }
-            push_text_input(u"\x7f");
-            return;
-        }
-        if (vt_input_active() && event.character == u'\x7f')
-        {
-            if (!event.control)
-            {
-                push_text_input(u"\x7f");
-            }
-            return;
-        }
         if (event.character == u'\x1b')
         {
-            return;
-        }
-        if (vt_input_active() && event.character == u'\t' && event.shift)
-        {
-            push_text_input(u"\x1b[Z");
             return;
         }
         auto key = consoleinput::key_from_character(event.character);
@@ -905,6 +975,14 @@ class real_window_app
 
     void handle_key_input(const window_input_event &event)
     {
+        if (!event.key_down)
+        {
+            if (vt_input_active())
+            {
+                (void)try_encode_window_key(event);
+            }
+            return;
+        }
         if (handle_scrollbar_key(event))
         {
             return;
@@ -912,30 +990,23 @@ class real_window_app
         const auto key_code = event.virtual_key;
         if (vt_input_active())
         {
-            if (key_code == VK_BACK && event.control)
+            if (try_encode_window_key(event))
             {
-                push_text_input(u"\x08");
                 return;
             }
-            if (key_code == VK_ESCAPE)
+            if (event.alt && !event.control)
             {
-                context_.input().push(consoleinput::input_event{consoleinput::key_event{
-                    .character = u'\x1b',
-                    .key = static_cast<consoleinput::virtual_key>(VK_ESCAPE),
-                    .key_down = true,
-                }});
-                context_.input().push(consoleinput::input_event{consoleinput::key_event{
-                    .key = static_cast<consoleinput::virtual_key>(VK_ESCAPE),
-                    .key_down = false,
-                }});
-                return;
-            }
-            const auto sequence = window_app_calculations::vt_key_sequence(key_code, event.character, event.control,
-                                                                           event.shift, event.alt);
-            if (!sequence.empty())
-            {
-                push_text_input(sequence);
-                return;
+                if (event.character >= u' ' && event.character <= u'~')
+                {
+                    push_text_input(utility::raw_u16string{u'\x1b', event.character});
+                    return;
+                }
+                if (key_code >= u'A' && key_code <= u'Z')
+                {
+                    push_text_input(utility::raw_u16string{
+                        u'\x1b', static_cast<char16_t>(event.shift ? key_code : key_code - u'A' + u'a')});
+                    return;
+                }
             }
             if (event.control && !event.alt && key_code >= u'A' && key_code <= u'Z')
             {
@@ -943,6 +1014,7 @@ class real_window_app
                 push_text_input(std::u16string_view{&control_character, 1});
                 return;
             }
+            return;
         }
         if (!event.control && !event.alt)
         {

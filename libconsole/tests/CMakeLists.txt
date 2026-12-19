@@ -25,6 +25,13 @@ add_executable(test_mouse_input
 target_link_libraries(test_mouse_input PRIVATE libconsole)
 add_test(NAME ConsoleInput.MouseCodec COMMAND test_mouse_input)
 set_tests_properties(ConsoleInput.MouseCodec PROPERTIES LABELS "consoleinput" TIMEOUT 30)
+
+add_executable(test_key_input
+    test_key_input.cpp
+)
+target_link_libraries(test_key_input PRIVATE libconsole)
+add_test(NAME ConsoleInput.KeyCodec COMMAND test_key_input)
+set_tests_properties(ConsoleInput.KeyCodec PROPERTIES LABELS "consoleinput" TIMEOUT 30)
 add_executable(test_console_kernel
     test_console_kernel.cpp
 )
