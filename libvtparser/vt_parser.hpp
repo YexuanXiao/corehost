@@ -141,6 +141,8 @@ enum class vt_message_id
     set_columns_132,
     set_columns_80,
     resize_window, // \x1b[8;height;width t — terminal resize notification
+    window_show,   // \x1b[1 t — de-iconify / show window (XTWINOPS)
+    window_hide,   // \x1b[2 t — iconify / hide window (XTWINOPS)
 
     // 图形属性修改。payload.sgr 只保存本条消息显式设置/清除的属性，不是完整
     // 当前属性快照；OSC 4 调色板只透传给宿主终端，本地只保存 message payload。
@@ -1594,8 +1596,20 @@ class vt_parser
 
         // 窗口操作 (CSI … t)
         case u't': {
+            if (priv)
+            {
+                return vt_message_id::continue_;
+            }
             // CSI 8 ; height ; width t — resize text area (WT sends this on resize)
             auto p0 = _get_param(0);
+            if (p0 == 1)
+            {
+                return vt_message_id::window_show;
+            }
+            if (p0 == 2)
+            {
+                return vt_message_id::window_hide;
+            }
             if (p0 == 8)
             {
                 m.payload.resize.rows = static_cast<interop::row_count>(_clamp(_get_param(1)));

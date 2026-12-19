@@ -38,6 +38,7 @@
 #include "utility/raw_buffer.hpp"
 
 inline constexpr UINT wm_app_theme_changed = WM_APP + 0x314;
+inline constexpr UINT wm_app_window_visibility = WM_APP + 0x315;
 
 namespace corehost::window
 {
@@ -236,6 +237,14 @@ class real_window_source
             (void)::ShowWindow(hwnd_, launch.use_show_window ? launch.show_window : SW_SHOWNORMAL);
             (void)::SetForegroundWindow(hwnd_);
             (void)::SetFocus(hwnd_);
+        }
+    }
+
+    void request_window_visibility(bool visible) noexcept
+    {
+        if (hwnd_ != nullptr)
+        {
+            (void)::PostMessageW(hwnd_, wm_app_window_visibility, visible ? TRUE : FALSE, 0);
         }
     }
 
@@ -442,6 +451,9 @@ class real_window_source
             self->deliver(std::move(event));
             return 0;
         }
+        case wm_app_window_visibility:
+            (void)::ShowWindow(hwnd, wparam != FALSE ? SW_SHOWNOACTIVATE : SW_MINIMIZE);
+            return 0;
         case WM_MOUSELEAVE: {
             self->mouse_tracking_ = false;
             POINT point{};

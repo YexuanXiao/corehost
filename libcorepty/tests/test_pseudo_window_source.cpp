@@ -15,6 +15,28 @@ int main()
     }
 
     window.show(true);
+    if (::PostMessageW(window.handle(), WM_SHOWWINDOW, TRUE, 0) == FALSE)
+    {
+        std::fprintf(stderr, "pseudo window show post failed\n");
+        return EXIT_FAILURE;
+    }
+    if (!win32::wait_one(window.visibility_event(), 2000).signaled() || !window.visible())
+    {
+        std::fprintf(stderr, "pseudo window show event missing\n");
+        return EXIT_FAILURE;
+    }
+    if (::PostMessageW(window.handle(), WM_SHOWWINDOW, FALSE, 0) == FALSE)
+    {
+        std::fprintf(stderr, "pseudo window hide post failed\n");
+        return EXIT_FAILURE;
+    }
+    if (!win32::wait_one(window.visibility_event(), 2000).signaled() || window.visible())
+    {
+        std::fprintf(stderr, "pseudo window hide event missing\n");
+        return EXIT_FAILURE;
+    }
+
+    window.show(true);
     if (::PostMessageW(window.handle(), WM_CLOSE, 0, 0) == FALSE)
     {
         std::fprintf(stderr, "pseudo window close post failed\n");

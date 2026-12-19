@@ -18,6 +18,7 @@
 
 #include <cassert>
 #include <cstddef>
+#include <atomic>
 #include <span>
 #include <string_view>
 
@@ -32,8 +33,10 @@ class terminal_sink
 {
   public:
     terminal_sink(terminal_writer &writer, console::console_context &context, console::console_shared_state &shared,
-                  win32::event_view render_event)
+                  win32::event_view render_event, win32::event_view visibility_event,
+                  const std::atomic<bool> &visible_state)
         : writer_{writer}, context_{context}, shared_{shared}, render_event_{render_event},
+          visibility_event_{visibility_event}, visible_state_{visible_state},
           stop_event_{win32::create_tag, true, false}, closed_event_{win32::create_tag, true, false},
           is_overlapped_{win32::handle_is_async(writer.output())}
     {
@@ -74,15 +77,31 @@ class terminal_sink
                 switch (mode)
                 {
                 case 1000:
+                    vtserializer::append_private_mode(writer_.buffer(), u8"1000", enabled);
+                    break;
                 case 1002:
+                    vtserializer::append_private_mode(writer_.buffer(), u8"1002", enabled);
+                    break;
                 case 1003:
+                    vtserializer::append_private_mode(writer_.buffer(), u8"1003", enabled);
+                    break;
                 case 1004:
+                    vtserializer::append_private_mode(writer_.buffer(), u8"1004", enabled);
+                    break;
                 case 1005:
+                    vtserializer::append_private_mode(writer_.buffer(), u8"1005", enabled);
+                    break;
                 case 1006:
+                    vtserializer::append_private_mode(writer_.buffer(), u8"1006", enabled);
+                    break;
                 case 1015:
+                    vtserializer::append_private_mode(writer_.buffer(), u8"1015", enabled);
+                    break;
                 case 2004:
+                    vtserializer::append_private_mode(writer_.buffer(), u8"2004", enabled);
+                    break;
                 case 9001:
-                    vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
+                    vtserializer::append_private_mode(writer_.buffer(), u8"9001", enabled);
                     break;
                 default:
                     break;
@@ -101,6 +120,11 @@ class terminal_sink
         if (output.scrollback_cleared)
         {
             vtserializer::append_erase_display(writer_.buffer(), 3);
+        }
+
+        if (output.window_visibility_changed)
+        {
+            vtserializer::append_window_visibility(writer_.buffer(), output.state->window_visible);
         }
 
         const auto snapshot = corepty::render_snapshot::from_flags(
@@ -134,11 +158,19 @@ class terminal_sink
     {
         for (;;)
         {
-            const auto wait = win32::wait_any(render_event_, stop_event_, INFINITE);
+            const auto wait = win32::wait_any(render_event_, stop_event_, visibility_event_, INFINITE);
             assert(wait.signaled());
             if (wait.index == 1)
             {
                 break;
+            }
+            if (wait.index == 2)
+            {
+                const bool visible = visible_state_.load(std::memory_order_relaxed);
+                writer_.buffer().clear();
+                vtserializer::append_window_visibility(writer_.buffer(), visible);
+                write_frame(writer_.buffer().bytes());
+                continue;
             }
             assert(wait.index == 0);
 
@@ -247,6 +279,8 @@ class terminal_sink
     console::console_context &context_;
     console::console_shared_state &shared_;
     win32::event_view render_event_;
+    win32::event_view visibility_event_;
+    const std::atomic<bool> &visible_state_;
     win32::event stop_event_;
     win32::event closed_event_;
     bool is_overlapped_{};

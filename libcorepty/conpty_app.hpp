@@ -37,7 +37,13 @@ class conpty_app
           api_{context_.screen(), context_.state(), context_.input(), objects_, window_endpoint_, processes, payload_},
           window_{connection.server}, input_{vt_in, *this}, signal_{signal, *this},
           render_event_{win32::create_tag, false, false}, stop_event_{win32::create_tag, true, false},
-          carrier_{vt_out, inherit_cursor, context_, shared_, render_event_.view()},
+          carrier_{vt_out,
+                   inherit_cursor,
+                   context_,
+                   shared_,
+                   render_event_.view(),
+                   window_.visibility_event(),
+                   window_.visible_state()},
           session_{transport_, std::move(connection), connection.server, context_, api_, processes, objects_, *this}
     {
         context_.state().output_mode = 0x0001 | 0x0002 | 0x0004;
@@ -101,8 +107,8 @@ class conpty_app
         // 以及 vt_in 读到 EOF（on_input_eof 置的 stop_event_）。后两者都不会
         // 置 window_close_/terminal_close_，所以这里不能只看那两个标志。
         LOG("conpty sending 9001l/1004l before teardown");
-        carrier_.write(u8"\x1b[?1004l\x1b[?9001l");
-        // flush 在 carrier_.write 内同步完成：之后 shutdown() 会停掉 sink。
+        carrier_.write_private_mode(u8"1004", false);
+        carrier_.write_private_mode(u8"9001", false);
 
         // CTRL_CLOSE 不在退出主路径投递，而是在 vt_in 读到 EOF 的清理里发。
     }

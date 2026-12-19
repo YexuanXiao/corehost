@@ -598,6 +598,10 @@ class real_window_app
         {
             session_.complete_pending();
         }
+        if (context_.state().output.take_window_visibility_changed())
+        {
+            window_.request_window_visibility(context_.state().window_visible);
+        }
         sync_scroll_content(false);
         shared_.bump_damage();
         return true;

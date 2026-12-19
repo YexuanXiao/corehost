@@ -9,6 +9,7 @@
 
 #include <cassert>
 #include <cstdlib>
+#include <atomic>
 
 namespace corehost::conptyio
 {
@@ -57,6 +58,21 @@ class pseudo_window_source
     [[nodiscard]] win32::event_view close_requested_event() const noexcept
     {
         return close_requested_event_.view();
+    }
+
+    [[nodiscard]] win32::event_view visibility_event() const noexcept
+    {
+        return visibility_event_.view();
+    }
+
+    [[nodiscard]] const std::atomic<bool> &visible_state() const noexcept
+    {
+        return visible_;
+    }
+
+    [[nodiscard]] bool visible() const noexcept
+    {
+        return visible_.load(std::memory_order_relaxed);
     }
 
     void show(bool visible)
@@ -167,6 +183,11 @@ class pseudo_window_source
             }
             return 0;
         case WM_SHOWWINDOW:
+            if (!self->suppress_visibility_ && self->hwnd_ != nullptr)
+            {
+                self->visible_.store(wparam != FALSE, std::memory_order_relaxed);
+                self->visibility_event_.set();
+            }
             if (lparam == 0)
             {
                 self->on_visibility_changed();
@@ -241,6 +262,8 @@ class pseudo_window_source
     win32::handle_view server_;
     win32::event ready_event_;
     win32::event close_requested_event_;
+    win32::event visibility_event_{win32::create_tag, false, false};
+    std::atomic<bool> visible_{};
     win32::basic_thread thread_;
     HWND hwnd_{};
     bool suppress_visibility_{};

@@ -210,10 +210,26 @@ int main()
     }
 
     buffer.clear();
-    append_private_mode(buffer, 1000, true);
+    append_private_mode(buffer, u8"1000", true);
     if (buffer.bytes().size() != 8 || buffer.bytes()[2] != u'?' || buffer.bytes()[7] != u'h')
     {
         std::fprintf(stderr, "private mode sequence failed\n");
+        return EXIT_FAILURE;
+    }
+
+    buffer.clear();
+    append_window_visibility(buffer, true);
+    if (buffer.bytes().size() != 4 || buffer.bytes()[0] != 0x1B || buffer.bytes()[1] != u'[' ||
+        buffer.bytes()[2] != u'1' || buffer.bytes()[3] != u't')
+    {
+        std::fprintf(stderr, "window show sequence failed\n");
+        return EXIT_FAILURE;
+    }
+    buffer.clear();
+    append_window_visibility(buffer, false);
+    if (buffer.bytes().size() != 4 || buffer.bytes()[2] != u'2' || buffer.bytes()[3] != u't')
+    {
+        std::fprintf(stderr, "window hide sequence failed\n");
         return EXIT_FAILURE;
     }
 

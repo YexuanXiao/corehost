@@ -449,6 +449,12 @@ class state_applier
         state.output.title_changed = true;
     }
 
+    void apply_window_visibility(bool visible, console::console_state &state) noexcept
+    {
+        state.window_visible = visible;
+        state.output.window_visibility_changed = true;
+    }
+
     void apply_cursor_shape(const vtparser::vt_message &message, console::console_state &state) noexcept
     {
         const auto shape = message.payload.cursor_shape;
