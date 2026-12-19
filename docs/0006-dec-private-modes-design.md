@@ -83,9 +83,11 @@
    - 终端输出使用单在途 frame + 背压，不增加第二层队列。
    - 查询响应复用现有输入通道，不增加查询等待队列。
 
-## 2. 现状根因与必须修复的缺陷
+## 2. 改造前根因与必须修复的缺陷（基线）
 
-### 2.1 当前实现结构
+> 本节记录 0006 开始实施前的结构和根因，保留作为设计依据；当前进度见第 16 节。
+
+### 2.1 改造前实现结构
 
 当前模式处理分散在以下位置：
 
@@ -97,7 +99,7 @@
 - 主机输入、ConPTY 输入、窗口鼠标、鼠标 codec、键盘 codec、查询响应各自读取或判断部分模式。
 - 主机窗口和 ConPTY 使用不同的输入生成/输出路径，但共享部分 console API 和 VT state。
 
-### 2.2 已知缺陷和根因
+### 2.2 改造前已知缺陷和根因
 
 下列问题是架构问题，不能通过继续增加特例修复：
 
@@ -844,7 +846,7 @@ ConPTY 模式：
 - 性能：
   - 模式密集输入、长参数序列、慢终端背压、大屏幕输出。
 - 回归：
-  - 现有 77 个测试全部通过，并新增上述覆盖。
+  - 现有 81 个测试全部通过，并新增上述覆盖。
 
 ## 15. 文件/模块影响概览
 
@@ -857,7 +859,27 @@ ConPTY 模式：
 - `corehost` 入口：Surface 模板参数装配。
 - 测试：parser/mode engine/主机/ConPTY/性能测试。
 
-## 16. 结论
+## 16. 实现进度（持续更新）
+
+当前实现：
+
+- 模式目录、32 参数上限、多参数逐项执行和 DECRQM 查询已落地。
+- `console_api`、`console_kernel_ingress`、`console_session`、server ingress 和 frame pump 已按编译期 Surface 模板化；host 装配 `host_console_surface`，ConPTY 装配 `conpty_console_surface`。
+- host 查询本地回答；ConPTY 查询转发且不本地生成响应；query 检测和响应构造由共享 helper 处理。
+- 应用 private mode、DECSCUSR、DECSTR、RIS、未知序列已按写入顺序转发；1004/9001 的启动、退出、复位后重声明和 RIS 重声明已实现。
+- Console API 的 7、25、`ENABLE_MOUSE_INPUT`（`?1003;1006`）和 1049 同步已接入同一 Surface 输出入口。
+- 原始 VT/API 模式序列写入前会 flush 之前的 API 屏幕输出；generated frame、raw VT 和 API 模式序列共用终端输出顺序。
+- `terminal_sink` 的最终状态模式白名单、模式快照、光标可见性/形状合成及其输出标志已移除。
+- 主机焦点事件与 VT 焦点序列按 1004 分离；`ENABLE_WINDOW_INPUT` 不再映射 1004。
+
+尚未完成：
+
+- 设计中的 `vt_output_processor<Surface>` 与 `private_mode_engine<Surface>` 尚未合并为独立单类型；当前两条 parser/apply 路径仍存在，公共查询逻辑已共享。
+- 完整屏幕 raw VT relay 和 terminal shadow 尚未实现；已识别的屏幕/光标位置输出仍由最终状态序列化器生成。
+- 共享输入 codec、VT52/模式 2、键盘模式 1/8/66/67、鼠标 1000/1002/1003/1005/1006/默认 X10/1007、2004 粘贴包装、9001 输入过滤。
+- 模式 5、6、64、69、80、117、2026 的剩余本地语义、Sixel 终端输出和独立 Win32 screen buffer API。
+
+## 17. 结论
 
 本设计的核心不是把两套环境写成两个模式处理器，而是：
 
