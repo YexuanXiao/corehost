@@ -70,6 +70,7 @@ class defterm_app
 
     void run()
     {
+        shutdown_guard guard{*this};
         LOG2("defterm app run start");
         carrier_.start();
         LOG2("defterm window started");
