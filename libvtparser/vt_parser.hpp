@@ -1602,13 +1602,13 @@ class vt_parser
             }
             // CSI 8 ; height ; width t — resize text area (WT sends this on resize)
             auto p0 = _get_param(0);
-            if (p0 == 1)
+            if (p0 == 1 || p0 == 2)
             {
-                return vt_message_id::window_show;
-            }
-            if (p0 == 2)
-            {
-                return vt_message_id::window_hide;
+                if (_private_marker != 0 || _intermediate != 0)
+                {
+                    return vt_message_id::continue_;
+                }
+                return p0 == 1 ? vt_message_id::window_show : vt_message_id::window_hide;
             }
             if (p0 == 8)
             {
