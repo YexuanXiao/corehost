@@ -2810,6 +2810,7 @@ class console_api
                 continue;
             }
             (void)vtstate::apply(result.id, result.message, buffer_, state_, vt_applier_);
+            vt_parser_.set_ansi_mode(state_.private_mode_enabled(console::private_mode::ansi));
             vt_parser_.reset();
         }
         return size;

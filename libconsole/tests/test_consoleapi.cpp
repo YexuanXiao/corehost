@@ -107,6 +107,21 @@ struct console_api_fixture
     }
 };
 
+void write_console_vt(console_api_fixture &fixture, std::u16string_view text)
+{
+    corehost::coreio::io_msg message{};
+    message.descriptor.InputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG) + text.size() * sizeof(char16_t);
+    message.descriptor.OutputSize = sizeof(message.body);
+    auto *header = reinterpret_cast<CONSOLE_MSG_HEADER *>(message.body);
+    header->ApiNumber = ConsolepWriteConsole;
+    auto *request = reinterpret_cast<CONSOLE_WRITECONSOLE_MSG *>(message.body + sizeof(CONSOLE_MSG_HEADER));
+    request->Unicode = TRUE;
+    std::memcpy(message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG), text.data(),
+                text.size() * sizeof(char16_t));
+    fixture.api.handle(message);
+}
+
 static int run_console_api_output_tests(console_api_fixture &fixture)
 {
     auto &buffer = fixture.buffer;
@@ -2276,6 +2291,60 @@ static int run_console_api_input_tests(console_api_fixture &fixture)
 
     return EXIT_SUCCESS;
 }
+static int run_console_api_vt52_tests(console_api_fixture &fixture)
+{
+    auto &buffer = fixture.buffer;
+    auto &state = fixture.state;
+    state.output_mode = 0x0004;
+    buffer.set_cursor_position(2, 1);
+
+    // DECANM reset switches the local output parser to VT52. ESC A must then
+    // act as cursor-up rather than as an ANSI Alt+A character sequence.
+    write_console_vt(fixture, u"\x1b[?2l\x1b" "A");
+    if (state.private_mode_enabled(corehost::console::private_mode::ansi))
+    {
+        std::fprintf(stderr, "console API: DECANM reset did not clear ANSI mode\n");
+        return EXIT_FAILURE;
+    }
+    if (buffer.cursor_x() != 2 || buffer.cursor_y() != 0)
+    {
+        std::fprintf(stderr, "console API: VT52 ESC A did not move the cursor\n");
+        return EXIT_FAILURE;
+    }
+
+    // VT52 direct cursor address to row 1, column 4.
+    write_console_vt(fixture, u"\x1bY #");
+    if (buffer.cursor_x() != 3 || buffer.cursor_y() != 0)
+    {
+        std::fprintf(stderr, "console API: VT52 direct cursor address failed\n");
+        return EXIT_FAILURE;
+    }
+
+    // ESC < exits VT52. CSI B must parse as ANSI after that.
+    write_console_vt(fixture, u"\x1b<");
+    if (!state.private_mode_enabled(corehost::console::private_mode::ansi))
+    {
+        std::fprintf(stderr, "console API: VT52 ESC < did not restore ANSI mode\n");
+        return EXIT_FAILURE;
+    }
+    write_console_vt(fixture, u"\x1b[B");
+    if (buffer.cursor_y() != 1)
+    {
+        std::fprintf(stderr, "console API: ANSI CSI B after VT52 failed\n");
+        return EXIT_FAILURE;
+    }
+
+    state.line_drawing_charset = true;
+    write_console_vt(fixture, u"\x1b[?2h");
+    if (state.line_drawing_charset)
+    {
+        std::fprintf(stderr, "console API: DECANM did not soft-reset the charset\n");
+        return EXIT_FAILURE;
+    }
+
+    return EXIT_SUCCESS;
+}
+
 int main()
 {
     console_api_fixture fixture;
@@ -2294,6 +2363,11 @@ int main()
 
     console_api_fixture input_fixture;
     result = run_console_api_input_tests(input_fixture);
+    if (result != EXIT_SUCCESS)
+        return result;
+
+    console_api_fixture vt52_fixture;
+    result = run_console_api_vt52_tests(vt52_fixture);
     if (result != EXIT_SUCCESS)
         return result;
 

@@ -85,6 +85,10 @@ class conpty_console_surface
   private:
     [[nodiscard]] static bool should_forward(const vtparser::vt_parse_result &result) noexcept
     {
+        if (result.vt52)
+        {
+            return true;
+        }
         switch (result.id)
         {
         case vtparser::vt_message_id::unknown_sequence:

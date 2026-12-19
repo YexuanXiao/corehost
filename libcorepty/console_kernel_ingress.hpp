@@ -19,16 +19,17 @@
 namespace corehost::console
 {
 
-// Kernel-side ingress for decoded ConPTY input. It owns the VT parser state
-// that used to live in corepty::session, but never touches HWND, pty handles,
-// terminal_writer, or the old session.
+// Kernel-side ingress for decoded ConPTY input. It owns the separate input and
+// output VT parser states that used to live in corepty::session, but never
+// touches HWND, pty handles, terminal_writer, or the old session.
 template <typename Surface = console::host_console_surface>
 class console_kernel_ingress
 {
   public:
     console_kernel_ingress(console_context &context, consoleapi::console_api<Surface> &api,
                            Surface surface = {}) noexcept
-        : context_{context}, api_{api}, surface_{std::move(surface)}, parser_{raw_}
+        : context_{context}, api_{api}, surface_{std::move(surface)}, input_parser_{input_raw_},
+          output_parser_{output_raw_}
     {
     }
 
@@ -41,7 +42,7 @@ class console_kernel_ingress
         while (!input.empty())
         {
             const auto offset = original.size() - input.size();
-            const auto result = parser_.parse(input);
+            const auto result = input_parser_.parse(input);
             input.remove_prefix(result.consumed);
             if (result.id == vtparser::vt_message_id::continue_)
             {
@@ -60,13 +61,13 @@ class console_kernel_ingress
                     pending_text_offset_ = offset;
                 }
                 pending_text_size_ += result.message.payload.text.size();
-                parser_.reset();
+                input_parser_.reset();
                 continue;
             }
 
             flush_pending_text(original);
             consume(result);
-            parser_.reset();
+            input_parser_.reset();
         }
 
         flush_pending_text(original);
@@ -112,7 +113,8 @@ class console_kernel_ingress
         auto input = std::u16string_view{text_};
         while (!input.empty())
         {
-            const auto result = parser_.parse(input);
+            sync_parser_mode();
+            const auto result = output_parser_.parse(input);
             input.remove_prefix(result.consumed);
             if (result.id == vtparser::vt_message_id::continue_)
             {
@@ -122,18 +124,18 @@ class console_kernel_ingress
             if (console::handle_terminal_query(surface_, result, context_.state(), context_.screen(),
                                                context_.input()))
             {
-                parser_.reset();
+                output_parser_.reset();
                 continue;
             }
             if ((result.id == vtparser::vt_message_id::apc_sequence ||
                  result.id == vtparser::vt_message_id::dcs_sequence) &&
                 applier_.apply_image(result.raw_sequence, context_.screen(), context_.state()))
             {
-                parser_.reset();
+                output_parser_.reset();
                 continue;
             }
             (void)vtstate::apply(result.id, result.message, context_.screen(), context_.state(), applier_);
-            parser_.reset();
+            output_parser_.reset();
         }
         return units;
     }
@@ -279,6 +281,11 @@ class console_kernel_ingress
             state |= 0x0008u; // LEFT_CTRL_PRESSED
         }
         return state;
+    }
+
+    void sync_parser_mode() noexcept
+    {
+        output_parser_.set_ansi_mode(context_.state().private_mode_enabled(private_mode::ansi));
     }
 
     void consume(const vtparser::vt_parse_result &result)
@@ -646,8 +653,12 @@ class console_kernel_ingress
     console_context &context_;
     consoleapi::console_api<Surface> &api_;
     Surface surface_;
-    utility::raw_u16buffer raw_;
-    vtparser::vt_parser parser_;
+    // 终端输入固定按 ANSI 解析（ConPTY 传输始终使用 Win32 输入序列）；
+    // 应用原始输出才随 DECANM 在 ANSI/VT52 间切换。
+    utility::raw_u16buffer input_raw_;
+    vtparser::vt_parser input_parser_;
+    utility::raw_u16buffer output_raw_;
+    vtparser::vt_parser output_parser_;
     vtstate::state_applier applier_;
     utility::raw_u16string text_;
     std::size_t pending_text_offset_{};

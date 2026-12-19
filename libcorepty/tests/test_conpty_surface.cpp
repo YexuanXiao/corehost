@@ -80,6 +80,27 @@ int main()
         surface.forward_application_vt(unknown);
         parser.reset();
 
+        parser.set_ansi_mode(false);
+        constexpr std::u16string_view vt52_sequences[]{u"\x1b" u"A", u"\x1bY #", u"\x1b" u"Z"};
+        for (const auto sequence : vt52_sequences)
+        {
+            parser.reset();
+            const auto result = parser.parse(sequence);
+            if (result.id == corehost::vtparser::vt_message_id::continue_ || !result.vt52)
+            {
+                std::fprintf(stderr, "VT52 sequence did not parse\n");
+                ::CloseHandle(write_pipe);
+                ::CloseHandle(read_pipe);
+                return EXIT_FAILURE;
+            }
+            surface.forward_application_vt(result);
+            (void)corehost::console::handle_terminal_query(surface, result, kernel.state(), kernel.screen(),
+                                                            kernel.input());
+            parser.reset();
+        }
+        parser.set_ansi_mode(true);
+        parser.reset();
+
         constexpr std::u16string_view modes[]{
             u"\x1b[?1000h", u"\x1b[?25l", u"\x1b[?1049h", u"\x1b[?7l", u"\x1b[?1004l",
             u"\x1b[?9001l", u"\x1b[?1004;9001l", u"\x1b[?47h", u"\x1b[?2026h", u"\x1b[?25h",
@@ -162,6 +183,9 @@ int main()
         "\x1b[?1000$p",
         "\x1b[c",
         "\x1b[?5x",
+        "\x1b" "A",
+        "\x1bY #",
+        "\x1b" "Z",
         "\x1b[?1000h",
         "\x1b[?25l",
         "\x1b[?1049h",

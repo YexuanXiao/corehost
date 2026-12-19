@@ -41,6 +41,23 @@ int main()
         return EXIT_FAILURE;
     }
 
+    ingress.clear();
+    const char vt52[] = "\x1b[2;2H\x1b[?2l\x1b" "A";
+    ingress.write_raw(std::span<const char>{vt52, sizeof(vt52) - 1});
+    if (kernel.state().private_mode_enabled(corehost::console::private_mode::ansi) ||
+        kernel.screen().cursor_x() != 1 || kernel.screen().cursor_y() != 0)
+    {
+        std::fprintf(stderr, "raw VT52 output parser switch failed\n");
+        return EXIT_FAILURE;
+    }
+    const char vt52_exit[] = "\x1b<";
+    ingress.write_raw(std::span<const char>{vt52_exit, sizeof(vt52_exit) - 1});
+    if (!kernel.state().private_mode_enabled(corehost::console::private_mode::ansi))
+    {
+        std::fprintf(stderr, "raw VT52 exit failed\n");
+        return EXIT_FAILURE;
+    }
+
     corehost::coreio::io_msg message{};
     message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SCREENBUFFERINFO_MSG);
     message.descriptor.OutputSize = sizeof(message.body);
