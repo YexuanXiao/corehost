@@ -746,6 +746,28 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         std::fprintf(stderr, "set console mode failed\n");
         return EXIT_FAILURE;
     }
+    if (!state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
+    {
+        std::fprintf(stderr, "output wrap mode did not sync mode 7\n");
+        return EXIT_FAILURE;
+    }
+
+    set_mode_request->Mode = 0x5;
+    api.handle(set_mode_message);
+    if ((state.output_mode & 0x0002) != 0 ||
+        state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
+    {
+        std::fprintf(stderr, "clearing output wrap mode did not clear mode 7\n");
+        return EXIT_FAILURE;
+    }
+    set_mode_request->Mode = 0x7;
+    api.handle(set_mode_message);
+    if ((state.output_mode & 0x0002) == 0 ||
+        !state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
+    {
+        std::fprintf(stderr, "restoring output wrap mode did not restore mode 7\n");
+        return EXIT_FAILURE;
+    }
 
     corehost::coreio::io_msg get_mode_message{};
     get_mode_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_MODE_MSG);

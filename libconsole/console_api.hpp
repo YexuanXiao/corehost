@@ -1416,7 +1416,16 @@ class console_api
                 coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
                 return;
             }
-            state_.output_mode = info->Mode;
+            const auto previous_wrap = state_.private_mode_enabled(console::private_mode::auto_wrap);
+            const auto new_mode = info->Mode;
+            state_.output_mode = new_mode & ~0x0002;
+            if (previous_wrap)
+            {
+                state_.output_mode |= 0x0002;
+            }
+            // Mode 7 and ENABLE_WRAP_AT_EOL_OUTPUT are the same state. Go through
+            // the mode setter so the output delta records the transition.
+            (void)state_.set_private_mode(console::private_mode::auto_wrap, (new_mode & 0x0002) != 0);
         }
         coreio::prepare_completion(message);
         return;

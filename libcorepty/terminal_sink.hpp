@@ -46,6 +46,12 @@ class terminal_sink
             io_event_ = win32::event{win32::create_tag, true, false};
             overlapped_.hEvent = io_event_.get();
         }
+        // Initial state is the baseline; the first frame must only contain
+        // transitions, not a resend of modes that were already enabled.
+        for (std::size_t i = 0; i < forwarded_private_modes.size(); ++i)
+        {
+            last_private_modes_[i] = context_.state().private_mode_enabled(forwarded_private_modes[i]);
+        }
     }
 
     void start()
@@ -259,7 +265,8 @@ class terminal_sink
     vtstate::terminal_progress progress_;
     // 过渡期：仍在做最终状态同步。应用原始 VT 透传落地后，这份白名单和
     // last_private_modes_ 会整体移除。
-    static constexpr std::array<console::private_mode, 8> forwarded_private_modes{
+    static constexpr std::array<console::private_mode, 9> forwarded_private_modes{
+        console::private_mode::auto_wrap,
         console::private_mode::mouse_tracking_button,
         console::private_mode::mouse_tracking_button_event,
         console::private_mode::mouse_tracking_any,

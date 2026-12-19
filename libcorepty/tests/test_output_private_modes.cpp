@@ -58,6 +58,7 @@ int main()
 
         kernel.state().set_private_mode(1000, true); // 过渡期最终状态同步：会转发成 "\x1b[?1000h"
         kernel.state().set_private_mode(1001, true); // 不支持的编号由模式状态忽略
+        kernel.state().set_private_mode(7, false);   // 输出模式与模式 7 共享，会转发成 "\x1b[?7l"
 
         auto frame = kernel.take_output();
         check(frame.private_modes_changed, "take_output must report a pending mode change");
@@ -65,6 +66,7 @@ int main()
 
         const auto emitted = view_of(sink.compose(frame));
         check(emitted.find("\x1b[?1000h") != std::string::npos, "forwarded mode must be serialized");
+        check(emitted.find("\x1b[?7l") != std::string::npos, "mode 7 transition must be serialized");
         check(emitted.find("?1001h") == std::string::npos, "unforwarded mode must not be serialized");
 
         // 没有新变化时不应重发。
