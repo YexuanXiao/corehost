@@ -32,13 +32,9 @@ int main()
     win32::event visibility_event{win32::create_tag, false, false};
     std::atomic<bool> visible{};
     {
-        corehost::conpty::pipe_carrier carrier{win32::handle_view{write_pipe},
-                                              false,
-                                              kernel.context(),
-                                              kernel.shared_state(),
-                                              render_event.view(),
-                                              visibility_event.view(),
-                                              visible};
+        corehost::conpty::pipe_carrier carrier{
+            win32::handle_view{write_pipe}, false,  kernel.context(), kernel.shared_state(), render_event.view(),
+            visibility_event.view(),        visible};
     }
 
     char bytes[256]{};

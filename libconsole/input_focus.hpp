@@ -21,16 +21,14 @@ enum class focus_input_delivery : std::uint8_t
     vt_sequence,
 };
 
-[[nodiscard]] inline focus_input_delivery focus_input_delivery_for(
-    const console::console_state &state) noexcept
+[[nodiscard]] inline focus_input_delivery focus_input_delivery_for(const console::console_state &state) noexcept
 {
     if ((state.input_mode & 0x0200) == 0)
     {
         return focus_input_delivery::focus_event;
     }
-    return state.private_mode_enabled(console::private_mode::focus_events)
-               ? focus_input_delivery::vt_sequence
-               : focus_input_delivery::none;
+    return state.private_mode_enabled(console::private_mode::focus_events) ? focus_input_delivery::vt_sequence
+                                                                           : focus_input_delivery::none;
 }
 
 template <typename InputChannel>

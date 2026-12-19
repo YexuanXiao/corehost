@@ -25,8 +25,8 @@ struct key_probe
 };
 
 // The window can deliver unrelated events, so match by the fields under test.
-bool wait_key_event(key_probe &probe, corehost::window::window_input_event &event, std::size_t &scanned,
-                    bool text, bool key_down, std::uint16_t repeat_count, bool key_repeat)
+bool wait_key_event(key_probe &probe, corehost::window::window_input_event &event, std::size_t &scanned, bool text,
+                    bool key_down, std::uint16_t repeat_count, bool key_repeat)
 {
     for (int i = 0; i < 100; ++i)
     {
@@ -97,8 +97,7 @@ int main()
     source.stop_and_join();
     if (!down || !up || !text)
     {
-        std::fprintf(stderr, "key events missing (down=%d up=%d text=%d)\n", down ? 1 : 0, up ? 1 : 0,
-                     text ? 1 : 0);
+        std::fprintf(stderr, "key events missing (down=%d up=%d text=%d)\n", down ? 1 : 0, up ? 1 : 0, text ? 1 : 0);
         return EXIT_FAILURE;
     }
 

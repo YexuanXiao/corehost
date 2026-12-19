@@ -107,8 +107,8 @@ int main()
         win32::handle_view{write_pipe}, false,  kernel.context(), kernel.shared_state(), render_event.view(),
         visibility_event.view(),        visible};
     corehost::consoleapi::console_api<corehost::conpty::conpty_console_surface> api{
-        kernel.screen(), kernel.state(), kernel.input(), objects, window, processes, payload,
-        corehost::conpty::conpty_console_surface{carrier}};
+        kernel.screen(), kernel.state(), kernel.input(), objects,
+        window,          processes,      payload,        corehost::conpty::conpty_console_surface{carrier}};
     corehost::console::console_kernel_ingress<corehost::conpty::conpty_console_surface> ingress{kernel.context(), api};
 
     std::unique_lock<win32::srwlock> console_lock{kernel.shared_state().lock()};
@@ -172,8 +172,7 @@ int main()
           "private mode query is forwarded without a local answer");
 
     write_raw(ingress, "\x1b[?1004lX");
-    check(drain(read_pipe) == "\x1b[?1004l\x1b[?1004hX",
-          "mode reassertion stays ordered inside a multi-result batch");
+    check(drain(read_pipe) == "\x1b[?1004l\x1b[?1004hX", "mode reassertion stays ordered inside a multi-result batch");
     check(!has_pending_output(carrier, kernel.context()), "multi-result batch output is absorbed");
 
     write_raw(ingress, "\x1b[?1049h");

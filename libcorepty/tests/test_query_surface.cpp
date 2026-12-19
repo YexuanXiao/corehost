@@ -77,7 +77,8 @@ int main()
 
     recording_input host_input;
     check(query(host, u"\x1b[6n", host_input), "host must answer CPR");
-    check(host_input.events.size() == 1 && host_input.events[0].type() == corehost::consoleinput::input_event_type::text &&
+    check(host_input.events.size() == 1 &&
+              host_input.events[0].type() == corehost::consoleinput::input_event_type::text &&
               host_input.events[0].text() == u"\x1b[2;3R",
           "host CPR response");
 
@@ -87,8 +88,7 @@ int main()
 
     host_input.events.clear();
     check(query(host, u"\x1b[?1000$p", host_input), "host must answer DECRQM");
-    check(host_input.events.size() == 1 && host_input.events[0].text() == u"\x1b[?1000;2$y",
-          "host DECRPM response");
+    check(host_input.events.size() == 1 && host_input.events[0].text() == u"\x1b[?1000;2$y", "host DECRPM response");
 
     recording_input drop_input;
     drop_surface drop;

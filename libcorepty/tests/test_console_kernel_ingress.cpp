@@ -42,10 +42,11 @@ int main()
     }
 
     ingress.clear();
-    const char vt52[] = "\x1b[2;2H\x1b[?2l\x1b" "A";
+    const char vt52[] = "\x1b[2;2H\x1b[?2l\x1b"
+                        "A";
     ingress.write_raw(std::span<const char>{vt52, sizeof(vt52) - 1});
-    if (kernel.state().private_mode_enabled(corehost::console::private_mode::ansi) ||
-        kernel.screen().cursor_x() != 1 || kernel.screen().cursor_y() != 0)
+    if (kernel.state().private_mode_enabled(corehost::console::private_mode::ansi) || kernel.screen().cursor_x() != 1 ||
+        kernel.screen().cursor_y() != 0)
     {
         std::fprintf(stderr, "raw VT52 output parser switch failed\n");
         return EXIT_FAILURE;

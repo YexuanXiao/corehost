@@ -21,8 +21,9 @@ int main()
     corehost::conpty::console_connection_ingress<corehost::coreio::server_connection> connection{
         win32::handle_view{}, kernel.processes(), objects};
     corehost::conpty::console_raw_ingress raw{kernel.context()};
-    corehost::conpty::console_server_ingress<corehost::coreio::server_connection, corehost::console::host_console_surface> server{connection, kernel_ingress,
-                                                                                         raw, win32::handle_view{}};
+    corehost::conpty::console_server_ingress<corehost::coreio::server_connection,
+                                             corehost::console::host_console_surface>
+        server{connection, kernel_ingress, raw, win32::handle_view{}};
 
     corehost::coreio::io_msg read{};
     read.descriptor.Function = CONSOLE_IO_RAW_READ;

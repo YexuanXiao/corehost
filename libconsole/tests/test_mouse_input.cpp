@@ -34,13 +34,11 @@ void reset_mouse_modes(corehost::console::console_state &state)
 }
 
 void check_sequence(corehost::console::console_state &state, bool alternate_active,
-                    const corehost::console::mouse_input_event &event, std::u16string_view expected,
-                    const char *what)
+                    const corehost::console::mouse_input_event &event, std::u16string_view expected, const char *what)
 {
     corehost::utility::raw_u16string output;
     const auto handled = corehost::console::try_encode_vt_mouse(state, alternate_active, event, output);
-    if (handled != !expected.empty() ||
-        !std::equal(output.begin(), output.end(), expected.begin(), expected.end()))
+    if (handled != !expected.empty() || !std::equal(output.begin(), output.end(), expected.begin(), expected.end()))
     {
         std::fprintf(stderr, "FAIL: %s\n", what);
         ++failures;
@@ -62,22 +60,27 @@ int main()
     reset_mouse_modes(state);
     (void)state.set_private_mode(private_mode::mouse_tracking_button, true);
     (void)state.set_private_mode(private_mode::mouse_encoding_sgr, true);
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::press, .x = 4, .y = 2},
-                   u"\x1b[<0;5;3M", "SGR left press");
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::release, .x = 4, .y = 2,
-                                                    .button = mouse_button::right},
+    check_sequence(state, false, mouse_input_event{.action = mouse_action::press, .x = 4, .y = 2}, u"\x1b[<0;5;3M",
+                   "SGR left press");
+    check_sequence(state, false,
+                   mouse_input_event{.action = mouse_action::release, .x = 4, .y = 2, .button = mouse_button::right},
                    u"\x1b[<2;5;3m", "SGR right release");
     check_sequence(state, false, mouse_input_event{.action = mouse_action::move, .x = 4, .y = 2}, u"",
                    "button tracking rejects move");
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::wheel_up, .x = 0, .y = 0},
-                   u"\x1b[<64;1;1M", "SGR wheel up");
+    check_sequence(state, false, mouse_input_event{.action = mouse_action::wheel_up, .x = 0, .y = 0}, u"\x1b[<64;1;1M",
+                   "SGR wheel up");
     check_sequence(state, false, mouse_input_event{.action = mouse_action::wheel_left, .x = 0, .y = 0},
                    u"\x1b[<66;1;1M", "SGR wheel left");
     check_sequence(state, false, mouse_input_event{.action = mouse_action::wheel_right, .x = 0, .y = 0},
                    u"\x1b[<67;1;1M", "SGR wheel right");
     check_sequence(state, false,
-                   mouse_input_event{.action = mouse_action::press, .x = 1, .y = 1,
-                                     .button = mouse_button::right, .shift = true, .alt = true, .control = true},
+                   mouse_input_event{.action = mouse_action::press,
+                                     .x = 1,
+                                     .y = 1,
+                                     .button = mouse_button::right,
+                                     .shift = true,
+                                     .alt = true,
+                                     .control = true},
                    u"\x1b[<30;2;2M", "SGR modifiers");
 
     // 1002 moves only while a physical button is down.
@@ -97,23 +100,23 @@ int main()
     reset_mouse_modes(state);
     (void)state.set_private_mode(private_mode::mouse_tracking_any, true);
     (void)state.set_private_mode(private_mode::mouse_encoding_sgr, true);
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::move, .x = 3, .y = 4},
-                   u"\x1b[<35;4;5M", "1003 hover");
+    check_sequence(state, false, mouse_input_event{.action = mouse_action::move, .x = 3, .y = 4}, u"\x1b[<35;4;5M",
+                   "1003 hover");
 
     // Default X10 encoding.
     reset_mouse_modes(state);
     (void)state.set_private_mode(private_mode::mouse_tracking_button, true);
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::press, .x = 0, .y = 0},
-                   u"\x1b[M !!", "X10 left press");
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::release, .x = 0, .y = 0},
-                   u"\x1b[M#!!", "X10 left release");
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::wheel_left, .x = 0, .y = 0},
-                   u"\x1b[Mb!!", "X10 wheel left");
+    check_sequence(state, false, mouse_input_event{.action = mouse_action::press, .x = 0, .y = 0}, u"\x1b[M !!",
+                   "X10 left press");
+    check_sequence(state, false, mouse_input_event{.action = mouse_action::release, .x = 0, .y = 0}, u"\x1b[M#!!",
+                   "X10 left release");
+    check_sequence(state, false, mouse_input_event{.action = mouse_action::wheel_left, .x = 0, .y = 0}, u"\x1b[Mb!!",
+                   "X10 wheel left");
     check_sequence(state, false, mouse_input_event{.action = mouse_action::press, .x = 95, .y = 0}, u"",
                    "X10 coordinate limit");
     (void)state.set_private_mode(private_mode::mouse_tracking_any, true);
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::move, .x = 1, .y = 2},
-                   u"\x1b[MC\"#", "X10 hover");
+    check_sequence(state, false, mouse_input_event{.action = mouse_action::move, .x = 1, .y = 2}, u"\x1b[MC\"#",
+                   "X10 hover");
 
     // UTF-8 1005 coordinates use the extended range.
     reset_mouse_modes(state);
@@ -136,7 +139,9 @@ int main()
                    "1007 DECCKM down");
     (void)state.set_private_mode(private_mode::ansi, false);
     check_sequence(state, true, mouse_input_event{.action = mouse_action::wheel_right, .x = 0, .y = 0},
-                   u"\x1b" u"C", "1007 VT52 right");
+                   u"\x1b"
+                   u"C",
+                   "1007 VT52 right");
     reset_mouse_modes(state);
     (void)state.set_private_mode(private_mode::alternate_scroll, false);
     check_sequence(state, true, mouse_input_event{.action = mouse_action::wheel_up, .x = 0, .y = 0}, u"",
@@ -146,8 +151,8 @@ int main()
                    "1007 main screen");
     (void)state.set_private_mode(private_mode::mouse_tracking_any, true);
     (void)state.set_private_mode(private_mode::mouse_encoding_sgr, true);
-    check_sequence(state, true, mouse_input_event{.action = mouse_action::wheel_up, .x = 0, .y = 0},
-                   u"\x1b[<64;1;1M", "tracking wins over 1007");
+    check_sequence(state, true, mouse_input_event{.action = mouse_action::wheel_up, .x = 0, .y = 0}, u"\x1b[<64;1;1M",
+                   "tracking wins over 1007");
 
     // Consumers reset per-source filter state when the tracking generation
     // changes, but a no-op set must not discard that state.

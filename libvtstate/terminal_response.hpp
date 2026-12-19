@@ -47,8 +47,8 @@ enum class terminal_query_kind
 // sequences or maintain their own query dispatch.
 template <typename String>
 [[nodiscard]] bool append_terminal_response(vtparser::vt_message_id id, const vtparser::vt_message &message,
-                                            const console::console_state &state,
-                                            const screen::screen_buffer &screen, String &output)
+                                            const console::console_state &state, const screen::screen_buffer &screen,
+                                            String &output)
 {
     switch (terminal_query_kind_of(id, message))
     {

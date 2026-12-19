@@ -70,8 +70,7 @@ int main()
         parser.reset();
         const auto many = parser.parse(sequence);
         check(many.id == vtparser::vt_message_id::private_mode, "32-parameter mode set parses");
-        check(corehost::vtstate::apply(many.id, many.message, buffer, state, applier),
-              "32-parameter mode set applies");
+        check(corehost::vtstate::apply(many.id, many.message, buffer, state, applier), "32-parameter mode set applies");
         check(state.private_mode_enabled(corehost::console::private_mode::mouse_tracking_button_event),
               "all 32 stored parameters execute in order");
         check(!state.private_mode_enabled(corehost::console::private_mode::mouse_tracking_any),
@@ -146,7 +145,8 @@ int main()
           "mode 3 must apply");
     check(reset_buffer.width() == 132, "mode 3 must resize to 132 columns");
     parser.reset();
-    const auto hard_reset = parser.parse(u"\x1b" "c");
+    const auto hard_reset = parser.parse(u"\x1b"
+                                         "c");
     check(corehost::vtstate::apply(hard_reset.id, hard_reset.message, reset_buffer, reset_state, applier),
           "RIS must apply");
     check(reset_buffer.width() == 80, "RIS must restore the 80-column default");
@@ -166,11 +166,11 @@ int main()
 
     parser.set_ansi_mode(false);
     parser.reset();
-    const auto identify = parser.parse(u"\x1b" "Z");
+    const auto identify = parser.parse(u"\x1b"
+                                       "Z");
     check(identify.id == vtparser::vt_message_id::vt52_identify, "VT52 identify parses");
     corehost::utility::raw_u16string identify_response;
-    check(corehost::vtstate::append_terminal_response(identify.id, identify.message, state, buffer,
-                                                      identify_response),
+    check(corehost::vtstate::append_terminal_response(identify.id, identify.message, state, buffer, identify_response),
           "host must answer VT52 identify");
     check(identify_response == u"\x1b/Z", "VT52 identify response");
     parser.set_ansi_mode(true);

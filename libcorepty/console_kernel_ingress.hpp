@@ -320,8 +320,8 @@ class console_kernel_ingress
                 {
                     if (input_key.key_down)
                     {
-                        input_key.key_repeat = has_last_win32_virtual_key_ &&
-                                               last_win32_virtual_key_ == input_key.virtual_key;
+                        input_key.key_repeat =
+                            has_last_win32_virtual_key_ && last_win32_virtual_key_ == input_key.virtual_key;
                         has_last_win32_virtual_key_ = true;
                         last_win32_virtual_key_ = input_key.virtual_key;
                     }

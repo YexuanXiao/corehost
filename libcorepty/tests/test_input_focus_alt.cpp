@@ -214,7 +214,9 @@ int main()
         h.kernel.state().input_mode |= 0x0200;
         (void)h.kernel.state().set_private_mode(corehost::console::private_mode::ansi, false);
         h.feed(u"\x1b[38;72;0;1;0;1_");
-        check(h.read_units() == u"\x1b" u"A", "Win32 Up must encode to VT52 Up");
+        check(h.read_units() == u"\x1b"
+                                u"A",
+              "Win32 Up must encode to VT52 Up");
     }
     {
         harness h;

@@ -67,8 +67,8 @@ class real_window_app
                                         interop::to_row_count(static_cast<std::size_t>(height))},
                    input_event, config.console.text_measurement, config.console.ambiguous_is_wide,
                    input_space_event_.view()},
-          api_{context_.screen(), context_.state(), context_.input(), objects_, window_endpoint_, processes, payload_,
-               console::host_console_surface{}},
+          api_{context_.screen(), context_.state(), context_.input(), objects_,
+               window_endpoint_,  processes,        payload_,         console::host_console_surface{}},
           session_{transport_, coreio::server_connection{server}, server, context_, api_, processes, objects_, *this},
           server_handle_{server}, control_{std::move(control)}, initializer_{std::move(initializer)}, config_{config},
           window_{config_, launch, *this}, title_{initial_title.data(), initial_title.size()}, clipboard_{config_},
@@ -1177,8 +1177,8 @@ class real_window_app
         mouse_last_was_move_ = false;
     }
 
-    [[nodiscard]] console::mouse_input_event mouse_input_from_window(const window_input_event &event,
-                                                                      std::int32_t x, std::int32_t y) const noexcept
+    [[nodiscard]] console::mouse_input_event mouse_input_from_window(const window_input_event &event, std::int32_t x,
+                                                                     std::int32_t y) const noexcept
     {
         console::mouse_input_event input;
         input.x = x;
@@ -1302,16 +1302,15 @@ class real_window_app
         mouse_event.button_state = pressed_mouse_buttons();
         if (event.wheel_delta != 0)
         {
-            mouse_event.button_state |=
-                static_cast<std::uint32_t>(static_cast<std::uint16_t>(event.wheel_delta)) << 16;
+            mouse_event.button_state |= static_cast<std::uint32_t>(static_cast<std::uint16_t>(event.wheel_delta)) << 16;
             mouse_event.event_flags = event.wheel_horizontal ? 0x0008U : 0x0004U;
         }
         else if (event.moved)
         {
             mouse_event.event_flags = 0x0001U;
         }
-        mouse_event.control_state = (event.shift ? 0x0010U : 0U) | (event.alt ? 0x0002U : 0U) |
-                                    (event.control ? 0x0008U : 0U);
+        mouse_event.control_state =
+            (event.shift ? 0x0010U : 0U) | (event.alt ? 0x0002U : 0U) | (event.control ? 0x0008U : 0U);
         context_.input().push(consoleinput::input_event{mouse_event});
     }
 
@@ -1321,9 +1320,8 @@ class real_window_app
         {
             LOG2("mouse button=%d down=%d x=%.2f y=%.2f mode=%x tracking=%d alt=%d horizontal=%d",
                  static_cast<int>(event.button), event.button_down ? 1 : 0, static_cast<double>(mouse.x),
-                 static_cast<double>(mouse.y), context_.state().input_mode,
-                 context_.state().mouse_tracking() ? 1 : 0, context_.screen().alternate_active() ? 1 : 0,
-                 event.wheel_horizontal ? 1 : 0);
+                 static_cast<double>(mouse.y), context_.state().input_mode, context_.state().mouse_tracking() ? 1 : 0,
+                 context_.screen().alternate_active() ? 1 : 0, event.wheel_horizontal ? 1 : 0);
         }
         if (vt_input_active())
         {

@@ -94,8 +94,8 @@ int main()
     source.stop_and_join();
     if (!down || !move || !up || !horizontal_wheel)
     {
-        std::fprintf(stderr, "mouse events missing (down=%d move=%d up=%d hwheel=%d)\n", down ? 1 : 0,
-                     move ? 1 : 0, up ? 1 : 0, horizontal_wheel ? 1 : 0);
+        std::fprintf(stderr, "mouse events missing (down=%d move=%d up=%d hwheel=%d)\n", down ? 1 : 0, move ? 1 : 0,
+                     up ? 1 : 0, horizontal_wheel ? 1 : 0);
         return EXIT_FAILURE;
     }
 

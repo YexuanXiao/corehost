@@ -91,10 +91,7 @@ class render_snapshot
 
 inline render_snapshot render_snapshot::take(screen::screen_buffer &screen, console::console_state &console) noexcept
 {
-    return render_snapshot{screen.take_scroll_up(),
-                           false,
-                           false,
-                           screen.has_damage(),
+    return render_snapshot{screen.take_scroll_up(), false, false, screen.has_damage(),
                            console.output.take_cursor_changed()};
 }
 

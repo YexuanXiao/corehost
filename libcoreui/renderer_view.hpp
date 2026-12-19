@@ -289,8 +289,7 @@ class renderer_view
     {
         full = true;
     }
-    const bool screen_reversed =
-        source_state.private_mode_enabled(console::private_mode::screen_reversed);
+    const bool screen_reversed = source_state.private_mode_enabled(console::private_mode::screen_reversed);
     const bool screen_reversed_changed = screen_reversed_ != screen_reversed;
     screen_reversed_ = screen_reversed;
     if (screen_reversed_changed)

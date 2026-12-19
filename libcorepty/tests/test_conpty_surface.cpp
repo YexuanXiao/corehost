@@ -38,13 +38,9 @@ int main()
     std::atomic<bool> visible{};
 
     {
-        corehost::conpty::pipe_carrier carrier{win32::handle_view{write_pipe},
-                                              false,
-                                              kernel.context(),
-                                              kernel.shared_state(),
-                                              render_event.view(),
-                                              visibility_event.view(),
-                                              visible};
+        corehost::conpty::pipe_carrier carrier{
+            win32::handle_view{write_pipe}, false,  kernel.context(), kernel.shared_state(), render_event.view(),
+            visibility_event.view(),        visible};
         corehost::conpty::conpty_console_surface surface{carrier};
         corehost::utility::raw_u16buffer raw;
         corehost::vtparser::vt_parser parser{raw};
@@ -70,7 +66,7 @@ int main()
             }
             commit(result);
             (void)corehost::console::handle_terminal_query(surface, result, kernel.state(), kernel.screen(),
-                                                            kernel.input());
+                                                           kernel.input());
             parser.reset();
         }
 
@@ -87,7 +83,11 @@ int main()
         parser.reset();
 
         parser.set_ansi_mode(false);
-        constexpr std::u16string_view vt52_sequences[]{u"\x1b" u"A", u"\x1bY #", u"\x1b" u"Z"};
+        constexpr std::u16string_view vt52_sequences[]{u"\x1b"
+                                                       u"A",
+                                                       u"\x1bY #",
+                                                       u"\x1b"
+                                                       u"Z"};
         for (const auto sequence : vt52_sequences)
         {
             parser.reset();
@@ -101,7 +101,7 @@ int main()
             }
             commit(result);
             (void)corehost::console::handle_terminal_query(surface, result, kernel.state(), kernel.screen(),
-                                                            kernel.input());
+                                                           kernel.input());
             parser.reset();
         }
         parser.set_ansi_mode(true);
@@ -130,8 +130,8 @@ int main()
         parser.reset();
 
         constexpr std::u16string_view modes[]{
-            u"\x1b[?1000h", u"\x1b[?25l", u"\x1b[?1049h", u"\x1b[?7l", u"\x1b[?1004l",
-            u"\x1b[?9001l", u"\x1b[?1004;9001l", u"\x1b[?47h", u"\x1b[?2026h", u"\x1b[?25h",
+            u"\x1b[?1000h", u"\x1b[?25l",        u"\x1b[?1049h", u"\x1b[?7l",    u"\x1b[?1004l",
+            u"\x1b[?9001l", u"\x1b[?1004;9001l", u"\x1b[?47h",   u"\x1b[?2026h", u"\x1b[?25h",
         };
         for (const auto sequence : modes)
         {
@@ -157,9 +157,8 @@ int main()
         surface.on_console_api_alternate_screen(true);
         surface.on_console_api_alternate_screen(false);
 
-        (void)kernel.screen().write_text_lines(u"ORDER", kernel.state().measurement,
-                                               kernel.state().ambiguous_is_wide, kernel.state().default_style,
-                                               (kernel.state().output_mode & 0x0002) != 0,
+        (void)kernel.screen().write_text_lines(u"ORDER", kernel.state().measurement, kernel.state().ambiguous_is_wide,
+                                               kernel.state().default_style, (kernel.state().output_mode & 0x0002) != 0,
                                                kernel.state().scroll_top(), kernel.state().scroll_bottom(), true,
                                                kernel.state().default_hyperlink);
         parser.reset();
@@ -175,7 +174,8 @@ int main()
         parser.reset();
 
         parser.reset();
-        const auto reset = parser.parse(u"\x1b" u"c");
+        const auto reset = parser.parse(u"\x1b"
+                                        u"c");
         if (reset.id != corehost::vtparser::vt_message_id::full_reset)
         {
             std::fprintf(stderr, "RIS did not parse\n");
@@ -211,9 +211,11 @@ int main()
         "\x1b[?1000$p",
         "\x1b[c",
         "\x1b[?5x",
-        "\x1b" "A",
+        "\x1b"
+        "A",
         "\x1bY #",
-        "\x1b" "Z",
+        "\x1b"
+        "Z",
         "\x1bPq#0;2;100;100;100#0!2~\x1b\\",
         "\x1b[2;5s",
         "\x1b[?1000h",
@@ -229,7 +231,8 @@ int main()
         "\x1b[?1003;1006h",
         "\x1b[?1003;1006l",
         "\x1b[?1049l",
-        "\x1b" "c\x1b[?1004h\x1b[?9001h",
+        "\x1b"
+        "c\x1b[?1004h\x1b[?9001h",
     };
     for (const auto sequence : expected)
     {

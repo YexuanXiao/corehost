@@ -26,9 +26,12 @@ int main()
     corehost::conpty::console_connection_ingress<corehost::coreio::server_connection> connection{
         win32::handle_view{}, kernel.processes(), objects};
     corehost::conpty::console_raw_ingress raw{kernel.context()};
-    corehost::conpty::console_server_ingress<corehost::coreio::server_connection, corehost::console::host_console_surface> server{connection, kernel_ingress,
-                                                                                         raw, win32::handle_view{}};
-    corehost::conpty::console_server_frame_pump<corehost::coreio::server_connection, corehost::console::host_console_surface> pump{server};
+    corehost::conpty::console_server_ingress<corehost::coreio::server_connection,
+                                             corehost::console::host_console_surface>
+        server{connection, kernel_ingress, raw, win32::handle_view{}};
+    corehost::conpty::console_server_frame_pump<corehost::coreio::server_connection,
+                                                corehost::console::host_console_surface>
+        pump{server};
     win32::event completion_event{win32::create_tag, false, false};
     const auto completion = completion_event.view();
 

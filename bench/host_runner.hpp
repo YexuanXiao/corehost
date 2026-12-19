@@ -307,8 +307,7 @@ inline int run(int argc, wchar_t **argv)
 
     if ((argc >= 3 && argc <= 6) && wcscmp(argv[1], L"--emit-private-mode-api-alternate") == 0)
         return emit_private_mode_api_alternate_to_stdout(static_cast<size_t>(_wcstoui64(argv[2], nullptr, 10)),
-                                                         argc >= 4 ? argv[3] : L"",
-                                                         argc >= 5 ? argv[4] : L"",
+                                                         argc >= 4 ? argv[3] : L"", argc >= 5 ? argv[4] : L"",
                                                          argc == 6 ? argv[5] : L"");
 
     if ((argc == 3 || argc == 4) && wcscmp(argv[1], L"--consume-input") == 0)

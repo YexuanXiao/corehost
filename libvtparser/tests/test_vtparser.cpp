@@ -209,8 +209,7 @@ int main()
     check(result.id == vt_message_id::private_mode, "private mode id");
     check(!result.message.payload.private_mode.query, "mode set is not a query");
     check(result.message.payload.private_mode.enabled, "mode set is enabled");
-    check(result.message.payload.private_mode.modes.size() == 1 &&
-              result.message.payload.private_mode.modes[0] == 1049,
+    check(result.message.payload.private_mode.modes.size() == 1 && result.message.payload.private_mode.modes[0] == 1049,
           "mode set preserves its parameter");
 
     parser.reset();
@@ -226,12 +225,12 @@ int main()
     check(result.id == vt_message_id::private_mode, "DECRQM private mode id");
     check(result.message.payload.private_mode.query, "DECRQM is a query");
     check(!result.message.payload.private_mode.enabled, "DECRQM does not enable a mode");
-    check(result.message.payload.private_mode.modes.size() == 1 &&
-              result.message.payload.private_mode.modes[0] == 2027,
+    check(result.message.payload.private_mode.modes.size() == 1 && result.message.payload.private_mode.modes[0] == 2027,
           "DECRQM preserves its mode number");
 
-    constexpr std::u16string_view many_params = u"\x1b[?1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;"
-                                               u"29;30;31;32;33;34;35;36;37;38;39;40h";
+    constexpr std::u16string_view many_params =
+        u"\x1b[?1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;"
+        u"29;30;31;32;33;34;35;36;37;38;39;40h";
     parser.reset();
     result = parser.parse(many_params);
     check(result.id == vt_message_id::private_mode, "long mode list remains a mode command");

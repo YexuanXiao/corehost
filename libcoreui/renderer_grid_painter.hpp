@@ -340,7 +340,7 @@ inline void renderer_grid_painter::paint_composition_run(const config::corehost_
         return;
     }
     const auto foreground = foreground_color(renderer_style(rows.styles().at(screen::default_cell_style), reverse_),
-                                              scheme.palette, config.text.bold_is_bright);
+                                             scheme.palette, config.text.bold_is_bright);
 
     paint_complex_text(config, scheme, view, rows, glyphs, presenter, frame_.composition, frame_.composition_x, y,
                        foreground, 1.0f, uitext::font_style::regular);

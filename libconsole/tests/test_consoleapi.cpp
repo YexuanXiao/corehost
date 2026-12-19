@@ -113,9 +113,11 @@ struct console_api_fixture
 
     console_api_fixture()
         : buffer{corehost::interop::cell_extent{8, 2}}, state{8, 2},
-          api{buffer, state, test_input, api_objects, test_window, test_processes, test_payload, corehost::console::host_console_surface{}},
+          api{buffer,      state,          test_input,   api_objects,
+              test_window, test_processes, test_payload, corehost::console::host_console_surface{}},
           input_queue{input_storage, input_queue_event.view()},
-          input_api{buffer, state, input_queue, input_objects, test_window, test_processes, test_payload, corehost::console::host_console_surface{}}
+          input_api{buffer,      state,          input_queue,  input_objects,
+                    test_window, test_processes, test_payload, corehost::console::host_console_surface{}}
     {
         input_queue.push(corehost::consoleinput::input_event{});
     }
@@ -591,8 +593,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::screen::screen_buffer scroll_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state scroll_state{4, 2};
-    corehost::consoleapi::host_console_api scroll_api{scroll_buffer, scroll_state,   test_input,  test_objects,
-                                                 test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api scroll_api{
+        scroll_buffer, scroll_state,   test_input,   test_objects,
+        test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
     (void)scroll_buffer.write_scalar(0, 0, u'A', corehost::screen::cell_style{});
     corehost::coreio::io_msg scroll_message{};
     scroll_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SCROLLSCREENBUFFER_MSG);
@@ -640,8 +643,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::screen::screen_buffer write_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state write_state{4, 2};
-    corehost::consoleapi::host_console_api write_api{write_buffer, write_state,    test_input,  test_objects,
-                                                test_window,  test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api write_api{
+        write_buffer, write_state,    test_input,   test_objects,
+        test_window,  test_processes, test_payload, corehost::console::host_console_surface{}};
     constexpr char16_t write_text[]{u'O', u'K'};
     corehost::coreio::io_msg write_console_message{};
     write_console_message.descriptor.InputSize =
@@ -664,8 +668,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::screen::screen_buffer window_buffer{corehost::interop::cell_extent{8, 2}};
     corehost::console::console_state window_state{8, 2};
-    corehost::consoleapi::host_console_api window_api{window_buffer, window_state,   test_input,  test_objects,
-                                                 test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api window_api{
+        window_buffer, window_state,   test_input,   test_objects,
+        test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg window_message{};
     window_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SETWINDOWINFO_MSG);
     window_message.descriptor.OutputSize = sizeof(window_message.body);
@@ -751,8 +756,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::screen::screen_buffer info_buffer{corehost::interop::cell_extent{8, 2}};
     corehost::console::console_state info_state{8, 2};
-    corehost::consoleapi::host_console_api info_api{info_buffer, info_state,     test_input,  test_objects,
-                                               test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api info_api{
+        info_buffer, info_state,     test_input,   test_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg info_message{};
     info_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SCREENBUFFERINFO_MSG);
     info_message.descriptor.OutputSize = sizeof(info_message.body);
@@ -833,16 +839,14 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     set_mode_request->Mode = 0x5;
     api.handle(set_mode_message);
-    if ((state.output_mode & 0x0002) != 0 ||
-        state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
+    if ((state.output_mode & 0x0002) != 0 || state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
     {
         std::fprintf(stderr, "clearing output wrap mode did not clear mode 7\n");
         return EXIT_FAILURE;
     }
     set_mode_request->Mode = 0x7;
     api.handle(set_mode_message);
-    if ((state.output_mode & 0x0002) == 0 ||
-        !state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
+    if ((state.output_mode & 0x0002) == 0 || !state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
     {
         std::fprintf(stderr, "restoring output wrap mode did not restore mode 7\n");
         return EXIT_FAILURE;
@@ -892,8 +896,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     corehost::coreio::process_registry processes;
     processes.add(42);
     processes.add(43);
-    corehost::consoleapi::host_console_api process_api{buffer,      state,     test_input,  test_objects,
-                                                  test_window, processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api process_api{
+        buffer,      state,     test_input,   test_objects,
+        test_window, processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg process_message{};
     process_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEPROCESSLIST_MSG);
     process_message.descriptor.OutputSize =
@@ -997,8 +1002,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::coreio::condrv_objects active_objects;
     active_objects.alternate_object = 0x77;
-    corehost::consoleapi::host_console_api active_api{buffer,      state,          test_input,  active_objects,
-                                                 test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api active_api{
+        buffer,      state,          test_input,   active_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg active_message{};
     active_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER);
     active_message.descriptor.OutputSize = sizeof(active_message.body);
@@ -1029,8 +1035,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     line_queue.push(corehost::consoleinput::input_event{line_key});
     line_key.character = u'B';
     line_queue.push(corehost::consoleinput::input_event{line_key});
-    corehost::consoleapi::host_console_api line_api{buffer,      state,          line_queue,  test_objects,
-                                               test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api line_api{
+        buffer,      state,          line_queue,   test_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg line_message{};
     line_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     line_message.descriptor.OutputSize =
@@ -1068,8 +1075,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     }
     push_edit(line_edit_queue, u'C');
     push_edit(line_edit_queue, u'\r');
-    corehost::consoleapi::host_console_api line_edit_api{buffer,      state,          line_edit_queue, test_objects,
-                                                    test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api line_edit_api{
+        buffer,      state,          line_edit_queue, test_objects,
+        test_window, test_processes, test_payload,    corehost::console::host_console_surface{}};
     corehost::coreio::io_msg line_edit_msg{};
     line_edit_msg.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     line_edit_msg.descriptor.OutputSize =
@@ -1097,8 +1105,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     corehost::consoleinput::key_event echo_key;
     echo_key.character = u'E';
     echo_queue.push(corehost::consoleinput::input_event{echo_key});
-    corehost::consoleapi::host_console_api echo_api{echo_buffer, echo_state,     echo_queue,  test_objects,
-                                               test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api echo_api{
+        echo_buffer, echo_state,     echo_queue,   test_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg echo_message{};
     echo_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     echo_message.descriptor.OutputSize =
@@ -1122,8 +1131,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     bottom_buffer.set_cursor_position(0, 1);
     bottom_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
     bottom_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
-    corehost::consoleapi::host_console_api bottom_api{bottom_buffer, bottom_state,   bottom_queue, test_objects,
-                                                 test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api bottom_api{
+        bottom_buffer, bottom_state,   bottom_queue, test_objects,
+        test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg bottom_message{};
     bottom_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     bottom_message.descriptor.OutputSize =
@@ -1148,8 +1158,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     corehost::consoleinput::input_channel cluster_queue{cluster_queue_state, cluster_queue_event.view()};
     cluster_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'e'}});
     cluster_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\u0301'}});
-    corehost::consoleapi::host_console_api cluster_api{cluster_buffer, cluster_state,  cluster_queue, test_objects,
-                                                  test_window,    test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api cluster_api{
+        cluster_buffer, cluster_state,  cluster_queue, test_objects,
+        test_window,    test_processes, test_payload,  corehost::console::host_console_surface{}};
     corehost::coreio::io_msg cluster_message{};
     cluster_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     cluster_message.descriptor.OutputSize =
@@ -1175,8 +1186,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     corehost::consoleinput::input_state wide_queue_state;
     corehost::consoleinput::input_channel wide_queue{wide_queue_state, wide_queue_event.view()};
     wide_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\u4E2D'}});
-    corehost::consoleapi::host_console_api wide_api{wide_buffer, wide_state,     wide_queue,  test_objects,
-                                               test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api wide_api{
+        wide_buffer, wide_state,     wide_queue,   test_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg wide_message{};
     wide_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     wide_message.descriptor.OutputSize =
@@ -1196,8 +1208,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     corehost::screen::screen_buffer wrap_off_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state wrap_off_state{4, 2};
     wrap_off_state.output_mode = 0;
-    corehost::consoleapi::host_console_api wrap_off_api{wrap_off_buffer, wrap_off_state, test_input,  test_objects,
-                                                   test_window,     test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api wrap_off_api{
+        wrap_off_buffer, wrap_off_state, test_input,   test_objects,
+        test_window,     test_processes, test_payload, corehost::console::host_console_surface{}};
     if (write_api_text(wrap_off_buffer, wrap_off_state, u"ABCDE") || wrap_off_buffer.at(0, 0).primary() != u'A' ||
         wrap_off_buffer.at(3, 0).primary() != u'D' || wrap_off_buffer.at(0, 1).primary() != u' ')
     {
@@ -1208,8 +1221,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     corehost::screen::screen_buffer wrap_on_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state wrap_on_state{4, 2};
     wrap_on_state.output_mode = 0x0002;
-    corehost::consoleapi::host_console_api wrap_on_api{wrap_on_buffer, wrap_on_state,  test_input,  test_objects,
-                                                  test_window,    test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api wrap_on_api{
+        wrap_on_buffer, wrap_on_state,  test_input,   test_objects,
+        test_window,    test_processes, test_payload, corehost::console::host_console_surface{}};
     const auto wrap_on_result = write_api_text(wrap_on_buffer, wrap_on_state, u"ABCDE");
     if (!wrap_on_result || wrap_on_buffer.at(0, 1).primary() != u'E')
     {
@@ -1226,8 +1240,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     corehost::consoleinput::input_state zero_queue_state;
     corehost::consoleinput::input_channel zero_queue{zero_queue_state, zero_queue_event.view()};
     zero_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\u0301'}});
-    corehost::consoleapi::host_console_api zero_api{zero_buffer, zero_state,     zero_queue,  test_objects,
-                                               test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api zero_api{
+        zero_buffer, zero_state,     zero_queue,   test_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg zero_message{};
     zero_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     zero_message.descriptor.OutputSize =
@@ -1261,8 +1276,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::screen::screen_buffer history_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state history_state{4, 2};
-    corehost::consoleapi::host_console_api history_api{history_buffer, history_state,  test_input,  test_objects,
-                                                  test_window,    test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api history_api{
+        history_buffer, history_state,  test_input,   test_objects,
+        test_window,    test_processes, test_payload, corehost::console::host_console_surface{}};
     history_state.add_command(u"cmd");
     corehost::coreio::io_msg history_length_message{};
     history_length_message.descriptor.InputSize =
@@ -1434,8 +1450,14 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::coreio::window_endpoint window_handle_window;
     window_handle_window.hwnd = 0x55;
-    corehost::consoleapi::host_console_api window_handle_api{
-        buffer, state, test_input, test_objects, window_handle_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api window_handle_api{buffer,
+                                                             state,
+                                                             test_input,
+                                                             test_objects,
+                                                             window_handle_window,
+                                                             test_processes,
+                                                             test_payload,
+                                                             corehost::console::host_console_surface{}};
     window_handle_api.handle(console_window_message);
     if (reinterpret_cast<const CONSOLE_GETCONSOLEWINDOW_MSG64 *>(console_window_message.body +
                                                                  sizeof(CONSOLE_MSG_HEADER))
@@ -1450,8 +1472,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     corehost::consoleinput::input_channel mouse_queue{mouse_queue_state, mouse_queue_event.view()};
     corehost::consoleinput::input_event mouse_event{corehost::consoleinput::mouse_event{4, 2, 1, 0, 0}};
     mouse_queue.push(std::move(mouse_event));
-    corehost::consoleapi::host_console_api mouse_api{buffer,      state,          mouse_queue, test_objects,
-                                                test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api mouse_api{
+        buffer,      state,          mouse_queue,  test_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg mouse_record_message{};
     mouse_record_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEINPUT_MSG);
     mouse_record_message.descriptor.OutputSize =
@@ -1470,8 +1493,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::coreio::condrv_objects mode_objects;
     mode_objects.input_object = 0x55;
-    corehost::consoleapi::host_console_api mode_api{buffer,      state,          test_input,  mode_objects,
-                                               test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api mode_api{
+        buffer,      state,          test_input,   mode_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     set_mode_message.descriptor.Object = 0x55;
     set_mode_request->Mode = 0x0200 | 0x0080 | 0x0020;
     mode_api.handle(set_mode_message);
@@ -1492,8 +1516,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     // 1004 是 VT 焦点输入模式，不由 ENABLE_WINDOW_INPUT 设置或清除。
     {
         const auto saved_input_mode = state.input_mode;
-        const auto saved_focus_mode =
-            state.private_mode_enabled(corehost::console::private_mode::focus_events);
+        const auto saved_focus_mode = state.private_mode_enabled(corehost::console::private_mode::focus_events);
         (void)state.set_private_mode(corehost::console::private_mode::focus_events, false);
         set_mode_request->Mode = 0x0008;
         mode_api.handle(set_mode_message);
@@ -1530,8 +1553,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         const auto saved_output_mode = state.output_mode;
         const auto saved_input_mode = state.input_mode;
         const auto saved_input_private_mode = state.input_private_mode;
-        const auto saved_auto_wrap =
-            state.private_mode_enabled(corehost::console::private_mode::auto_wrap);
+        const auto saved_auto_wrap = state.private_mode_enabled(corehost::console::private_mode::auto_wrap);
         const auto saved_output_object = mode_objects.output_object;
         const auto saved_alternate_object = mode_objects.alternate_object;
         const auto saved_alternate_changed = state.output.alternate_changed;
@@ -1542,8 +1564,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
         api_surface_record record;
         corehost::consoleapi::console_api<recording_surface> tracked_api{
-            buffer, state, test_input, mode_objects, test_window, test_processes, test_payload,
-            recording_surface{record}};
+            buffer,      state,          test_input,   mode_objects,
+            test_window, test_processes, test_payload, recording_surface{record}};
 
         state.input_mode = 0;
         state.input_private_mode = 0;
@@ -1641,8 +1663,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     initial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
     corehost::screen::screen_buffer initial_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state initial_state{4, 2};
-    corehost::consoleapi::host_console_api initial_api{initial_buffer, initial_state,  initial_queue, test_objects,
-                                                  test_window,    test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api initial_api{
+        initial_buffer, initial_state,  initial_queue, test_objects,
+        test_window,    test_processes, test_payload,  corehost::console::host_console_surface{}};
     corehost::coreio::io_msg initial_message{};
     initial_message.descriptor.InputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + sizeof(char16_t);
@@ -1675,8 +1698,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     wakeup_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\x01'}});
     corehost::screen::screen_buffer wakeup_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state wakeup_state{4, 2};
-    corehost::consoleapi::host_console_api wakeup_api{wakeup_buffer, wakeup_state,   wakeup_queue, test_objects,
-                                                 test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api wakeup_api{
+        wakeup_buffer, wakeup_state,   wakeup_queue, test_objects,
+        test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg wakeup_message{};
     wakeup_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     wakeup_message.descriptor.OutputSize =
@@ -1762,8 +1786,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     win32::event write_mouse_queue_event{win32::create_tag, true, false};
     corehost::consoleinput::input_state write_mouse_queue_state;
     corehost::consoleinput::input_channel write_mouse_queue{write_mouse_queue_state, write_mouse_queue_event.view()};
-    corehost::consoleapi::host_console_api write_mouse_api{buffer,      state,          write_mouse_queue, test_objects,
-                                                      test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api write_mouse_api{
+        buffer,      state,          write_mouse_queue, test_objects,
+        test_window, test_processes, test_payload,      corehost::console::host_console_surface{}};
     corehost::coreio::io_msg write_mouse_message{};
     write_mouse_message.descriptor.InputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLEINPUT_MSG) + sizeof(INPUT_RECORD);
@@ -1840,8 +1865,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     corehost::consoleinput::input_channel pending_queue{pending_queue_state, pending_queue_event.view()};
     corehost::screen::screen_buffer pending_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state pending_state{4, 2};
-    corehost::consoleapi::host_console_api pending_api{pending_buffer, pending_state,  pending_queue, test_objects,
-                                                  test_window,    test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api pending_api{
+        pending_buffer, pending_state,  pending_queue, test_objects,
+        test_window,    test_processes, test_payload,  corehost::console::host_console_surface{}};
     corehost::coreio::io_msg pending_message{};
     pending_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     pending_message.descriptor.OutputSize =
@@ -1892,8 +1918,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     corehost::consoleinput::input_channel flush_queue{flush_queue_state, flush_queue_event.view()};
     corehost::screen::screen_buffer flush_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state flush_state{4, 2};
-    corehost::consoleapi::host_console_api flush_api{flush_buffer, flush_state,    flush_queue, test_objects,
-                                                test_window,  test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api flush_api{
+        flush_buffer, flush_state,    flush_queue,  test_objects,
+        test_window,  test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg cancel_message{};
     cancel_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     cancel_message.descriptor.OutputSize =
@@ -1925,7 +1952,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     corehost::screen::screen_buffer input_wait_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state input_wait_state{4, 2};
     corehost::consoleapi::host_console_api input_wait_api{
-        input_wait_buffer, input_wait_state, input_wait_queue, test_objects, test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+        input_wait_buffer, input_wait_state, input_wait_queue, test_objects,
+        test_window,       test_processes,   test_payload,     corehost::console::host_console_surface{}};
     corehost::coreio::io_msg input_wait_message{};
     input_wait_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEINPUT_MSG);
     input_wait_message.descriptor.OutputSize =
@@ -1936,7 +1964,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_GETCONSOLEINPUT_MSG *>(input_wait_message.body + sizeof(CONSOLE_MSG_HEADER));
     input_wait_request->Flags = 0;
     input_wait_api.handle(input_wait_message);
-    if (input_wait_api.take_pending_read_kind() != corehost::consoleapi::host_console_api::pending_read_kind::console_input)
+    if (input_wait_api.take_pending_read_kind() !=
+        corehost::consoleapi::host_console_api::pending_read_kind::console_input)
     {
         std::fprintf(stderr, "GetConsoleInput did not suspend\n");
         return EXIT_FAILURE;
@@ -1955,8 +1984,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     peek_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
     corehost::screen::screen_buffer peek_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state peek_state{4, 2};
-    corehost::consoleapi::host_console_api peek_api{peek_buffer, peek_state,     peek_queue,  test_objects,
-                                               test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api peek_api{
+        peek_buffer, peek_state,     peek_queue,   test_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg peek_message{};
     peek_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEINPUT_MSG);
     peek_message.descriptor.OutputSize =
@@ -1978,8 +2008,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     corehost::consoleinput::input_channel edit_queue{edit_queue_state, edit_queue_event.view()};
     corehost::screen::screen_buffer edit_buffer{corehost::interop::cell_extent{20, 4}};
     corehost::console::console_state edit_state{20, 4};
-    corehost::consoleapi::host_console_api edit_api{edit_buffer, edit_state,     edit_queue,  test_objects,
-                                               test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api edit_api{
+        edit_buffer, edit_state,     edit_queue,   test_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
     edit_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'B'}});
     corehost::consoleinput::key_event left_key;
@@ -2026,8 +2057,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     prepend_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'C'}});
     corehost::screen::screen_buffer prepend_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state prepend_state{4, 2};
-    corehost::consoleapi::host_console_api prepend_api{prepend_buffer, prepend_state,  prepend_queue, test_objects,
-                                                  test_window,    test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api prepend_api{
+        prepend_buffer, prepend_state,  prepend_queue, test_objects,
+        test_window,    test_processes, test_payload,  corehost::console::host_console_surface{}};
     corehost::coreio::io_msg prepend_message{};
     prepend_message.descriptor.InputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLEINPUT_MSG) + 2 * sizeof(INPUT_RECORD);
@@ -2060,8 +2092,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     corehost::consoleinput::input_channel partial_queue{partial_queue_state, partial_queue_event.view()};
     corehost::screen::screen_buffer partial_buffer{corehost::interop::cell_extent{8, 2}};
     corehost::console::console_state partial_state{8, 2};
-    corehost::consoleapi::host_console_api partial_api{partial_buffer, partial_state,  partial_queue, test_objects,
-                                                  test_window,    test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api partial_api{
+        partial_buffer, partial_state,  partial_queue, test_objects,
+        test_window,    test_processes, test_payload,  corehost::console::host_console_surface{}};
     partial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
     corehost::coreio::io_msg partial_message{};
     partial_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
@@ -2100,8 +2133,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     ansi_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
     corehost::screen::screen_buffer ansi_buffer{corehost::interop::cell_extent{8, 2}};
     corehost::console::console_state ansi_state{8, 2};
-    corehost::consoleapi::host_console_api ansi_api{ansi_buffer, ansi_state,     ansi_queue,  test_objects,
-                                               test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api ansi_api{
+        ansi_buffer, ansi_state,     ansi_queue,   test_objects,
+        test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg ansi_message{};
     ansi_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     ansi_message.descriptor.OutputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 8;
@@ -2127,8 +2161,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     corehost::screen::screen_buffer ansi_write_buffer{corehost::interop::cell_extent{8, 2}};
     corehost::console::console_state ansi_write_state{8, 2};
     ansi_write_state.input_code_page = 65001;
-    corehost::consoleapi::host_console_api ansi_write_api{ansi_write_buffer, ansi_write_state, test_input,  test_objects,
-                                                     test_window,       test_processes,   test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api ansi_write_api{
+        ansi_write_buffer, ansi_write_state, test_input,   test_objects,
+        test_window,       test_processes,   test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg ansi_write_message{};
     ansi_write_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG) + 2;
     ansi_write_message.descriptor.OutputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLE_MSG);
@@ -2178,7 +2213,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     corehost::consoleinput::input_state ansi_input_queue_state;
     corehost::consoleinput::input_channel ansi_input_queue{ansi_input_queue_state, ansi_input_queue_event.view()};
     corehost::consoleapi::host_console_api ansi_input_api{
-        ansi_write_buffer, ansi_write_state, ansi_input_queue, test_objects, test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
+        ansi_write_buffer, ansi_write_state, ansi_input_queue, test_objects,
+        test_window,       test_processes,   test_payload,     corehost::console::host_console_surface{}};
     corehost::coreio::io_msg ansi_input_message{};
     ansi_input_message.descriptor.InputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_WRITECONSOLEINPUT_MSG) + sizeof(INPUT_RECORD);
@@ -2207,8 +2243,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     ctrl_processes.add(42, 7);
     corehost::screen::screen_buffer ctrl_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state ctrl_state{4, 2};
-    corehost::consoleapi::host_console_api ctrl_api{ctrl_buffer, ctrl_state,     test_input,  test_objects,
-                                               test_window, ctrl_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api ctrl_api{
+        ctrl_buffer, ctrl_state,     test_input,   test_objects,
+        test_window, ctrl_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg ctrl_group_message{};
     ctrl_group_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_CTRLEVENT_MSG);
     auto *ctrl_group_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(ctrl_group_message.body);
@@ -2232,8 +2269,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     ctrl_c_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\x03'}});
     corehost::screen::screen_buffer ctrl_c_buffer{corehost::interop::cell_extent{8, 2}};
     corehost::console::console_state ctrl_c_state{8, 2};
-    corehost::consoleapi::host_console_api ctrl_c_api{ctrl_c_buffer, ctrl_c_state,   ctrl_c_queue, test_objects,
-                                                 test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::consoleapi::host_console_api ctrl_c_api{
+        ctrl_c_buffer, ctrl_c_state,   ctrl_c_queue, test_objects,
+        test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg ctrl_c_message{};
     ctrl_c_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
     ctrl_c_message.descriptor.OutputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 8;
@@ -2314,7 +2352,8 @@ static int run_console_api_vt52_tests(console_api_fixture &fixture)
 
     // DECANM reset switches the local output parser to VT52. ESC A must then
     // act as cursor-up rather than as an ANSI Alt+A character sequence.
-    write_console_vt(fixture, u"\x1b[?2l\x1b" "A");
+    write_console_vt(fixture, u"\x1b[?2l\x1b"
+                              "A");
     if (state.private_mode_enabled(corehost::console::private_mode::ansi))
     {
         std::fprintf(stderr, "console API: DECANM reset did not clear ANSI mode\n");

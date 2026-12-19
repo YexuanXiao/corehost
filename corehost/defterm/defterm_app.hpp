@@ -30,8 +30,8 @@ class defterm_app
                 bool ambiguous_is_wide, win32::handle_view input_event)
         : transport_{transport}, payload_{server}, objects_{}, window_endpoint_{},
           context_{size, input_event, text_measurement, ambiguous_is_wide},
-          api_{context_.screen(), context_.state(), context_.input(), objects_, window_endpoint_, processes, payload_,
-               console::host_console_surface{}},
+          api_{context_.screen(), context_.state(), context_.input(), objects_,
+               window_endpoint_,  processes,        payload_,         console::host_console_surface{}},
           session_{transport_, coreio::server_connection{server}, server, context_, api_, processes, objects_, *this},
           carrier_{server}, server_handle_{server}
     {

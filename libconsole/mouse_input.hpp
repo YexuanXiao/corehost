@@ -111,8 +111,7 @@ struct mouse_input_event
 
 // Builds the cursor-key sequence produced by mode 1007 on the alternate screen.
 // The caller has already verified alternate-screen and no-mouse-tracking.
-[[nodiscard]] inline utility::raw_u16string alternate_scroll_sequence(const console_state &state,
-                                                                       mouse_action action)
+[[nodiscard]] inline utility::raw_u16string alternate_scroll_sequence(const console_state &state, mouse_action action)
 {
     char16_t final = 0;
     switch (action)
@@ -150,7 +149,7 @@ struct mouse_input_event
 // Returns true when the host must treat the event as terminal input. A false
 // result means the event falls through to the normal selection/scroll path.
 [[nodiscard]] inline bool try_encode_vt_mouse(const console_state &state, bool alternate_active,
-                                               const mouse_input_event &event, utility::raw_u16string &output)
+                                              const mouse_input_event &event, utility::raw_u16string &output)
 {
     const auto tracking = state.tracking_mode();
     if (tracking == mouse_tracking_mode::none)

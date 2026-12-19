@@ -170,7 +170,7 @@ enum class vt_message_id
     report_cursor_position,
     device_attributes,
     vt52_identify, // ESC Z — VT52 Identify
-    cpr_response, // \x1b[Pl;PcR — 终端对 DSR CPR 的应答
+    cpr_response,  // \x1b[Pl;PcR — 终端对 DSR CPR 的应答
 
     // 键盘输入消息。输入方向会转换为 INPUT_RECORD 或 cooked 编辑动作；输出
     // 方向不应把这些 id 写给 vt_out。
@@ -631,12 +631,7 @@ class vt_parser
             raw_sequence = _raw_sequence();
         }
         return {
-            id,
-            consumed,
-            raw_sequence,
-            message,
-            _vt52_sequence,
-            input.substr(0, std::min(consumed, input.size())),
+            id, consumed, raw_sequence, message, _vt52_sequence, input.substr(0, std::min(consumed, input.size())),
         };
     }
 

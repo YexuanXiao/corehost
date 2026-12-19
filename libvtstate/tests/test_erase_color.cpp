@@ -78,8 +78,7 @@ int main()
               default_style.background.kind == corehost::screen::color_kind::default_color,
           "DECECM on must use default colors");
     check(default_style.legacy_attributes == 0x0007, "DECECM on must use legacy default attributes");
-    check(default_cleared.hyperlink() == corehost::screen::no_cell_hyperlink,
-          "DECECM on must clear hyperlinks");
+    check(default_cleared.hyperlink() == corehost::screen::no_cell_hyperlink, "DECECM on must clear hyperlinks");
 
     // Blank filling from line insertion follows the same DECECM selection.
     harness scroll;
@@ -93,8 +92,7 @@ int main()
     check(scrolled_style.foreground.kind == corehost::screen::color_kind::indexed &&
               scrolled_style.background.kind == corehost::screen::color_kind::indexed,
           "insert-line blank fill must preserve current colors");
-    check(scrolled.hyperlink() == corehost::screen::no_cell_hyperlink,
-          "insert-line blank fill must clear hyperlinks");
+    check(scrolled.hyperlink() == corehost::screen::no_cell_hyperlink, "insert-line blank fill must clear hyperlinks");
 
     if (failures != 0)
     {

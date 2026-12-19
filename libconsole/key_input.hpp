@@ -25,8 +25,7 @@ struct key_input_event
 
 [[nodiscard]] inline bool key_is_modifier(std::uint16_t virtual_key) noexcept
 {
-    return (virtual_key >= VK_SHIFT && virtual_key <= VK_MENU) ||
-           (virtual_key >= VK_LSHIFT && virtual_key <= VK_RMENU);
+    return (virtual_key >= VK_SHIFT && virtual_key <= VK_MENU) || (virtual_key >= VK_LSHIFT && virtual_key <= VK_RMENU);
 }
 
 [[nodiscard]] inline bool key_shift(std::uint32_t control_state) noexcept

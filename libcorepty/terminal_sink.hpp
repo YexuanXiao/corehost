@@ -192,9 +192,9 @@ class terminal_sink
             vtserializer::append_window_visibility(writer_.buffer(), output.state.window_visible);
         }
 
-        const auto snapshot = corepty::render_snapshot::from_flags(
-            output.scroll_lines, output.alternate_changed, output.viewport_changed, output.damage,
-            output.cursor_changed);
+        const auto snapshot =
+            corepty::render_snapshot::from_flags(output.scroll_lines, output.alternate_changed, output.viewport_changed,
+                                                 output.damage, output.cursor_changed);
         if (shadow_unknown_ && snapshot.kind() != corepty::render_frame_kind::none)
         {
             const auto cursor = output.screen.cursor_position();
