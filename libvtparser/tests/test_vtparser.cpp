@@ -20,7 +20,7 @@ static_assert(sizeof(corehost::vtparser::vt_palette_payload) == 6);
 static_assert(sizeof(corehost::vtparser::vt_sgr_color_payload) == 4);
 static_assert(sizeof(corehost::vtparser::vt_sgr_payload) == 12);
 static_assert(sizeof(corehost::vtparser::vt_mouse_payload) == 8);
-static_assert(sizeof(corehost::vtparser::vt_private_mode_payload) <= 16);
+static_assert(sizeof(corehost::vtparser::vt_private_mode_payload) <= 24);
 static_assert(sizeof(corehost::vtparser::vt_win32_key_payload) == 16);
 
 int failures = 0;
@@ -206,7 +206,40 @@ int main()
 
     parser.reset();
     result = parser.parse(u"\x1b[?1049h");
-    check(result.id == vt_message_id::use_alternate_buffer, "alternate buffer id");
+    check(result.id == vt_message_id::private_mode, "private mode id");
+    check(!result.message.payload.private_mode.query, "mode set is not a query");
+    check(result.message.payload.private_mode.enabled, "mode set is enabled");
+    check(result.message.payload.private_mode.modes.size() == 1 &&
+              result.message.payload.private_mode.modes[0] == 1049,
+          "mode set preserves its parameter");
+
+    parser.reset();
+    result = parser.parse(u"\x1b[?1;1000;9001h");
+    check(result.id == vt_message_id::private_mode, "multi-param private mode id");
+    check(result.message.payload.private_mode.modes.size() == 3, "all mode params preserved");
+    check(result.message.payload.private_mode.modes[0] == 1 && result.message.payload.private_mode.modes[1] == 1000 &&
+              result.message.payload.private_mode.modes[2] == 9001,
+          "mode parameters retain their order");
+
+    parser.reset();
+    result = parser.parse(u"\x1b[?2027$p");
+    check(result.id == vt_message_id::private_mode, "DECRQM private mode id");
+    check(result.message.payload.private_mode.query, "DECRQM is a query");
+    check(!result.message.payload.private_mode.enabled, "DECRQM does not enable a mode");
+    check(result.message.payload.private_mode.modes.size() == 1 &&
+              result.message.payload.private_mode.modes[0] == 2027,
+          "DECRQM preserves its mode number");
+
+    constexpr std::u16string_view many_params = u"\x1b[?1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;"
+                                               u"29;30;31;32;33;34;35;36;37;38;39;40h";
+    parser.reset();
+    result = parser.parse(many_params);
+    check(result.id == vt_message_id::private_mode, "long mode list remains a mode command");
+    check(result.consumed == many_params.size(), "long mode list is fully consumed");
+    check(result.message.payload.private_mode.modes.size() == 32, "at most 32 mode params are stored");
+    check(result.message.payload.private_mode.modes.front() == 1 &&
+              result.message.payload.private_mode.modes.back() == 32,
+          "the first 32 mode params are retained");
 
     parser.reset();
     result = parser.parse(u"\x1b]8;id=link1:group;https://example.test/\x07");

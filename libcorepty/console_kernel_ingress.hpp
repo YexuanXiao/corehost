@@ -172,7 +172,7 @@ class console_kernel_ingress
     [[nodiscard]] bool respond_terminal_query(const vtparser::vt_parse_result &result)
     {
         utility::raw_u16string response;
-        if (!vtstate::append_terminal_response(result.id, context_.state(), context_.screen(), response))
+        if (!vtstate::append_terminal_response(result.id, result.message, context_.state(), context_.screen(), response))
         {
             return false;
         }

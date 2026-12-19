@@ -48,12 +48,6 @@ namespace corehost::vtstate
     case vtparser::vt_message_id::resize_window:
         applier.apply_resize_window(message, buffer, state);
         return true;
-    case vtparser::vt_message_id::use_alternate_buffer:
-        applier.apply_alternate_buffer(true, buffer, state);
-        return true;
-    case vtparser::vt_message_id::use_main_buffer:
-        applier.apply_alternate_buffer(false, buffer, state);
-        return true;
     case vtparser::vt_message_id::cursor_horiz_absolute:
         applier.apply_cursor_horizontal_absolute(message, buffer, state);
         return true;
@@ -140,19 +134,7 @@ namespace corehost::vtstate
     case vtparser::vt_message_id::reverse_index:
         applier.apply_reverse_index(buffer, state);
         return true;
-    case vtparser::vt_message_id::cursor_keys_app_mode:
-        state.set_private_mode(1, true);
-        return true;
-    case vtparser::vt_message_id::cursor_keys_normal_mode:
-        state.set_private_mode(1, false);
-        return true;
-    case vtparser::vt_message_id::cursor_enable_blinking:
-        state.set_private_mode(12, true);
-        return true;
-    case vtparser::vt_message_id::cursor_disable_blinking:
-        state.set_private_mode(12, false);
-        return true;
-    case vtparser::vt_message_id::set_private_mode:
+    case vtparser::vt_message_id::private_mode:
         applier.apply_private_mode(message, buffer, state);
         return true;
     case vtparser::vt_message_id::soft_reset:
@@ -160,10 +142,6 @@ namespace corehost::vtstate
         return true;
     case vtparser::vt_message_id::full_reset:
         applier.apply_hard_reset(buffer, state);
-        return true;
-    case vtparser::vt_message_id::set_columns_80:
-    case vtparser::vt_message_id::set_columns_132:
-        applier.apply_columns(message, buffer, state);
         return true;
     case vtparser::vt_message_id::set_window_title:
         applier.apply_window_title(message, state);
@@ -176,12 +154,6 @@ namespace corehost::vtstate
         return true;
     case vtparser::vt_message_id::set_cursor_shape:
         applier.apply_cursor_shape(message, state);
-        return true;
-    case vtparser::vt_message_id::cursor_show:
-        applier.apply_cursor_visibility(true, state);
-        return true;
-    case vtparser::vt_message_id::cursor_hide:
-        applier.apply_cursor_visibility(false, state);
         return true;
     case vtparser::vt_message_id::save_cursor:
     case vtparser::vt_message_id::ansi_save_cursor:

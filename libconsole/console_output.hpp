@@ -22,7 +22,7 @@ struct console_output
     bool cursor_changed : 1 {};
     bool cursor_attributes_changed : 1 {};
     // 本帧 DEC private mode 的最终值可能变了。具体哪几个模式、变成什么，
-    // 由载体拿 console_state::private_modes 与自己的上次快照比较得出。
+    // 由载体拿模式状态与自己的上次快照比较得出（过渡期）。
     bool private_modes_changed : 1 {};
     // 控制台标题变化。VT 载体用 OSC 0 通知宿主；窗口载体直接改窗口标题。
     bool title_changed : 1 {};

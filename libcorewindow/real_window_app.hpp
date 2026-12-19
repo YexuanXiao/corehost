@@ -1053,7 +1053,7 @@ class real_window_app
     [[nodiscard]] bool vt_mouse_active() const noexcept
     {
         return (context_.state().input_mode & 0x0200) != 0 && context_.state().mouse_tracking() &&
-               context_.state().private_modes.test(1006);
+               context_.state().private_mode_enabled(console::private_mode::mouse_encoding_sgr);
     }
 
     void push_vt_mouse(int x, int y, std::uint32_t buttons, bool moved, bool wheel_event, int wheel_delta)

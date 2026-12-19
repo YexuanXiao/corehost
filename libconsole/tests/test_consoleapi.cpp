@@ -22,7 +22,7 @@ corehost::coreio::process_registry test_processes;
                                   std::u16string_view text)
 {
     const auto written = buffer.write_text_lines(text, state.measurement, state.ambiguous_is_wide, state.default_style,
-                                                 (state.output_mode & 0x0001) != 0, state.scroll_top(),
+                                                 (state.output_mode & 0x0002) != 0, state.scroll_top(),
                                                  state.scroll_bottom(), true, state.default_hyperlink);
     return written == text.size();
 }
@@ -1106,7 +1106,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::screen::screen_buffer wrap_on_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state wrap_on_state{4, 2};
-    wrap_on_state.output_mode = 0x0001;
+    wrap_on_state.output_mode = 0x0002;
     corehost::consoleapi::console_api wrap_on_api{wrap_on_buffer, wrap_on_state,  test_input,  test_objects,
                                                   test_window,    test_processes, test_payload};
     const auto wrap_on_result = write_api_text(wrap_on_buffer, wrap_on_state, u"ABCDE");

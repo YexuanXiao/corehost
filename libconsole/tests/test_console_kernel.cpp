@@ -8,7 +8,7 @@
 {
     auto &state = kernel.state();
     const auto written = kernel.screen().write_text_lines(
-        text, state.measurement, state.ambiguous_is_wide, state.default_style, (state.output_mode & 0x0001) != 0,
+        text, state.measurement, state.ambiguous_is_wide, state.default_style, (state.output_mode & 0x0002) != 0,
         state.scroll_top(), state.scroll_bottom(), true, state.default_hyperlink);
     return written == text.size();
 }

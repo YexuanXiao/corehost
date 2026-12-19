@@ -38,7 +38,7 @@ int main()
                                   (state.output_mode & 0x0001) != 0, state.scroll_top(), state.scroll_bottom(), true,
                                   state.default_hyperlink);
     state.insert_mode = true;
-    state.origin_mode = true;
+    state.set_private_mode(corehost::console::private_mode::origin, true);
     state.default_style = static_cast<screen::cell_style>(1);
     state.default_attributes = 0x0F;
     state.line_drawing_charset = true;
@@ -46,7 +46,7 @@ int main()
     state.set_private_mode(1, true);
     state.set_private_mode(7, false);
     state.set_scroll_region(corehost::interop::to_row_count(2), corehost::interop::to_row_count(3), buffer.height());
-    state.cursor().visible = false;
+    state.set_private_mode(corehost::console::private_mode::cursor_visible, false);
     state.cursor().default_shape = false;
 
     const auto result = parser.parse(u"\x1b[!p");
@@ -54,13 +54,13 @@ int main()
     check(corehost::vtstate::apply(result.id, result.message, buffer, state, applier), "soft reset must be applied");
 
     check(state.insert_mode == false, "insert mode must be reset");
-    check(state.origin_mode == false, "origin mode must be reset");
+    check(!state.private_mode_enabled(corehost::console::private_mode::origin), "origin mode must be reset");
     check(state.default_style == screen::default_cell_style, "SGR style must be default");
     check(state.default_attributes == 0x07, "SGR attributes must be default");
     check(state.line_drawing_charset == false, "charset must be ASCII");
-    check(state.keypad_application == false, "keypad must be numeric");
-    check(!state.private_modes.test(1), "cursor keys must be normal");
-    check(state.private_modes.test(7), "autowrap must be on");
+    check(!state.private_mode_enabled(corehost::console::private_mode::keypad_application), "keypad must be numeric");
+    check(!state.private_mode_enabled(corehost::console::private_mode::cursor_keys), "cursor keys must be normal");
+    check(state.private_mode_enabled(corehost::console::private_mode::auto_wrap), "autowrap must be on");
     check(state.scroll_top() == 0 &&
               state.scroll_bottom() == static_cast<corehost::interop::row_count>(buffer.height() - 1),
           "scroll region must cover the screen");

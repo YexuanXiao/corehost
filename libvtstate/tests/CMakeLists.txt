@@ -42,3 +42,10 @@ add_executable(test_tab_focus_output
 target_link_libraries(test_tab_focus_output PRIVATE libvtstate)
 add_test(NAME VtState.TabFocusOutput COMMAND test_tab_focus_output)
 set_tests_properties(VtState.TabFocusOutput PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_private_mode_query
+    test_private_mode_query.cpp
+)
+target_link_libraries(test_private_mode_query PRIVATE libvtstate)
+add_test(NAME VtState.PrivateModeQuery COMMAND test_private_mode_query)
+set_tests_properties(VtState.PrivateModeQuery PROPERTIES LABELS "vtstate" TIMEOUT 30)

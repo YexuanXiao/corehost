@@ -56,8 +56,8 @@ int main()
     {
         corehost::conptyio::test_terminal_sink sink{writer, kernel};
 
-        kernel.state().set_private_mode(1000, true); // 会转发成 "\x1b[?1000h"
-        kernel.state().set_private_mode(1001, true); // 不转发，但快照要同步
+        kernel.state().set_private_mode(1000, true); // 过渡期最终状态同步：会转发成 "\x1b[?1000h"
+        kernel.state().set_private_mode(1001, true); // 不支持的编号由模式状态忽略
 
         auto frame = kernel.take_output();
         check(frame.private_modes_changed, "take_output must report a pending mode change");

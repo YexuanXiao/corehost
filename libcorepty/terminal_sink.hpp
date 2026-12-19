@@ -16,6 +16,7 @@
 
 #include <Windows.h>
 
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <atomic>
@@ -62,52 +63,21 @@ class terminal_sink
         assert(writer_.buffer().empty());
 
         // 私有模式的转义必须先于本帧内容发出（宿主据此才肯回送 SGR 鼠标序列）。
-        // 状态层只报告"可能变了"；这里拿当前位图与上次发给宿主的快照比较，
+        // 状态层只报告“可能变了”；这里拿当前值与上次发给宿主的快照比较，
         // 只发最终值：同帧内来回翻转不会产生多余的转义。
         if (output.private_modes_changed)
         {
-            const auto &current = output.state->private_modes;
-            for (std::uint16_t mode = 0; mode < console::private_mode_set::capacity; ++mode)
+            for (std::size_t i = 0; i < forwarded_private_modes.size(); ++i)
             {
-                const auto enabled = current.test(mode);
-                if (enabled == last_private_modes_.test(mode))
+                const auto enabled = output.state->private_mode_enabled(forwarded_private_modes[i]);
+                if (enabled == last_private_modes_[i])
                 {
                     continue;
                 }
-                switch (mode)
-                {
-                case 1000:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1000", enabled);
-                    break;
-                case 1002:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1002", enabled);
-                    break;
-                case 1003:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1003", enabled);
-                    break;
-                case 1004:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1004", enabled);
-                    break;
-                case 1005:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1005", enabled);
-                    break;
-                case 1006:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1006", enabled);
-                    break;
-                case 1015:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1015", enabled);
-                    break;
-                case 2004:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"2004", enabled);
-                    break;
-                case 9001:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"9001", enabled);
-                    break;
-                default:
-                    break;
-                }
+                vtserializer::append_private_mode(writer_.buffer(),
+                                                  console::private_mode_number(forwarded_private_modes[i]), enabled);
+                last_private_modes_[i] = enabled;
             }
-            last_private_modes_ = current;
         }
         // 标题变化用 OSC 0 通知宿主；与私有模式一样，变化由 console_output 带出。
         if (output.title_changed)
@@ -287,7 +257,19 @@ class terminal_sink
     win32::event io_event_;
     OVERLAPPED overlapped_{};
     vtstate::terminal_progress progress_;
-    console::private_mode_set last_private_modes_;
+    // 过渡期：仍在做最终状态同步。应用原始 VT 透传落地后，这份白名单和
+    // last_private_modes_ 会整体移除。
+    static constexpr std::array<console::private_mode, 8> forwarded_private_modes{
+        console::private_mode::mouse_tracking_button,
+        console::private_mode::mouse_tracking_button_event,
+        console::private_mode::mouse_tracking_any,
+        console::private_mode::focus_events,
+        console::private_mode::mouse_encoding_utf8,
+        console::private_mode::mouse_encoding_sgr,
+        console::private_mode::bracketed_paste,
+        console::private_mode::win32_input,
+    };
+    std::array<bool, forwarded_private_modes.size()> last_private_modes_{};
     win32::basic_thread thread_;
 };
 

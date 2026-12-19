@@ -122,6 +122,13 @@ inline void append_private_mode(byte_buffer &output, std::u8string_view mode, bo
     output.append_text(enabled ? u8"h" : u8"l");
 }
 
+inline void append_private_mode(byte_buffer &output, unsigned mode, bool enabled)
+{
+    output.append_text(u8"\x1b[?");
+    output.append_number(static_cast<int>(mode));
+    output.append_text(enabled ? u8"h" : u8"l");
+}
+
 inline void append_erase_line(byte_buffer &output, int mode = 0)
 {
     output.append_text(u8"\x1b[");
@@ -180,6 +187,16 @@ template <typename String>
 inline void append_device_attributes_response(String &output)
 {
     output.append(u"\x1b[?1;2c");
+}
+
+template <typename String>
+inline void append_private_mode_response(String &output, unsigned mode, unsigned status)
+{
+    output.append(u"\x1b[?");
+    utility::append_integer(output, static_cast<int>(mode));
+    output.push_back(u';');
+    utility::append_integer(output, static_cast<int>(status));
+    output.append(u"$y");
 }
 inline void append_request_cursor_position(byte_buffer &output)
 {

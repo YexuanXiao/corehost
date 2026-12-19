@@ -185,7 +185,7 @@ class console_raw_ingress
         auto &screen = context_.screen();
         auto &state = context_.state();
         (void)screen.write_text_lines(text, state.measurement, state.ambiguous_is_wide, state.default_style,
-                                      (state.output_mode & 0x0001) != 0, state.scroll_top(), state.scroll_bottom(),
+                                      (state.output_mode & 0x0002) != 0, state.scroll_top(), state.scroll_bottom(),
                                       consoleinput::is_ascii_text(text), state.default_hyperlink);
     }
 

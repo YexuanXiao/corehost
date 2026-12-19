@@ -399,47 +399,68 @@ class state_applier
         }
     }
 
+    void apply_column_mode(bool enabled, screen::screen_buffer &buffer, console::console_state &state)
+    {
+        if (!state.private_mode_enabled(console::private_mode::allow_deccolm))
+        {
+            return;
+        }
+
+        const auto width = enabled ? std::size_t{132} : std::size_t{80};
+        state.set_private_mode(console::private_mode::column_mode, enabled);
+        state.resize(interop::to_column_count(width), buffer.height());
+        buffer.resize(interop::cell_extent{interop::to_column_count(width), buffer.height()}, state.default_style);
+        state.set_private_mode(console::private_mode::origin, false);
+        state.set_private_mode(console::private_mode::allow_declrmm, false);
+        state.reset_scroll_region(buffer.height());
+        buffer.set_cursor_position(std::size_t{0}, std::size_t{0});
+        buffer.clear();
+    }
+
+    void apply_origin_mode(bool enabled, screen::screen_buffer &buffer, console::console_state &state)
+    {
+        state.set_private_mode(console::private_mode::origin, enabled);
+        buffer.set_cursor_position(std::size_t{0}, enabled ? std::size_t{state.scroll_top()} : std::size_t{0});
+    }
+
     void apply_private_mode(const vtparser::vt_message &message, screen::screen_buffer &buffer,
                             console::console_state &state)
     {
-        const auto enabled = message.payload.private_mode.enabled;
-        const auto count = message.payload.private_mode.count == 0 ? 1 : message.payload.private_mode.count;
-        for (std::size_t index = 0; index < count; ++index)
+        const auto &payload = message.payload.private_mode;
+        if (payload.query)
         {
-            const auto mode = message.payload.private_mode.count == 0 ? message.payload.private_mode.mode
-                                                                      : message.payload.private_mode.modes[index];
-            state.set_private_mode(mode, enabled);
+            return;
+        }
+
+        for (const auto number : payload.modes)
+        {
+            const auto mode = console::private_mode_from_number(static_cast<std::uint16_t>(number));
+            if (mode == console::private_mode::invalid)
+            {
+                // conhost 不支持的模式：本地不产生效果；ConPTY 的原样转发由
+                // 输出路径负责，不能在这里重新实现本地语义。
+                continue;
+            }
+
             switch (mode)
             {
-            case 47:
-            case 1047:
-                buffer.set_alternate(enabled);
+            case console::private_mode::column_mode:
+                apply_column_mode(payload.enabled, buffer, state);
                 break;
-            case 1048:
-                if (enabled)
-                {
-                    state.save_cursor(buffer);
-                }
-                else
-                {
-                    (void)state.restore_cursor(buffer);
-                }
+            case console::private_mode::origin:
+                apply_origin_mode(payload.enabled, buffer, state);
                 break;
-            case 1049:
-                apply_alternate_buffer(enabled, buffer, state);
+            case console::private_mode::alternate_screen:
+                apply_alternate_buffer(payload.enabled, buffer, state);
+                break;
+            case console::private_mode::text_measurement:
+                // 永久状态，由会话文本测量配置决定；设置/复位不改变行为。
                 break;
             default:
+                (void)state.set_private_mode(mode, payload.enabled);
                 break;
             }
         }
-    }
-
-    void apply_columns(const vtparser::vt_message &message, screen::screen_buffer &buffer,
-                       console::console_state &state)
-    {
-        const auto width = static_cast<std::size_t>(std::max<int>(message.payload.window_width, 1));
-        state.resize(interop::to_column_count(width), buffer.height());
-        buffer.resize(interop::cell_extent{interop::to_column_count(width), buffer.height()}, state.default_style);
     }
 
     void apply_window_title(const vtparser::vt_message &message, console::console_state &state)
@@ -491,13 +512,6 @@ class state_applier
         state.output.cursor_changed = true;
     }
 
-    void apply_cursor_visibility(bool visible, console::console_state &state) noexcept
-    {
-        state.cursor().visible = visible;
-        state.output.cursor_attributes_changed = true;
-        state.output.cursor_changed = true;
-    }
-
     // DECSTR（CSI ! p）：软复位。复原终端语义状态，但不动屏幕内容、历史、
     // 光标位置与制表位（这些属于 RIS 的职责）。
     void apply_soft_reset(screen::screen_buffer &buffer, console::console_state &state) noexcept
@@ -507,16 +521,12 @@ class state_applier
         state.default_attributes = 0x07;
 
         // 模式：插入关、原点关、自动换行开、光标键正常、光标可见、
-        // 光标形状回到终端 profile 的默认值、数字键盘。
+        // 光标形状回到终端 profile 的默认值、数字键盘。其余 DECSTR 不改变
+        // 的模式由目录中的 reset_on_decstr 决定，不在载体里另列一份。
         state.insert_mode = false;
-        state.origin_mode = false;
-        state.set_private_mode(7, true);
-        state.set_private_mode(1, false);
         state.line_drawing_charset = false;
-        state.set_keypad_application(false);
-        state.cursor().visible = true;
+        state.reset_private_modes(false);
         state.cursor().default_shape = true;
-        state.cursor().blinking = true;
         state.output.cursor_attributes_changed = true;
         state.output.cursor_changed = true;
 
@@ -539,28 +549,25 @@ class state_applier
         state.output.scrollback_cleared = true;
         buffer.set_cursor_position(std::size_t{0}, std::size_t{0});
 
-        // 私有模式先全部关闭（逐位记入变化队列，宿主终端才会同步），再恢复默认项。
-        // RIS 是罕见操作，2048 次位测试的代价可以忽略。
-        for (std::size_t mode = 0; mode < console::private_mode_set::capacity; ++mode)
-        {
-            state.set_private_mode(static_cast<std::uint16_t>(mode), false);
-        }
-        state.set_private_mode(7, true);  // 自动换行
-        state.set_private_mode(12, true); // 光标闪烁
+        const bool was_132_columns = state.private_mode_enabled(console::private_mode::column_mode);
+        // 按目录恢复 RIS 默认项；1049/2027 由屏幕或会话配置持有，不在这里写位。
+        state.reset_private_modes(true);
 
         state.default_style = screen::default_cell_style;
         state.default_attributes = 0x07;
         state.default_hyperlink = {};
+        if (was_132_columns)
+        {
+            state.resize(interop::to_column_count(80), buffer.height());
+            buffer.resize(interop::cell_extent{interop::to_column_count(80), buffer.height()}, state.default_style);
+            buffer.set_cursor_position(std::size_t{0}, std::size_t{0});
+        }
         state.insert_mode = false;
-        state.origin_mode = false;
         state.line_drawing_charset = false;
-        state.set_keypad_application(false);
         state.reset_scroll_region(buffer.height());
         state.reset_tab_stops(buffer.width());
 
-        state.cursor().visible = true;
         state.cursor().default_shape = true;
-        state.cursor().blinking = true;
         state.output.cursor_attributes_changed = true;
         state.output.cursor_changed = true;
         state.output.viewport_changed = true;

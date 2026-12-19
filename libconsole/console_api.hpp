@@ -1055,7 +1055,7 @@ class console_api
     {
         const char16_t text[1]{character};
         (void)buffer_.write_text_lines(std::u16string_view{text, 1}, state_.measurement, state_.ambiguous_is_wide,
-                                       state_.default_style, (state_.output_mode & 0x0001) != 0, state_.scroll_top(),
+                                       state_.default_style, (state_.output_mode & 0x0002) != 0, state_.scroll_top(),
                                        state_.scroll_bottom(), character < 0x80, state_.default_hyperlink);
     }
 
@@ -2791,7 +2791,7 @@ class console_api
     [[nodiscard]] bool append_terminal_response(const vtparser::vt_parse_result &result)
     {
         utility::raw_u16string response;
-        if (!vtstate::append_terminal_response(result.id, state_, buffer_, response))
+        if (!vtstate::append_terminal_response(result.id, result.message, state_, buffer_, response))
         {
             return false;
         }
@@ -2810,7 +2810,7 @@ class console_api
             return parse_output_text(text);
         }
         return buffer_.write_text_lines(text, state_.measurement, state_.ambiguous_is_wide, state_.default_style,
-                                        (state_.output_mode & 0x0001) != 0, state_.scroll_top(), state_.scroll_bottom(),
+                                        (state_.output_mode & 0x0002) != 0, state_.scroll_top(), state_.scroll_bottom(),
                                         consoleinput::is_ascii_text(text), state_.default_hyperlink);
     }
 
