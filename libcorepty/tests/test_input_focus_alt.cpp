@@ -131,6 +131,33 @@ int main()
         check(events[2].key().character == u'a', "VT input must keep the following character");
     }
 
+    // 4b) VT 输入模式下，终端发来的已识别键序列原样透传；非 VT 输入转换为
+    //     Win32 方向键事件。
+    {
+        harness h;
+        h.kernel.state().input_mode |= 0x0200;
+        h.feed(u"\x1b[A");
+        input_event events[8]{};
+        const auto count = h.read(events, 8);
+        check(count == 6, "VT input CSI A must deliver three down/up pairs");
+        check(events[0].type() == input_event_type::key && events[0].key().character == 0x1b,
+              "VT input CSI A must start with ESC");
+        check(events[2].type() == input_event_type::key && events[2].key().character == u'[',
+              "VT input CSI A must keep the CSI bracket");
+        check(events[4].type() == input_event_type::key && events[4].key().character == u'A',
+              "VT input CSI A must keep the final byte");
+    }
+    {
+        harness h;
+        h.feed(u"\x1b[A");
+        input_event events[4]{};
+        const auto count = h.read(events, 4);
+        check(count == 1, "non-VT CSI A must convert to one key event");
+        check(events[0].type() == input_event_type::key &&
+                  events[0].key().key == corehost::consoleinput::virtual_key::up,
+              "non-VT CSI A must become the Up key");
+    }
+
     // 5) 带参数的 CSI I 不是焦点。
     {
         harness h;

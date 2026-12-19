@@ -385,6 +385,16 @@ class console_kernel_ingress
         // 影响。解析器把未识别序列报成 unknown_sequence；cursor_next_line 和
         // cursor_horiz_absolute 只有输出方向有含义，输入方向同样交回。
         //
+        // VT 输入模式下，终端发来的已识别控制序列也必须原样交给应用；只有
+        // Win32 Input Mode、焦点事件和响应文本由本端按专用协议处理。conhost
+        // 的输入状态机同样在 VT 输入模式下让普通键序列透传。
+        if ((state.input_mode & 0x0200) != 0 && !result.raw_sequence.empty())
+        {
+            input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
+            return;
+        }
+        //
+        // 整段作为一个 text 事件入队：read() 在队列边界把它展开成逐单元的 down/up 对，
         // 整段作为一个 text 事件入队：read() 在队列边界把它展开成逐单元的 down/up 对，
         // 消费方看到的记录与逐字符入队完全一致，而队列只存一个事件、只唤醒一次。
         // 原样入队也意味着不经过键盘映射重新编码。
@@ -405,12 +415,6 @@ class console_kernel_ingress
         const auto mouse = consoleinput::mouse_from_message(result.id, result.message, &buttons);
         if (mouse.has_value())
         {
-            if ((state.input_mode & 0x0200) != 0)
-            {
-                assert(!result.raw_sequence.empty());
-                input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
-                return;
-            }
             context_.input().set_mouse_buttons(buttons);
             input.push(consoleinput::input_event{*mouse});
             return;
