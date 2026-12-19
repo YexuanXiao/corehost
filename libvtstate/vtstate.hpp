@@ -214,7 +214,7 @@ class state_applier
             consumed = run.consumed;
             if (run.needs_scroll)
             {
-                scroll_text_row(buffer, state, style);
+                scroll_text_row(buffer, state, erase_style(buffer, state));
                 cursor.x = 0;
                 cursor.y = static_cast<std::int32_t>(state.scroll_bottom());
             }
@@ -246,7 +246,7 @@ class state_applier
             }
             if (static_cast<std::size_t>(cursor.y) >= height)
             {
-                scroll_text_row(buffer, state, style);
+                scroll_text_row(buffer, state, erase_style(buffer, state));
                 cursor.y = static_cast<std::int32_t>(state.scroll_bottom());
             }
             if (!buffer.write_glyph(cursor, std::u16string_view{cluster.text.data(), cluster.text.size()}, columns,
@@ -366,7 +366,7 @@ class state_applier
             }
             else
             {
-                buffer.scroll_up(1, state.default_style);
+                buffer.scroll_up(1, erase_style(buffer, state));
                 buffer.set_cursor_position(x, buffer.height() - 1);
             }
             return;
@@ -374,12 +374,12 @@ class state_applier
 
         if (top == 0 && bottom + 1 == buffer.height())
         {
-            buffer.scroll_up(1, state.default_style);
+            buffer.scroll_up(1, erase_style(buffer, state));
         }
         else
         {
             buffer.scroll_region_up(interop::make_cell_rect(0, top, buffer.width(), bottom - top + 1), 1,
-                                    state.default_style);
+                                    erase_style(buffer, state));
         }
         buffer.set_cursor_position(x, bottom);
     }
@@ -391,7 +391,7 @@ class state_applier
         if (buffer.cursor_y() == top)
         {
             buffer.scroll_region_down(interop::make_cell_rect(0, top, buffer.width(), bottom - top + 1), 1,
-                                      state.default_style);
+                                      erase_style(buffer, state));
         }
         else
         {
@@ -607,13 +607,14 @@ class state_applier
         const auto top = state.scroll_top();
         const auto bottom = state.scroll_bottom();
         const interop::cell_rect area = interop::make_cell_rect(0, top, buffer.width(), bottom - top + 1);
+        const auto fill_style = erase_style(buffer, state);
         if (up)
         {
-            buffer.scroll_region_up(area, count, state.default_style);
+            buffer.scroll_region_up(area, count, fill_style);
         }
         else
         {
-            buffer.scroll_region_down(area, count, state.default_style);
+            buffer.scroll_region_down(area, count, fill_style);
         }
     }
 
@@ -627,7 +628,7 @@ class state_applier
             return;
         }
         buffer.fill_rect(interop::make_cell_rect(x, buffer.cursor_y(), std::min(count, buffer.width() - x), 1),
-                         screen::cell::blank(state.default_style, state.default_hyperlink));
+                         erase_cell(buffer, state));
     }
 
     void apply_insert_lines(const vtparser::vt_message &message, screen::screen_buffer &buffer,
@@ -640,8 +641,8 @@ class state_applier
         {
             return;
         }
-        buffer.scroll_region_down(interop::make_cell_rect(0, y, buffer.width(), bottom - y + 1), count,
-                                  state.default_style);
+        const auto fill_style = erase_style(buffer, state);
+        buffer.scroll_region_down(interop::make_cell_rect(0, y, buffer.width(), bottom - y + 1), count, fill_style);
     }
 
     void apply_delete_lines(const vtparser::vt_message &message, screen::screen_buffer &buffer,
@@ -654,8 +655,8 @@ class state_applier
         {
             return;
         }
-        buffer.scroll_region_up(interop::make_cell_rect(0, y, buffer.width(), bottom - y + 1), count,
-                                state.default_style);
+        const auto fill_style = erase_style(buffer, state);
+        buffer.scroll_region_up(interop::make_cell_rect(0, y, buffer.width(), bottom - y + 1), count, fill_style);
     }
 
     void apply_insert_characters(const vtparser::vt_message &message, screen::screen_buffer &buffer,
@@ -671,8 +672,7 @@ class state_applier
         }
         buffer.copy_rect(interop::make_cell_rect(x, y, width - x, 1), interop::cell_rect{}, false,
                          screen::coord{static_cast<std::int32_t>(x + count), static_cast<std::int32_t>(y)});
-        buffer.fill_rect(interop::make_cell_rect(x, y, std::min(count, width - x), 1),
-                         screen::cell::blank(state.default_style, state.default_hyperlink));
+        buffer.fill_rect(interop::make_cell_rect(x, y, std::min(count, width - x), 1), erase_cell(buffer, state));
     }
 
     void apply_delete_characters(const vtparser::vt_message &message, screen::screen_buffer &buffer,
@@ -689,8 +689,7 @@ class state_applier
         const auto removed = std::min(count, width - x);
         buffer.copy_rect(interop::make_cell_rect(x + removed, y, width - x - removed, 1), interop::cell_rect{}, false,
                          screen::coord{static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)});
-        buffer.fill_rect(interop::make_cell_rect(width - removed, y, removed, 1),
-                         screen::cell::blank(state.default_style, state.default_hyperlink));
+        buffer.fill_rect(interop::make_cell_rect(width - removed, y, removed, 1), erase_cell(buffer, state));
     }
 
     void apply_sgr(const vtparser::vt_message &message, screen::screen_buffer &buffer, console::console_state &state)
@@ -841,7 +840,7 @@ class state_applier
         const auto y = buffer.cursor_y();
         const auto width = buffer.width();
         const auto height = buffer.height();
-        const auto blank = screen::cell::blank(state.default_style, state.default_hyperlink);
+        const auto blank = erase_cell(buffer, state);
         switch (message.payload.erase_mode)
         {
         case 0:
@@ -896,8 +895,7 @@ class state_applier
         default:
             return;
         }
-        buffer.fill_rect(interop::make_cell_rect(first, y, count, 1),
-                         screen::cell::blank(state.default_style, state.default_hyperlink));
+        buffer.fill_rect(interop::make_cell_rect(first, y, count, 1), erase_cell(buffer, state));
     }
 
     void apply_hyperlink(const vtparser::vt_message &message, screen::screen_buffer &buffer,
@@ -935,7 +933,7 @@ class state_applier
             }
             else
             {
-                buffer.scroll_up(1, state.default_style);
+                buffer.scroll_up(1, erase_style(buffer, state));
                 buffer.set_cursor_position(0, buffer.height() - 1);
             }
             return;
@@ -943,12 +941,12 @@ class state_applier
 
         if (top == 0 && bottom + 1 == buffer.height())
         {
-            buffer.scroll_up(1, state.default_style);
+            buffer.scroll_up(1, erase_style(buffer, state));
         }
         else
         {
             buffer.scroll_region_up(interop::make_cell_rect(0, top, buffer.width(), bottom - top + 1), 1,
-                                    state.default_style);
+                                    erase_style(buffer, state));
         }
         buffer.set_cursor_position(0, bottom);
     }
@@ -1002,6 +1000,29 @@ class state_applier
     }
 
   private:
+    // DECECM (mode 117): when reset, erases keep only the current foreground
+    // and background colors and clear SGR modifiers and hyperlinks; when set,
+    // erases use the default text attributes and colors.
+    [[nodiscard]] static screen::cell_style erase_style(screen::screen_buffer &buffer,
+                                                        const console::console_state &state) noexcept
+    {
+        if (state.private_mode_enabled(console::private_mode::erase_color))
+        {
+            return buffer.styles().intern(screen::text_style{.legacy_attributes = 0x0007});
+        }
+        auto style = buffer.styles().at(state.default_style);
+        style.attributes = 0;
+        style.underline = {};
+        style.legacy_attributes = static_cast<std::uint16_t>(state.default_attributes & 0x00FF);
+        return buffer.styles().intern(style);
+    }
+
+    [[nodiscard]] static screen::cell erase_cell(screen::screen_buffer &buffer,
+                                                 const console::console_state &state) noexcept
+    {
+        return screen::cell::blank(erase_style(buffer, state), screen::no_cell_hyperlink);
+    }
+
     utility::raw_u16string text_;
     utility::raw_u16string uri_;
     utility::raw_u16string id_;

@@ -49,3 +49,10 @@ add_executable(test_private_mode_query
 target_link_libraries(test_private_mode_query PRIVATE libvtstate)
 add_test(NAME VtState.PrivateModeQuery COMMAND test_private_mode_query)
 set_tests_properties(VtState.PrivateModeQuery PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_erase_color
+    test_erase_color.cpp
+)
+target_link_libraries(test_erase_color PRIVATE libvtstate)
+add_test(NAME VtState.EraseColor COMMAND test_erase_color)
+set_tests_properties(VtState.EraseColor PROPERTIES LABELS "vtstate" TIMEOUT 30)
