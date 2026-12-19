@@ -102,24 +102,26 @@ namespace window_app_calculations
                : config.color.mode == config::theme_mode::dark;
 }
 
+[[nodiscard]] inline int surface_scope_rank(config::surface_scope value) noexcept
+{
+    switch (value)
+    {
+    case config::surface_scope::content:
+        return 0;
+    case config::surface_scope::title:
+        return 1;
+    case config::surface_scope::all:
+        return 2;
+    }
+    return 2;
+}
+
 // 窗口范围取两者中更受限的一个：范围越小越可见。
 [[nodiscard]] inline config::surface_scope transparency_scope(const config::corehost_config &config) noexcept
 {
     const auto a = config.window_behavior.backdrop_scope;
     const auto b = config.background.scope;
-    const auto rank = [](config::surface_scope value) {
-        switch (value)
-        {
-        case config::surface_scope::content:
-            return 0;
-        case config::surface_scope::title:
-            return 1;
-        case config::surface_scope::all:
-            return 2;
-        }
-        return 2;
-    };
-    return rank(a) <= rank(b) ? a : b;
+    return surface_scope_rank(a) <= surface_scope_rank(b) ? a : b;
 }
 
 [[nodiscard]] inline bool window_content_transparent(bool backdrop_applied,

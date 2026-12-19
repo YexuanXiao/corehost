@@ -39,6 +39,13 @@
 namespace corehost::d3d12ui
 {
 
+template <typename Clock, typename Duration>
+[[nodiscard]] float elapsed_milliseconds(std::chrono::time_point<Clock, Duration> begin,
+                                         std::chrono::time_point<Clock, Duration> end) noexcept
+{
+    return std::chrono::duration<float, std::milli>(end - begin).count();
+}
+
 // Header-only owner of the top-level window's D3D12 device and composition
 // swapchain. The renderer is stored directly in the window host; it is never
 // heap allocated.
@@ -262,11 +269,8 @@ class d3d12_window_renderer
         const auto present_result = window_target_.content().present(buffer_index);
 #if COREHOST_LOG_LEVEL >= 1 && !defined(COREHOST_DISABLE_LOG)
         const auto render_end = std::chrono::steady_clock::now();
-        const auto duration = [](auto begin, auto end) {
-            return std::chrono::duration<float, std::milli>(end - begin).count();
-        };
-        LOG2("content render record=%.3f present=%.3f total=%.3f", duration(render_start, record_end),
-             duration(record_end, render_end), duration(render_start, render_end));
+        LOG2("content render record=%.3f present=%.3f total=%.3f", elapsed_milliseconds(render_start, record_end),
+             elapsed_milliseconds(record_end, render_end), elapsed_milliseconds(render_start, render_end));
 #endif
         return present_result;
     }

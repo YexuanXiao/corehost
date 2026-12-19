@@ -34,6 +34,36 @@ void check(bool value, const char *message)
     }
 }
 
+template <typename Backend>
+void compare_ascii_decode(Backend backend, const char8_t *bytes, char16_t *scalar, char16_t *active)
+{
+    using namespace corehost::vtparser;
+    for (std::size_t length = 0; length <= 80; ++length)
+    {
+        std::fill(scalar, scalar + 128, char16_t{});
+        std::fill(active, active + 128, char16_t{});
+        const auto scalar_size = simd::decode_ascii_scalar(bytes, length, scalar);
+        const auto active_size = backend(bytes, length, active);
+        check(scalar_size == active_size, "ascii backend size");
+        check(std::equal(scalar, scalar + static_cast<std::ptrdiff_t>(scalar_size), active), "ascii backend bytes");
+    }
+}
+
+template <typename Backend>
+void compare_ground(Backend backend, const char16_t *text)
+{
+    using namespace corehost::vtparser;
+    for (std::size_t length = 0; length <= 80; ++length)
+    {
+        bool scalar_ascii = true;
+        bool active_ascii = true;
+        const auto scalar_size = simd::ground_text_scalar(text, length, scalar_ascii);
+        const auto active_size = backend(text, length, active_ascii);
+        check(scalar_size == active_size, "ground backend size");
+        check(scalar_ascii == active_ascii, "ground backend ascii");
+    }
+}
+
 void test_simd_helpers()
 {
     using namespace corehost::vtparser;
@@ -107,50 +137,25 @@ void test_simd_helpers()
     text[6] = static_cast<char16_t>((6 % 26) + 'A');
     text[7] = static_cast<char16_t>((7 % 26) + 'A');
 
-    const auto compare_decode = [&](auto backend) {
-        for (std::size_t length = 0; length <= 80; ++length)
-        {
-            std::fill(scalar.begin(), scalar.end(), char16_t{});
-            std::fill(active.begin(), active.end(), char16_t{});
-            const auto scalar_size = simd::decode_ascii_scalar(bytes.data(), length, scalar.data());
-            const auto active_size = backend(bytes.data(), length, active.data());
-            check(scalar_size == active_size, "ascii backend size");
-            check(std::equal(scalar.begin(), scalar.begin() + static_cast<std::ptrdiff_t>(scalar_size), active.begin()),
-                  "ascii backend bytes");
-        }
-    };
-
-    const auto compare_ground = [&](auto backend) {
-        for (std::size_t length = 0; length <= 80; ++length)
-        {
-            bool scalar_ascii = true;
-            bool active_ascii = true;
-            const auto scalar_size = simd::ground_text_scalar(text.data(), length, scalar_ascii);
-            const auto active_size = backend(text.data(), length, active_ascii);
-            check(scalar_size == active_size, "ground backend size");
-            check(scalar_ascii == active_ascii, "ground backend ascii");
-        }
-    };
-
 #if COREHOST_X64_SIMD
     if (corehost::isa::detect_level() >= corehost::isa::level::sse42)
     {
-        compare_decode(&simd::decode_ascii_sse42);
-        compare_ground(&simd::ground_text_sse42);
+        compare_ascii_decode(&simd::decode_ascii_sse42, bytes.data(), scalar.data(), active.data());
+        compare_ground(&simd::ground_text_sse42, text.data());
     }
 #endif
 #if COREHOST_X64_SIMD
     if (corehost::isa::detect_level() >= corehost::isa::level::avx2)
     {
-        compare_decode(&simd::decode_ascii_avx2);
-        compare_ground(&simd::ground_text_avx2);
+        compare_ascii_decode(&simd::decode_ascii_avx2, bytes.data(), scalar.data(), active.data());
+        compare_ground(&simd::ground_text_avx2, text.data());
     }
 #endif
 #if COREHOST_X64_SIMD
     if (corehost::isa::detect_level() >= corehost::isa::level::avx10_1)
     {
-        compare_decode(&simd::decode_ascii_avx10);
-        compare_ground(&simd::ground_text_avx10);
+        compare_ascii_decode(&simd::decode_ascii_avx10, bytes.data(), scalar.data(), active.data());
+        compare_ground(&simd::ground_text_avx10, text.data());
     }
 #endif
 }

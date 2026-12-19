@@ -1046,10 +1046,7 @@ class real_window_app
         {
             return;
         }
-        consoleinput::input_event event;
-        event.reset(consoleinput::input_event_type::text);
-        event.text().assign(text.begin(), text.end());
-        context_.input().push(std::move(event));
+        context_.input().push(consoleinput::input_event{utility::raw_u16string{text.data(), text.size()}});
     }
 
   private:

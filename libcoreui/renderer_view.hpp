@@ -342,22 +342,19 @@ class renderer_view
                           (input.force_full && input.scrolled_rows == 0);
     if (!dirty_virtual_full_)
     {
-        const auto add_virtual = [&](interop::virtual_row_index virtual_row) {
-            dirty_virtual_rows_.push_back(virtual_row);
-        };
         // Output scrolling moves screen rows into history without changing
         // their virtual indices. Mark newly appended history rows and visible
         // rows whose revision changed; the renderer never consumes source
         // damage flags.
         for (auto index = previous_history; index < history; ++index)
         {
-            add_virtual(index);
+            dirty_virtual_rows_.push_back(index);
         }
         for (interop::row_count y = 0; y < source.height(); ++y)
         {
             if (source.block(y).revision != screen_.block(y).revision)
             {
-                add_virtual(history + y);
+                dirty_virtual_rows_.push_back(history + y);
             }
         }
         std::sort(dirty_virtual_rows_.begin(), dirty_virtual_rows_.end());

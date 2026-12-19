@@ -34,10 +34,7 @@ void check(bool condition, const char *what)
 
 [[nodiscard]] corehost::consoleinput::input_event make_key() noexcept
 {
-    corehost::consoleinput::input_event event{};
-    event.reset(corehost::consoleinput::input_event_type::key);
-    event.key().key_down = true;
-    return event;
+    return corehost::consoleinput::input_event{corehost::consoleinput::key_event{.key_down = true}};
 }
 } // namespace
 

@@ -10,13 +10,15 @@
 
 namespace
 {
+[[nodiscard]] double linear_channel(std::uint8_t value) noexcept
+{
+    const auto normalized = static_cast<double>(value) / 255.0;
+    return normalized <= 0.03928 ? normalized / 12.92 : std::pow((normalized + 0.055) / 1.055, 2.4);
+}
+
 [[nodiscard]] double relative_luminance(corehost::config::console_color color) noexcept
 {
-    const auto channel = [](std::uint8_t value) noexcept {
-        const auto normalized = static_cast<double>(value) / 255.0;
-        return normalized <= 0.03928 ? normalized / 12.92 : std::pow((normalized + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+    return 0.2126 * linear_channel(color.r) + 0.7152 * linear_channel(color.g) + 0.0722 * linear_channel(color.b);
 }
 
 [[nodiscard]] double contrast_ratio(corehost::config::console_color lhs, corehost::config::console_color rhs) noexcept

@@ -26,6 +26,13 @@ corehost::coreio::process_registry test_processes;
                                                  state.scroll_bottom(), true, state.default_hyperlink);
     return written == text.size();
 }
+
+void push_edit(corehost::consoleinput::input_channel &queue, char16_t character)
+{
+    corehost::consoleinput::key_event key;
+    key.character = character;
+    queue.push(corehost::consoleinput::input_event{key});
+}
 } // namespace
 
 struct console_api_fixture
@@ -948,13 +955,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     win32::event line_edit_queue_event{win32::create_tag, true, false};
     corehost::consoleinput::input_state line_edit_queue_state;
     corehost::consoleinput::input_channel line_edit_queue{line_edit_queue_state, line_edit_queue_event.view()};
-    auto push_edit = [&](char16_t character) {
-        corehost::consoleinput::key_event key;
-        key.character = character;
-        line_edit_queue.push(corehost::consoleinput::input_event{key});
-    };
-    push_edit(u'A');
-    push_edit(u'B');
+    push_edit(line_edit_queue, u'A');
+    push_edit(line_edit_queue, u'B');
     {
         corehost::consoleinput::key_event key;
         key.key = corehost::consoleinput::virtual_key::left;
@@ -963,8 +965,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         key.key = corehost::consoleinput::virtual_key::insert;
         line_edit_queue.push(corehost::consoleinput::input_event{key});
     }
-    push_edit(u'C');
-    push_edit(u'\r');
+    push_edit(line_edit_queue, u'C');
+    push_edit(line_edit_queue, u'\r');
     corehost::consoleapi::console_api line_edit_api{buffer,      state,          line_edit_queue, test_objects,
                                                     test_window, test_processes, test_payload};
     corehost::coreio::io_msg line_edit_msg{};

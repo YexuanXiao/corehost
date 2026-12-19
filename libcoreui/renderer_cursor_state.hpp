@@ -86,17 +86,10 @@ class renderer_cursor_state
         }
         if (composition_changed)
         {
-            const auto include_composition = [&](screen::coord position, bool &valid, interop::row_count &row) {
-                const auto virtual_row = static_cast<interop::virtual_row_index>(
-                    history + static_cast<interop::virtual_row_index>(std::max(0, position.y)));
-                if (virtual_row >= top && virtual_row - top < rows)
-                {
-                    valid = true;
-                    row = window.slot_for_virtual(virtual_row);
-                }
-            };
-            include_composition(frame_state.previous_cursor_position(), composition_old_valid, composition_old_row);
-            include_composition(frame_state.cursor_position(), composition_new_valid, composition_new_row);
+            include_composition_position(frame_state.previous_cursor_position(), history, top, rows, window,
+                                         composition_old_valid, composition_old_row);
+            include_composition_position(frame_state.cursor_position(), history, top, rows, window,
+                                         composition_new_valid, composition_new_row);
         }
         visible_ = visible_now;
         if (visible_now)
@@ -125,6 +118,20 @@ class renderer_cursor_state
     }
 
   private:
+    static void include_composition_position(screen::coord position, std::size_t history,
+                                             interop::virtual_row_index top, interop::row_count rows,
+                                             const renderer_content_window &window, bool &valid,
+                                             interop::row_count &row) noexcept
+    {
+        const auto virtual_row = static_cast<interop::virtual_row_index>(
+            history + static_cast<interop::virtual_row_index>(std::max(0, position.y)));
+        if (virtual_row >= top && virtual_row - top < rows)
+        {
+            valid = true;
+            row = window.slot_for_virtual(virtual_row);
+        }
+    }
+
     void append_cursor_quad(screen::coord position, const corehost::console::cursor_state &appearance,
                             const config::corehost_config &config, const renderer_row_cache &row_cache,
                             const screen::style_table &styles, interop::column_count columns, interop::row_count rows,

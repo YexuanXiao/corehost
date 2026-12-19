@@ -33,8 +33,10 @@ class console_kernel_ingress
 
     void feed_input(std::u16string_view input)
     {
+        const auto original = input;
         while (!input.empty())
         {
+            const auto offset = original.size() - input.size();
             const auto result = parser_.parse(input);
             input.remove_prefix(result.consumed);
             if (result.id == vtparser::vt_message_id::continue_)
@@ -44,21 +46,26 @@ class console_kernel_ingress
 
             // The parser splits ground text into homogeneous ASCII / non-ASCII
             // blocks. Both are the same thing to the input queue, so consecutive
-            // blocks are merged back into one text event and the split never
-            // changes input_event granularity.
+            // blocks are merged into one text event. The merged run is contiguous
+            // in the current feed_input input, so keep only its offset/length and
+            // copy the characters once when the event is emitted.
             if (result.id == vtparser::vt_message_id::continue_text || result.id == vtparser::vt_message_id::text_ascii)
             {
-                pending_text_.append(result.message.payload.text);
+                if (pending_text_size_ == 0)
+                {
+                    pending_text_offset_ = offset;
+                }
+                pending_text_size_ += result.message.payload.text.size();
                 parser_.reset();
                 continue;
             }
 
-            flush_pending_text();
+            flush_pending_text(original);
             consume(result);
             parser_.reset();
         }
 
-        flush_pending_text();
+        flush_pending_text(original);
     }
 
     // 返回 true 表示本次请求已同步完成；false 表示已挂起，等待 pending_api()。
@@ -149,30 +156,28 @@ class console_kernel_ingress
     // Pushes the accumulated text blocks as one input event. feed_input merges
     // consecutive continue_text / text_ascii messages here so the parser's block
     // split never reaches the console input queue as extra event boundaries.
-    void flush_pending_text()
+    void flush_pending_text(std::u16string_view original)
     {
-        if (pending_text_.empty())
+        if (pending_text_size_ == 0)
         {
             return;
         }
 
-        consoleinput::input_event event{};
-        event.reset(consoleinput::input_event_type::text);
-        event.text() = utility::raw_u16string{std::u16string_view{pending_text_.data(), pending_text_.size()}};
-        context_.input().push(std::move(event));
-        pending_text_.clear();
+        context_.input().push(consoleinput::input_event{
+            utility::raw_u16string{original.substr(pending_text_offset_, pending_text_size_)}});
+        pending_text_offset_ = 0;
+        pending_text_size_ = 0;
     }
 
     [[nodiscard]] bool respond_terminal_query(const vtparser::vt_parse_result &result)
     {
-        consoleinput::input_event event{};
-        event.reset(consoleinput::input_event_type::text);
-        if (!vtstate::append_terminal_response(result.id, context_.state(), context_.screen(), event.text()))
+        utility::raw_u16string response;
+        if (!vtstate::append_terminal_response(result.id, context_.state(), context_.screen(), response))
         {
             return false;
         }
-        const auto size = event.text().size();
-        context_.input().push(std::move(event));
+        const auto size = response.size();
+        context_.input().push(consoleinput::input_event{std::move(response)});
         LOG2("terminal response id=%d size=%zu", static_cast<int>(result.id), size);
         return true;
     }
@@ -345,10 +350,7 @@ class console_kernel_ingress
 
         if (is_terminal_response(result.id))
         {
-            consoleinput::input_event event{};
-            event.reset(consoleinput::input_event_type::text);
-            event.text() = result.raw_sequence;
-            input.push(std::move(event));
+            input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
             return;
         }
 
@@ -356,19 +358,13 @@ class console_kernel_ingress
         // 输出方向对同一个 id 另有含义（CHT / 无动作），由 apply 处理。
         if (result.id == vtparser::vt_message_id::focus_in)
         {
-            consoleinput::input_event event{};
-            event.reset(consoleinput::input_event_type::focus);
-            event.focus().focused = true;
-            input.push(std::move(event));
+            input.push(consoleinput::input_event{consoleinput::focus_event{.focused = true}});
             return;
         }
 
         if (result.id == vtparser::vt_message_id::focus_out)
         {
-            consoleinput::input_event event{};
-            event.reset(consoleinput::input_event_type::focus);
-            event.focus().focused = false;
-            input.push(std::move(event));
+            input.push(consoleinput::input_event{consoleinput::focus_event{.focused = false}});
             return;
         }
 
@@ -378,10 +374,7 @@ class console_kernel_ingress
         {
             if ((state.input_mode & 0x0200) != 0)
             {
-                consoleinput::input_event event{};
-                event.reset(consoleinput::input_event_type::text);
-                event.text() = utility::raw_u16string{result.raw_sequence};
-                input.push(std::move(event));
+                input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
                 return;
             }
 
@@ -407,10 +400,7 @@ class console_kernel_ingress
             result.id == vtparser::vt_message_id::cursor_horiz_absolute)
         {
             assert(!result.raw_sequence.empty());
-            consoleinput::input_event event{};
-            event.reset(consoleinput::input_event_type::text);
-            event.text() = utility::raw_u16string{result.raw_sequence};
-            input.push(std::move(event));
+            input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
             return;
         }
 
@@ -429,10 +419,7 @@ class console_kernel_ingress
                 }
                 return;
             }
-            consoleinput::input_event event;
-            event.reset(consoleinput::input_event_type::mouse);
-            event.mouse() = *mouse;
-            input.push(std::move(event));
+            input.push(consoleinput::input_event{*mouse});
             return;
         }
 
@@ -560,10 +547,7 @@ class console_kernel_ingress
         // text message reaching here is a complete run on its own.
         if (result.id == vtparser::vt_message_id::continue_text || result.id == vtparser::vt_message_id::text_ascii)
         {
-            consoleinput::input_event event{};
-            event.reset(consoleinput::input_event_type::text);
-            event.text() = utility::raw_u16string{result.message.payload.text};
-            input.push(std::move(event));
+            input.push(consoleinput::input_event{utility::raw_u16string{result.message.payload.text}});
             return;
         }
 
@@ -571,10 +555,7 @@ class console_kernel_ingress
         // 输出方向（write_raw）才调用 apply_image 为它们占位。
         if (result.id == vtparser::vt_message_id::apc_sequence || result.id == vtparser::vt_message_id::dcs_sequence)
         {
-            consoleinput::input_event event{};
-            event.reset(consoleinput::input_event_type::text);
-            event.text() = utility::raw_u16string{result.raw_sequence};
-            input.push(std::move(event));
+            input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
             return;
         }
 
@@ -583,10 +564,7 @@ class console_kernel_ingress
         // 而不是交给 apply() 静默丢弃。
         if (!result.raw_sequence.empty())
         {
-            consoleinput::input_event event{};
-            event.reset(consoleinput::input_event_type::text);
-            event.text() = utility::raw_u16string{result.raw_sequence};
-            input.push(std::move(event));
+            input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
             return;
         }
 
@@ -599,7 +577,8 @@ class console_kernel_ingress
     vtparser::vt_parser parser_;
     vtstate::state_applier applier_;
     utility::raw_u16string text_;
-    utility::raw_u16string pending_text_;
+    std::size_t pending_text_offset_{};
+    std::size_t pending_text_size_{};
 };
 
 } // namespace corehost::console

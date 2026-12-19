@@ -121,6 +121,11 @@ struct row_block
 
 static_assert(sizeof(row_state) == 8);
 
+[[nodiscard]] inline char16_t row_primary_char(const row_block &row, std::size_t x) noexcept
+{
+    return x < row.cells.size() ? row.cells[x].primary() : char16_t{};
+}
+
 // Page rows are independently owned row blocks in a bizwen::deque. This keeps
 // a row contiguous for span/CHAR_INFO projection while allowing O(1) row moves
 // into history without copying 16B cells.
@@ -973,6 +978,12 @@ inline std::optional<std::int32_t> screen_buffer::command_exit_code(std::size_t 
     return code == no_command_exit_code ? std::nullopt : std::optional<std::int32_t>{code};
 }
 
+[[nodiscard]] inline std::uint32_t legacy_ansi_index(std::uint16_t bgri) noexcept
+{
+    return static_cast<std::uint32_t>((bgri & 0x04 ? 1u : 0u) | (bgri & 0x02 ? 2u : 0u) | (bgri & 0x01 ? 4u : 0u) |
+                                      (bgri & 0x08 ? 8u : 0u));
+}
+
 inline cell_style screen_buffer::style_for_legacy(std::uint16_t attributes)
 {
     if (attributes == 0x0007)
@@ -994,13 +1005,10 @@ inline cell_style screen_buffer::style_for_legacy(std::uint16_t attributes)
     {
         value.attributes |= text_style_attribute_bit(text_style_attribute::negative);
     }
-    const auto to_indexed = [](std::uint16_t bgri) noexcept {
-        return static_cast<std::uint32_t>((bgri & 0x04 ? 1u : 0u) | (bgri & 0x02 ? 2u : 0u) | (bgri & 0x01 ? 4u : 0u) |
-                                          (bgri & 0x08 ? 8u : 0u));
-    };
-    value.foreground = color{color_kind::indexed, to_indexed(attributes & 0x0F)};
-    value.background =
-        ((attributes >> 4) & 0x0F) == 0 ? color{} : color{color_kind::indexed, to_indexed((attributes >> 4) & 0x0F)};
+    value.foreground = color{color_kind::indexed, legacy_ansi_index(attributes & 0x0F)};
+    value.background = ((attributes >> 4) & 0x0F) == 0
+                           ? color{}
+                           : color{color_kind::indexed, legacy_ansi_index((attributes >> 4) & 0x0F)};
     return styles_.intern(value);
 }
 
@@ -2664,14 +2672,13 @@ inline void screen_buffer::resize(interop::cell_extent size, cell_style fill_sty
     assert(width != 0 && height != 0);
     LOG2("screen resize begin old=%zux%zu new=%zux%zu history=%zu cursor=%d,%d", width_, height_, width, height,
          history_.size(), cursor_.x, cursor_.y);
-    const auto begin_char_at = [](const row_block &row, std::size_t x) {
-        return x < row.cells.size() ? row.cells[x].primary() : char16_t{};
-    };
+
     for (std::size_t index = 0; index < std::min<std::size_t>(history_.size(), 4); ++index)
     {
         const auto &row = history_[index];
-        LOG2("screen resize before[%zu]=%04x%04x%04x%04x used=%u", index, begin_char_at(row, 0), begin_char_at(row, 1),
-             begin_char_at(row, 2), begin_char_at(row, 3), static_cast<unsigned>(row.state.used_columns));
+        LOG2("screen resize before[%zu]=%04x%04x%04x%04x used=%u", index, row_primary_char(row, 0),
+             row_primary_char(row, 1), row_primary_char(row, 2), row_primary_char(row, 3),
+             static_cast<unsigned>(row.state.used_columns));
     }
 
     // Cached rows/template carry the old width. Keeping them across a resize
@@ -2750,9 +2757,6 @@ inline void screen_buffer::resize(interop::cell_extent size, cell_style fill_sty
     }
     LOG2("screen resize end new=%zux%zu history=%zu result_rows=%zu cursor=%d,%d", width_, height_, history_.size(),
          result.rows.size(), cursor_.x, cursor_.y);
-    const auto char_at = [](const row_block &row, std::size_t x) {
-        return x < row.cells.size() ? row.cells[x].primary() : char16_t{};
-    };
     if (!history_.empty() && height_ != 0)
     {
         const auto &history_last = history_.back();
@@ -2761,14 +2765,16 @@ inline void screen_buffer::resize(interop::cell_extent size, cell_style fill_sty
         const auto &active_last = main_.block(height_ - 1);
         LOG2("screen resize rows history_first=%04x%04x history_last=%04x%04x active_first=%04x%04x "
              "active_last=%04x%04x",
-             char_at(history_first, 0), char_at(history_first, 1), char_at(history_last, 0), char_at(history_last, 1),
-             char_at(active_first, 0), char_at(active_first, 1), char_at(active_last, 0), char_at(active_last, 1));
+             row_primary_char(history_first, 0), row_primary_char(history_first, 1), row_primary_char(history_last, 0),
+             row_primary_char(history_last, 1), row_primary_char(active_first, 0), row_primary_char(active_first, 1),
+             row_primary_char(active_last, 0), row_primary_char(active_last, 1));
         const auto history_probe = std::min<std::size_t>(history_.size(), 6);
         for (std::size_t index = 0; index < history_probe; ++index)
         {
             const auto &row = history_[index];
-            LOG2("screen resize history[%zu]=%04x%04x%04x%04x used=%u", index, char_at(row, 0), char_at(row, 1),
-                 char_at(row, 2), char_at(row, 3), static_cast<unsigned>(row.state.used_columns));
+            LOG2("screen resize history[%zu]=%04x%04x%04x%04x used=%u", index, row_primary_char(row, 0),
+                 row_primary_char(row, 1), row_primary_char(row, 2), row_primary_char(row, 3),
+                 static_cast<unsigned>(row.state.used_columns));
         }
     }
 }

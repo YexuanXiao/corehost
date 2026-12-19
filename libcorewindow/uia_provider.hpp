@@ -26,6 +26,17 @@
 namespace corehost::window
 {
 
+inline void lowercase_ascii(std::u16string &value)
+{
+    for (auto &character : value)
+    {
+        if (character >= u'A' && character <= u'Z')
+        {
+            character = static_cast<char16_t>(character - u'A' + u'a');
+        }
+    }
+}
+
 struct __declspec(uuid("7f3c2f87-2d4d-4a64-9c73-8b0c3a0f6c11")) IUiaEvents : IUnknown
 {
     virtual HRESULT STDMETHODCALLTYPE NotifyTextChanged() = 0;
@@ -292,17 +303,8 @@ inline HRESULT uia_text_range::FindText(BSTR text, BOOL backward, BOOL ignore_ca
     auto search = needle;
     if (ignore_case)
     {
-        auto lower = [](std::u16string &value) {
-            for (auto &character : value)
-            {
-                if (character >= u'A' && character <= u'Z')
-                {
-                    character = static_cast<char16_t>(character - u'A' + u'a');
-                }
-            }
-        };
-        lower(haystack);
-        lower(search);
+        lowercase_ascii(haystack);
+        lowercase_ascii(search);
     }
     const auto found = backward ? haystack.rfind(search) : haystack.find(search);
     if (found == std::u16string::npos)

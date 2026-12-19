@@ -21,13 +21,17 @@ class window_uia_root_state
     using create_fn = IRawElementProviderSimple *(*)(void *);
 
     template <typename Factory>
+    static IRawElementProviderSimple *invoke_factory(void *context) noexcept
+    {
+        return static_cast<Factory *>(context)->create();
+    }
+
+    template <typename Factory>
     void set_factory(Factory &factory) noexcept
     {
         std::unique_lock lock{lock_};
         factory_context_ = &factory;
-        factory_ = [](void *context) -> IRawElementProviderSimple * {
-            return static_cast<Factory *>(context)->create();
-        };
+        factory_ = &window_uia_root_state::invoke_factory<Factory>;
     }
 
     void disable() noexcept
