@@ -78,6 +78,11 @@ class renderer_view
         return alternate_active_;
     }
 
+    [[nodiscard]] bool screen_reversed() const noexcept
+    {
+        return screen_reversed_;
+    }
+
     [[nodiscard]] UINT dpi() const noexcept
     {
         return dpi_;
@@ -237,6 +242,7 @@ class renderer_view
     // screen_.alternate_active() here would require switching the mirror page
     // and auditing its history/scroll behavior.
     bool alternate_active_{};
+    bool screen_reversed_{};
     UINT dpi_{};
     std::uint64_t history_appended_total_{};
     std::uint64_t history_trimmed_total_{};
@@ -275,6 +281,14 @@ class renderer_view
 
     const bool alternate_changed = alternate_active_ != source.alternate_active();
     if (alternate_changed)
+    {
+        full = true;
+    }
+    const bool screen_reversed =
+        source_state.private_mode_enabled(console::private_mode::screen_reversed);
+    const bool screen_reversed_changed = screen_reversed_ != screen_reversed;
+    screen_reversed_ = screen_reversed;
+    if (screen_reversed_changed)
     {
         full = true;
     }
@@ -339,7 +353,7 @@ class renderer_view
 
     dirty_virtual_rows_.clear();
     dirty_virtual_full_ = dimensions_changed || history_rebuilt_this_sync_ || input.virtual_full || alternate_changed ||
-                          (input.force_full && input.scrolled_rows == 0);
+                          screen_reversed_changed || (input.force_full && input.scrolled_rows == 0);
     if (!dirty_virtual_full_)
     {
         // Output scrolling moves screen rows into history without changing

@@ -37,6 +37,19 @@ namespace corehost::window
            !text_blink_on;
 }
 
+// DECSCNM toggles the effective reverse-video bit for every cell without
+// modifying the underlying screen data. SGR 7 remains a per-cell bit.
+[[nodiscard]] inline screen::text_style renderer_style(const screen::text_style &style, bool screen_reversed) noexcept
+{
+    if (!screen_reversed)
+    {
+        return style;
+    }
+    auto effective = style;
+    effective.attributes ^= screen::text_style_attribute_bit(screen::text_style_attribute::negative);
+    return effective;
+}
+
 [[nodiscard]] inline interop::render text_style_alpha(const config::corehost_config &config,
                                                       const config::color_scheme &scheme,
                                                       const screen::text_style &style) noexcept
