@@ -846,7 +846,7 @@ ConPTY 模式：
 - 性能：
   - 模式密集输入、长参数序列、慢终端背压、大屏幕输出。
 - 回归：
-  - 现有 84 个测试全部通过，并新增上述覆盖。
+  - 现有 85 个测试全部通过，并新增上述覆盖。
 
 ## 15. 文件/模块影响概览
 
@@ -876,12 +876,13 @@ ConPTY 模式：
 - 主机 VT 鼠标输出已接入共享 codec：1000/1002/1003 跟踪过滤、1005/1006/默认 X10 编码、水平滚轮、1002/1003 去重、1007 备用屏幕滚轮转换，以及 Shift/选区退让；非 VT 输入严格由 `ENABLE_MOUSE_INPUT` 控制。
 - 主机 VT 键盘输出已接入共享 codec：模式 1/2/8/67/9001；窗口事件携带 key down/key repeat/repeat count，并转发 WM_KEYUP/SYSKEYUP。模式 8 抑制重复；模式 67 采用 conhost 语义（设置=BS、复位=DEL、Ctrl 反转）；模式 9001 生成完整 Win32 输入序列。模式 66 按决定不支持应用键盘编码。
 - ConPTY VT 输入模式下普通终端键序列原样透传；Win32 输入序列经同一键盘 codec 按本地 9001 和其他模式重新编码。
+- 模式 2 已实现 ANSI/VT52 输出解析器语法切换、VT52 动作/识别序列、DECANM 字符集软复位，以及 ConPTY 的 VT52 序列透传。`console_kernel_ingress` 拆分为独立的输入/输出 parser 和 raw buffer：终端输入保持 ANSI，应用原始输出随 DECANM 切换。
 
 尚未完成：
 
 - 设计中的 `vt_output_processor<Surface>` 与 `private_mode_engine<Surface>` 尚未合并为独立单类型；当前两条 parser/apply 路径仍存在，公共查询逻辑已共享。
 - 完整屏幕 raw VT relay 和 terminal shadow 尚未实现；已识别的屏幕/光标位置输出仍由最终状态序列化器生成。
-- 模式 2 的 ANSI/VT52 解析器语法切换和字符集软复位；模式 66 的应用键盘编码按当前决定不支持。ConPTY 输入解析按 conhost 当前状态机只处理 SGR，默认 X10/UTF-8 不本地解析。
+- 模式 66 的应用键盘编码按当前决定不支持。ConPTY 输入解析按 conhost 当前状态机只处理 SGR，默认 X10/UTF-8 不本地解析。
 - 模式 5、6、64、69、80、117、2026 的剩余本地语义、Sixel 终端输出和独立 Win32 screen buffer API。
 
 ## 17. 结论
