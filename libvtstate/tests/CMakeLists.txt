@@ -56,3 +56,10 @@ add_executable(test_erase_color
 target_link_libraries(test_erase_color PRIVATE libvtstate)
 add_test(NAME VtState.EraseColor COMMAND test_erase_color)
 set_tests_properties(VtState.EraseColor PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_sixel_display
+    test_sixel_display.cpp
+)
+target_link_libraries(test_sixel_display PRIVATE libvtstate)
+add_test(NAME VtState.SixelDisplay COMMAND test_sixel_display)
+set_tests_properties(VtState.SixelDisplay PROPERTIES LABELS "vtstate" TIMEOUT 30)

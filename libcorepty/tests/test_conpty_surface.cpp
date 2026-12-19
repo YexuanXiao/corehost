@@ -101,6 +101,17 @@ int main()
         parser.set_ansi_mode(true);
         parser.reset();
 
+        const auto sixel = parser.parse(u"\x1bPq#0;2;100;100;100#0!2~\x1b\\");
+        if (sixel.id != corehost::vtparser::vt_message_id::dcs_sequence)
+        {
+            std::fprintf(stderr, "Sixel DCS did not parse\n");
+            ::CloseHandle(write_pipe);
+            ::CloseHandle(read_pipe);
+            return EXIT_FAILURE;
+        }
+        surface.forward_application_vt(sixel);
+        parser.reset();
+
         constexpr std::u16string_view modes[]{
             u"\x1b[?1000h", u"\x1b[?25l", u"\x1b[?1049h", u"\x1b[?7l", u"\x1b[?1004l",
             u"\x1b[?9001l", u"\x1b[?1004;9001l", u"\x1b[?47h", u"\x1b[?2026h", u"\x1b[?25h",
@@ -186,6 +197,7 @@ int main()
         "\x1b" "A",
         "\x1bY #",
         "\x1b" "Z",
+        "\x1bPq#0;2;100;100;100#0!2~\x1b\\",
         "\x1b[?1000h",
         "\x1b[?25l",
         "\x1b[?1049h",

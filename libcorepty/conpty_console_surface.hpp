@@ -98,6 +98,8 @@ class conpty_console_surface
         case vtparser::vt_message_id::set_cursor_shape:
         case vtparser::vt_message_id::soft_reset:
         case vtparser::vt_message_id::full_reset:
+        case vtparser::vt_message_id::dcs_sequence:
+        case vtparser::vt_message_id::apc_sequence:
             return true;
         default:
             return false;

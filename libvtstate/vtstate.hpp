@@ -72,6 +72,7 @@ class state_applier
         screen::image_fragment fragment{};
         std::size_t columns = 1;
         std::size_t rows = 1;
+        bool sixel_image = false;
 
         if (const auto kitty = vtparser::parse_kitty_graphics(raw_sequence); kitty.has_value() && kitty->image_id != 0)
         {
@@ -84,6 +85,12 @@ class state_applier
         }
         else if (const auto sixel = vtparser::parse_sixel(raw_sequence); sixel.has_value())
         {
+            sixel_image = true;
+            if (!state.private_mode_enabled(console::private_mode::sixel_display) &&
+                (buffer.cursor_x() >= buffer.width() || buffer.cursor_y() > state.scroll_bottom()))
+            {
+                return false;
+            }
             auto decoded = uisixel::decode(sixel->data);
             LOG2("sixel parsed w=%u h=%u decoded=%d", sixel->width, sixel->height, decoded.valid() ? 1 : 0);
             const auto image_id = state.next_sixel_image_id++;
@@ -108,8 +115,62 @@ class state_applier
         }
 
         const auto fragment_id = buffer.images().intern(fragment);
-        const auto start_x = buffer.cursor_x();
-        const auto start_y = buffer.cursor_y();
+        const auto original_x = buffer.cursor_x();
+        const auto original_y = buffer.cursor_y();
+        auto start_x = original_x;
+        auto start_y = original_y;
+        std::size_t cursor_x = std::min<std::size_t>(start_x + columns, buffer.width() - 1);
+        std::size_t cursor_y = std::min<std::size_t>(start_y + rows - 1, buffer.height() - 1);
+        bool move_cursor = true;
+
+        if (sixel_image)
+        {
+            if (state.private_mode_enabled(console::private_mode::sixel_display))
+            {
+                // Display mode: clamp the image to the page and start at the
+                // page origin. The text cursor is not moved.
+                start_x = 0;
+                start_y = 0;
+                columns = std::min<std::size_t>(columns, buffer.width());
+                rows = std::min<std::size_t>(rows, buffer.height());
+                move_cursor = false;
+            }
+            else
+            {
+                const auto top = static_cast<std::size_t>(state.scroll_top());
+                const auto bottom = static_cast<std::size_t>(state.scroll_bottom());
+                if (start_x >= buffer.width() || start_y > bottom)
+                {
+                    return false;
+                }
+                columns = std::min(columns, buffer.width() - start_x);
+                if (rows > 0 && start_y + rows > bottom + 1)
+                {
+                    const auto margin_height = bottom - top + 1;
+                    const auto scroll = std::min(rows - (bottom + 1 - start_y), margin_height);
+                    if (scroll != 0)
+                    {
+                        buffer.scroll_region_up(
+                            interop::make_cell_rect(0, interop::to_row_count(top), buffer.width(),
+                                                    interop::to_row_count(margin_height)),
+                            scroll, erase_style(buffer, state));
+                        const auto available_space = start_y > top ? start_y - top : 0;
+                        start_y -= std::min(scroll, available_space);
+                    }
+                }
+                if (start_y < buffer.height())
+                {
+                    rows = std::min(rows, bottom + 1 - start_y);
+                }
+                cursor_x = original_x;
+                cursor_y = std::min(start_y + rows - 1, bottom);
+            }
+        }
+
+        if (start_x >= buffer.width() || start_y >= buffer.height() || columns == 0 || rows == 0)
+        {
+            return false;
+        }
         for (std::size_t row = 0; row < rows; ++row)
         {
             for (std::size_t column = 0; column < columns; ++column)
@@ -118,10 +179,12 @@ class state_applier
                                          screen::cell_width::narrow);
             }
         }
-        LOG2("sixel wrote x=%zu y=%zu cols=%zu rows=%zu image_table=%zu", start_x, start_y, columns, rows,
-             buffer.images().size());
-        buffer.set_cursor_position(std::min<std::size_t>(start_x + columns, buffer.width() - 1),
-                                   std::min<std::size_t>(start_y + rows - 1, buffer.height() - 1));
+        LOG2("image wrote x=%zu y=%zu cols=%zu rows=%zu image_table=%zu sixel=%d", start_x, start_y, columns,
+             rows, buffer.images().size(), sixel_image ? 1 : 0);
+        if (move_cursor)
+        {
+            buffer.set_cursor_position(cursor_x, cursor_y);
+        }
         return true;
     }
     void apply_text(const vtparser::vt_message &message, screen::screen_buffer &buffer, console::console_state &state,
