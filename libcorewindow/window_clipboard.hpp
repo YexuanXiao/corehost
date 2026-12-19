@@ -34,7 +34,7 @@ class window_clipboard
         return board.write_text(text);
     }
 
-    [[nodiscard]] std::optional<std::u16string> read_text(HWND owner, std::size_t cells, bool bracketed) const
+    [[nodiscard]] std::optional<std::u16string> read_text(HWND owner, std::size_t cells) const
     {
         if (!clipboard_read_allowed(config_))
         {
@@ -54,32 +54,36 @@ class window_clipboard
             return std::nullopt;
         }
 
+        return std::u16string{view};
+    }
+
+    // Applies the paste-stream transformation. bracketed must already combine
+    // VT input and mode 2004; the user cli config can still disable wrapping.
+    [[nodiscard]] std::u16string format_paste(std::u16string_view text, bool bracketed, bool vt_input) const
+    {
         const bool wrap = bracketed && config_.clipboard.bracketed_paste;
         std::u16string result;
-        result.reserve(view.size() + (wrap ? 12 : 0));
+        result.reserve(text.size() + (wrap ? 12 : 0));
         if (wrap)
         {
             result.append(u"\x1b[200~");
         }
 
-        bool previous_was_cr = false;
-        for (const auto value : view)
+        for (std::size_t i = 0; i != text.size(); ++i)
         {
-            auto character = value;
+            auto character = text[i];
             if (wrap && character == u'\x1b')
             {
                 continue;
             }
-            if (character == u'\n')
+            if (character == u'\n' && i != 0 && text[i - 1] == u'\r')
             {
-                if (previous_was_cr)
-                {
-                    previous_was_cr = false;
-                    continue;
-                }
+                continue;
+            }
+            if (vt_input && character == u'\n')
+            {
                 character = u'\r';
             }
-            previous_was_cr = character == u'\r';
             result.push_back(character);
         }
 

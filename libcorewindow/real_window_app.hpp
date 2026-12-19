@@ -1417,15 +1417,18 @@ class real_window_app
     // 锁外：读剪贴板。OpenClipboard 会因其它进程占用而阻塞任意长，不能在锁内。
     [[nodiscard]] std::optional<std::u16string> read_clipboard()
     {
-        return clipboard_.read_text(window_.handle(), context_.screen().width() * context_.screen().height(), false);
+        return clipboard_.read_text(window_.handle(), context_.screen().width() * context_.screen().height());
     }
 
     // 锁内：剪贴板文本不是键盘事件，按 text 一次入队；console reader 在队列
     // 边界展开成 key records，避免逐字符 push 和重复唤醒。
     void apply_clipboard_text(const std::u16string &text)
     {
+        const bool vt_input = (context_.state().input_mode & 0x0200) != 0;
+        const bool bracketed =
+            vt_input && context_.state().private_mode_enabled(console::private_mode::bracketed_paste);
         selection_.clear(context_, window_.handle());
-        push_text_input(text);
+        push_text_input(clipboard_.format_paste(text, bracketed, vt_input));
     }
 
     // 渲染线程调用：持控制台锁把最新状态增量同步进渲染器自己的镜像。
