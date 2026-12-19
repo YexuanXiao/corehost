@@ -846,7 +846,7 @@ ConPTY 模式：
 - 性能：
   - 模式密集输入、长参数序列、慢终端背压、大屏幕输出。
 - 回归：
-  - 现有 90 个测试全部通过，并新增上述覆盖。
+  - 现有 91 个测试全部通过，并新增上述覆盖。
 
 ## 15. 文件/模块影响概览
 
@@ -883,6 +883,7 @@ ConPTY 模式：
 - 模式 6 与 69 已实现：左右滚动边距和 DECSLRM；原点相对光标定位与边距约束；ICH/DCH/IL/DL/SU/SD、换行、索引和文本换行按水平边距裁剪；DECSET 69、DECSTR、RIS 清除边距并复位行显示方向；ConPTY 透传 DECSET 69 和 DECSLRM。
 - 输出侧已合并到 `vt_output_processor<Surface>`：parser 为每个结果提供无损 `raw_output`；console API VTP 与 kernel 原始输出统一执行 flush、本地 apply、raw 转发和 shadow 吸收。ConPTY 转发全部应用 VT（文本、控制序列、查询、模式、图像和未知序列），LF 按 `DISABLE_NEWLINE_AUTO_RETURN` 做 conhost CRLF 翻译；terminal shadow 吸收已建模输出，未建模序列强制下一次 API 屏幕输出整屏显式重绘。
 - `private_mode_engine<Surface>` 已由 `vt_output_processor` 持有，统一处理 private mode set/reset/query 和 console API 模式同步；console API 与 ingress 共用同一个 session 级 output processor。
+- 验证覆盖：32 个存储参数按顺序执行且第 33 个参数被忽略；慢终端下 raw VT 写阻塞、第二次输出等待而非排队，且最终字节顺序正确。
 
 尚未完成：
 
