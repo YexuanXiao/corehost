@@ -19,6 +19,9 @@ enum class private_mode_query_kind : std::uint8_t
     permanent,
     // State owned by another subsystem (for example the alternate buffer).
     derived,
+    // Set/reset perform an action but have no persistent mode state; DECRQM
+    // reports 0.
+    action,
 };
 
 struct private_mode_definition
@@ -48,6 +51,8 @@ inline constexpr std::array<private_mode_definition, private_mode_count> private
      true},
     {dec_private_mode::allow_deccolm, private_mode::allow_deccolm, private_mode_query_kind::temporary, false, false,
      true},
+    {dec_private_mode::alternate_screen_no_save, private_mode::alternate_screen_no_save,
+     private_mode_query_kind::derived, false, false, false},
     {dec_private_mode::page_cursor_coupling, private_mode::page_cursor_coupling, private_mode_query_kind::temporary,
      true, false, true},
     {dec_private_mode::keypad_application, private_mode::keypad_application, private_mode_query_kind::temporary, false,
@@ -73,6 +78,9 @@ inline constexpr std::array<private_mode_definition, private_mode_count> private
      false, true},
     {dec_private_mode::alternate_scroll, private_mode::alternate_scroll, private_mode_query_kind::temporary, true,
      false, true},
+    {dec_private_mode::alternate_screen_clear, private_mode::alternate_screen_clear,
+     private_mode_query_kind::derived, false, false, false},
+    {dec_private_mode::save_cursor, private_mode::save_cursor, private_mode_query_kind::action, false, false, false},
     {dec_private_mode::alternate_screen, private_mode::alternate_screen, private_mode_query_kind::derived, false, false,
      true},
     {dec_private_mode::bracketed_paste, private_mode::bracketed_paste, private_mode_query_kind::temporary, false, false,
@@ -108,6 +116,8 @@ inline constexpr std::array<private_mode_definition, private_mode_count> private
         return private_mode::cursor_visible;
     case dec_private_mode::allow_deccolm:
         return private_mode::allow_deccolm;
+    case dec_private_mode::alternate_screen_no_save:
+        return private_mode::alternate_screen_no_save;
     case dec_private_mode::page_cursor_coupling:
         return private_mode::page_cursor_coupling;
     case dec_private_mode::keypad_application:
@@ -134,6 +144,10 @@ inline constexpr std::array<private_mode_definition, private_mode_count> private
         return private_mode::mouse_encoding_sgr;
     case dec_private_mode::alternate_scroll:
         return private_mode::alternate_scroll;
+    case dec_private_mode::alternate_screen_clear:
+        return private_mode::alternate_screen_clear;
+    case dec_private_mode::save_cursor:
+        return private_mode::save_cursor;
     case dec_private_mode::alternate_screen:
         return private_mode::alternate_screen;
     case dec_private_mode::bracketed_paste:
@@ -217,6 +231,8 @@ enum class mouse_encoding_mode : std::uint8_t
 //   - 7   output_mode ENABLE_WRAP_AT_EOL_OUTPUT
 //   - 12  cursor.blinking
 //   - 25  cursor.visible
+//   - 47/1047 screen_buffer::alternate_active() (derived, no cursor save)
+//   - 1048 action-only (DECSC/DECRC)
 //   - 1049 screen_buffer::alternate_active()
 //   - 2027 session text measurement configuration
 class private_mode_state
@@ -277,6 +293,9 @@ class private_mode_state
         case private_mode::auto_wrap:
         case private_mode::cursor_blinking:
         case private_mode::cursor_visible:
+        case private_mode::alternate_screen_no_save:
+        case private_mode::alternate_screen_clear:
+        case private_mode::save_cursor:
         case private_mode::alternate_screen:
         case private_mode::text_measurement:
             assert(false);
@@ -342,6 +361,9 @@ class private_mode_state
         case private_mode::auto_wrap:
         case private_mode::cursor_blinking:
         case private_mode::cursor_visible:
+        case private_mode::alternate_screen_no_save:
+        case private_mode::alternate_screen_clear:
+        case private_mode::save_cursor:
         case private_mode::alternate_screen:
         case private_mode::text_measurement:
             assert(false);

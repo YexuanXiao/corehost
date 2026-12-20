@@ -69,17 +69,25 @@ template <typename String>
         unsigned status = 0;
         if (mode != console::private_mode::invalid)
         {
-            if (mode == console::private_mode::alternate_screen)
+            const auto &definition = console::private_mode_definition_for(mode);
+            switch (definition.query)
             {
-                status = screen.alternate_active() ? 1 : 2;
-            }
-            else if (mode == console::private_mode::text_measurement)
-            {
-                status = state.measurement == config::text_measurement::graphemes ? 3 : 4;
-            }
-            else
-            {
+            case console::private_mode_query_kind::temporary:
                 status = state.private_mode_enabled(mode) ? 1 : 2;
+                break;
+            case console::private_mode_query_kind::permanent:
+                assert(mode == console::private_mode::text_measurement);
+                status = state.measurement == config::text_measurement::graphemes ? 3 : 4;
+                break;
+            case console::private_mode_query_kind::derived:
+                assert(mode == console::private_mode::alternate_screen ||
+                       mode == console::private_mode::alternate_screen_no_save ||
+                       mode == console::private_mode::alternate_screen_clear);
+                status = screen.alternate_active() ? 1 : 2;
+                break;
+            case console::private_mode_query_kind::action:
+                status = 0;
+                break;
             }
         }
         vtserializer::append_private_mode_response(output, static_cast<unsigned>(number), status);

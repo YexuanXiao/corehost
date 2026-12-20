@@ -400,6 +400,18 @@ class state_applier
         }
     }
 
+    void apply_alternate_buffer_without_cursor(bool enabled, bool clear_on_exit, screen::screen_buffer &buffer)
+    {
+        if (enabled)
+        {
+            buffer.set_alternate(true, false);
+        }
+        else
+        {
+            buffer.set_alternate(false, clear_on_exit);
+        }
+    }
+
     void apply_cpr(const vtparser::vt_message &message, screen::screen_buffer &buffer,
                    console::console_state &state) noexcept
     {
@@ -607,6 +619,22 @@ class state_applier
                 if (payload.enabled)
                 {
                     reset_line_rendition_range(buffer, 0, buffer.height() - 1);
+                }
+                break;
+            case console::private_mode::alternate_screen_no_save:
+                apply_alternate_buffer_without_cursor(payload.enabled, false, buffer);
+                break;
+            case console::private_mode::alternate_screen_clear:
+                apply_alternate_buffer_without_cursor(payload.enabled, true, buffer);
+                break;
+            case console::private_mode::save_cursor:
+                if (payload.enabled)
+                {
+                    apply_save_cursor(buffer, state);
+                }
+                else
+                {
+                    apply_restore_cursor(buffer, state);
                 }
                 break;
             case console::private_mode::alternate_screen:

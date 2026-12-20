@@ -298,6 +298,9 @@ class console_state
             return cursor_.blinking;
         case private_mode::cursor_visible:
             return cursor_.visible;
+        case private_mode::alternate_screen_no_save:
+        case private_mode::alternate_screen_clear:
+        case private_mode::save_cursor:
         case private_mode::alternate_screen:
             assert(false);
             return false;
@@ -354,6 +357,9 @@ class console_state
             }
             cursor_.visible = enabled;
             return true;
+        case private_mode::alternate_screen_no_save:
+        case private_mode::alternate_screen_clear:
+        case private_mode::save_cursor:
         case private_mode::alternate_screen:
         case private_mode::text_measurement:
             return false;
@@ -387,9 +393,12 @@ class console_state
     {
         for (const auto &definition : private_mode_definitions)
         {
+            if (definition.query != private_mode_query_kind::temporary)
+            {
+                continue;
+            }
             const auto reset = ris ? definition.reset_on_ris : definition.reset_on_decstr;
-            if (!reset || definition.mode == private_mode::alternate_screen ||
-                definition.mode == private_mode::text_measurement)
+            if (!reset)
             {
                 continue;
             }

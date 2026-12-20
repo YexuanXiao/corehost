@@ -21,6 +21,7 @@ enum class private_mode : std::uint8_t
     cursor_blinking,
     cursor_visible,
     allow_deccolm,
+    alternate_screen_no_save,
     page_cursor_coupling,
     keypad_application,
     backarrow_application,
@@ -34,6 +35,8 @@ enum class private_mode : std::uint8_t
     mouse_encoding_utf8,
     mouse_encoding_sgr,
     alternate_scroll,
+    alternate_screen_clear,
+    save_cursor,
     alternate_screen,
     bracketed_paste,
     synchronized_output,
@@ -59,6 +62,7 @@ inline constexpr std::uint16_t auto_repeat = 8;                    // DECARM
 inline constexpr std::uint16_t cursor_blinking = 12;               // ATT610
 inline constexpr std::uint16_t cursor_visible = 25;                // DECTCEM
 inline constexpr std::uint16_t allow_deccolm = 40;                 // XTERM
+inline constexpr std::uint16_t alternate_screen_no_save = 47;       // alternate screen, no save
 inline constexpr std::uint16_t page_cursor_coupling = 64;          // DECPCCM
 inline constexpr std::uint16_t keypad_application = 66;            // DECNKM
 inline constexpr std::uint16_t backarrow_application = 67;         // DECBKM
@@ -72,6 +76,8 @@ inline constexpr std::uint16_t focus_events = 1004;                // focus even
 inline constexpr std::uint16_t mouse_encoding_utf8 = 1005;         // UTF-8 mouse
 inline constexpr std::uint16_t mouse_encoding_sgr = 1006;          // SGR mouse
 inline constexpr std::uint16_t alternate_scroll = 1007;            // alternate scroll
+inline constexpr std::uint16_t alternate_screen_clear = 1047;      // alternate screen, clear on exit
+inline constexpr std::uint16_t save_cursor = 1048;                 // DECSC/DECRC action
 inline constexpr std::uint16_t alternate_screen = 1049;            // alternate screen
 inline constexpr std::uint16_t bracketed_paste = 2004;             // bracketed paste
 inline constexpr std::uint16_t synchronized_output = 2026;         // synchronized output

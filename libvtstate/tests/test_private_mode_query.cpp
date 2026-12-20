@@ -109,7 +109,10 @@ int main()
     (void)state.set_private_mode(corehost::console::private_mode::mouse_tracking_button, true);
     check(query(u"\x1b[?1000$p") == u"\x1b[?1000;1$y", "enabled tracking mode reports 1");
 
-    check(query(u"\x1b[?47$p") == u"\x1b[?47;0$y", "unsupported conhost mode reports 0");
+    check(query(u"\x1b[?47$p") == u"\x1b[?47;2$y", "mode 47 reports the main screen");
+    check(query(u"\x1b[?1047$p") == u"\x1b[?1047;2$y", "mode 1047 reports the main screen");
+    check(query(u"\x1b[?1048$p") == u"\x1b[?1048;0$y", "mode 1048 action query reports 0");
+    check(query(u"\x1b[?9999$p") == u"\x1b[?9999;0$y", "unregistered mode reports 0");
     check(query(u"\x1b[?9001$p") == u"\x1b[?9001;2$y", "disabled Win32 input mode reports 2");
     (void)state.set_private_mode(corehost::console::private_mode::win32_input, true);
     check(query(u"\x1b[?9001$p") == u"\x1b[?9001;1$y", "enabled Win32 input mode reports 1");
@@ -129,8 +132,13 @@ int main()
     check(query(u"\x1b[?7$p") == u"\x1b[?7;2$y", "mode 7 query must reflect the output mode");
 
     buffer.set_alternate(true);
+    check(query(u"\x1b[?47$p") == u"\x1b[?47;1$y", "mode 47 reports the alternate screen");
+    check(query(u"\x1b[?1047$p") == u"\x1b[?1047;1$y", "mode 1047 reports the alternate screen");
+    check(query(u"\x1b[?1048$p") == u"\x1b[?1048;0$y", "mode 1048 remains an action query");
     check(query(u"\x1b[?1049$p") == u"\x1b[?1049;1$y", "alternate buffer query reports 1");
     buffer.set_alternate(false);
+    check(query(u"\x1b[?47$p") == u"\x1b[?47;2$y", "mode 47 returns to main screen");
+    check(query(u"\x1b[?1047$p") == u"\x1b[?1047;2$y", "mode 1047 returns to main screen");
     check(query(u"\x1b[?1049$p") == u"\x1b[?1049;2$y", "main buffer query reports 2");
 
     corehost::screen::screen_buffer reset_buffer{interop::cell_extent{10, 5}};

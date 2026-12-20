@@ -50,6 +50,13 @@ target_link_libraries(test_private_mode_query PRIVATE libvtstate)
 add_test(NAME VtState.PrivateModeQuery COMMAND test_private_mode_query)
 set_tests_properties(VtState.PrivateModeQuery PROPERTIES LABELS "vtstate" TIMEOUT 30)
 
+add_executable(test_alternate_screen_modes
+    test_alternate_screen_modes.cpp
+)
+target_link_libraries(test_alternate_screen_modes PRIVATE libvtstate)
+add_test(NAME VtState.AlternateScreenModes COMMAND test_alternate_screen_modes)
+set_tests_properties(VtState.AlternateScreenModes PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
 add_executable(test_erase_color
     test_erase_color.cpp
 )

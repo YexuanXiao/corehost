@@ -4,7 +4,7 @@
 
 记录日期：2026-12-20。
 
-验证基线：Release 构建通过；完整测试 91/91 通过；check-spelling 检查 259 个非测试 C++ 文件。
+验证基线：Release 构建通过；完整测试 92/92 通过；check-spelling 检查 260 个非测试 C++ 文件。
 
 ## 0. 状态说明
 
@@ -12,23 +12,24 @@
 |---|---|
 | 完整 | 主机模式本地语义、状态、查询、默认值和复位已按 0005 实现；ConPTY 模式本地状态更新、原始 VT 转发和查询转发已实现。 |
 | 状态/查询保留 | 模式状态和 DECRQM 行为已实现，但 0005/0006 已明确决定不实现额外的本地效果。 |
-| 按 conhost 不支持处理 | conhost 不支持的模式；主机模式忽略并返回查询 `0`，ConPTY 模式仍原样转发原始 VT，查询由终端回答。 |
+| 按 conhost 不支持处理 | conhost 不支持且 corehost 未扩展实现的模式；主机模式忽略并返回查询 `0`，ConPTY 模式仍原样转发原始 VT，查询由终端回答。 |
 
 以下约定适用于“逐模式状态”中的所有 ConPTY 条目：
 
 - 除备注另有说明外，ConPTY 模式都会在本地更新模式状态，并把应用写入的原始 `CSI ? Pm h/l` 序列原样转发给终端。
 - ConPTY 模式下的查询原样转发给终端，由终端回答；corehost 不生成 DECRPM。
 - 主机模式下的查询由 corehost 本地生成 DECRPM。
-- conhost 不支持的模式和未知模式不产生本地效果；查询返回 `0`。ConPTY 仍原样转发序列和查询。
+- 未登记或未本地实现的模式和未知模式不产生本地效果；查询返回 `0`。ConPTY 仍原样转发序列和查询。47/1047/1048 是明确的 corehost 扩展，不在此列。
 
 ## 1. 总体结论
 
-当前实现与 0005 的 2.34 状态一致：
+当前实现与 0005 的 2.34/2.35 状态一致：
 
-- 模式目录包含 28 个已登记模式，统一由模式目录、parser、状态和 `private_mode_engine` 处理。
+- 模式目录包含 31 个已登记模式，统一由模式目录、parser、状态和 `private_mode_engine` 处理。
 - `CSI ? Pm h/l` 最多保存并执行 32 个参数；查询只使用第一个参数；超出上限的参数不执行。
 - 所有已登记模式的设置/复位参数按顺序执行；多参数中的非首参数不会被丢弃。
 - 主机模式与 ConPTY 模式共享同一套模式状态和本地语义，通过编译期 Surface 区分查询回答、终端转发和 API 同步。
+- 模式 47/1047/1048 是显式 corehost 扩展：按 xterm 语义实现，不与 conhost 的“不支持”行为对齐；详见 3.1 和 0005 的 2.35。
 - 当前没有未记录的功能性对齐缺口。剩余限制见第 3.2 节和第 6 节，均为已做出的实现决定。
 - 独立 Win32 screen buffer API 不实现完整的 `CreateConsoleScreenBuffer`；当前保持单 buffer 模型。
 
@@ -38,11 +39,12 @@
 
 - 支持 DECSET/DECRST 通用形式 `CSI ? Pm h`、`CSI ? Pm l`。
 - 支持 DECRQM 查询 `CSI ? Pm $ p`，响应为 `CSI ? Pm ; Ps $ y`。
-- 临时模式返回 `1`/`2`；模式 2027 根据会话文本测量配置返回 `3`/`4`；目录外模式返回 `0`。
+- 临时模式返回 `1`/`2`；派生模式 47/1047/1049 按当前备用屏幕返回 `1`/`2`；动作模式 1048 返回 `0`；模式 2027 根据会话文本测量配置返回 `3`/`4`；目录外模式返回 `0`。
 - 支持多参数命令，最多处理前 32 个参数。
 - 复位结果由目录元数据驱动：
   - DECSTR 只复位标记为 DECSTR 复位的模式；不退出备用屏幕，也不改变 1004/9001。
-  - RIS 恢复模式初始状态；模式 1049 返回主屏幕并处理保存槽；1004/9001 按 2.2 重新声明。
+  - RIS 恢复模式初始状态；模式 47/1047/1049 切回主屏幕；1049 还处理保存槽；1004/9001 按 2.2 重新声明。
+  - 派生/动作模式 47/1047/1048 不由通用复位循环写模式位；1048 的保存槽语义保持独立。
   - 光标可见性、自动换行、鼠标跟踪/编码、边距、原点等 canonical 状态按目录复位。
 - 跨资源状态的复位通过 canonical owner 的操作完成，不维护重复模式位。
 - 模式 2027 是永久状态，不保存独立模式位；设置/复位不改变测量配置，查询从会话配置派生。
@@ -96,6 +98,7 @@ ConPTY 输入：
 - 模式 117：擦除和空白填充使用 DECECM 选择的属性/颜色规则。
 - 模式 80：Sixel 显示模式两种放置/滚动规则；已保留 Sixel 解析、解码、存储和窗口渲染能力。
 - 模式 1049：备用屏幕切换、光标保存/恢复和主/备用保存槽处理。
+- 模式 47/1047/1048（corehost 扩展）：47 切换备用屏幕且不清空、不保存光标；1047 切换备用屏幕并在退出时清空、不保存光标；1048 执行 DECSC/DECRC；47/1047 查询当前备用屏幕状态，1048 查询返回 `0`。
 - 模式 3/40：DECCOLM 许可、80/132 列切换、清屏、光标归位、原点和边距复位。
 - ConPTY 原样转发所有应用 VT，包括文本、控制序列、模式、查询、图像和未知序列；不再使用固定模式白名单。
 - ConPTY terminal shadow 吸收已完全建模的本地输出增量；未建模或未知序列标记为 unknown，使下一次 API 屏幕输出强制整屏显式重绘。
@@ -130,6 +133,7 @@ ConPTY 输入：
 | 12 | ATT610 | 光标闪烁状态写入 `cursor_state.blinking`；渲染时序读取该状态。 | 查询/复位与其他临时模式一致。 |
 | 25 | DECTCEM | 光标可见性状态；光标 API 变化同步到终端。 | 主机渲染和 ConPTY 输出共用 canonical 状态。 |
 | 40 | XTERM allow DECCOLM | 只控制模式 3 是否允许切换列模式；本身不改变屏幕状态。 | 默认关闭，DECSTR/RIS 复位。 |
+| 47 | 切换备用屏幕（不保存光标） | 设置切到备用屏幕，复位切回主屏幕；不保存/恢复光标；进入和退出都不清空备用屏幕。 | corehost 扩展；查询按当前备用屏幕返回 1/2。 |
 | 67 | DECBKM | 键盘 codec 处理 BS/DEL、Ctrl 反转和 Alt 前缀。 | 采用 conhost 语义：设置=BS，复位=DEL。 |
 | 69 | DECLRMM | 左右边距许可、边距清除、DECSLRM 和边距感知操作；设置 69 时复位行显示方向。 | `DECSTR`/RIS 清除边距。 |
 | 80 | DECSDM | Sixel 显示模式启用/复位两种放置与滚动规则；保留 Sixel 能力。 | ConPTY 转发 DCS/APC 图像和模式序列。 |
@@ -141,6 +145,8 @@ ConPTY 输入：
 | 1005 | UTF-8 扩展鼠标编码 | 主机 VT 鼠标输出支持 UTF-8 编码；与 1006 互斥。 | ConPTY 终端鼠标输入只解析 SGR。 |
 | 1006 | SGR 扩展鼠标编码 | 主机 VT 鼠标输出和终端 SGR 鼠标输入支持 SGR；与 1005 互斥。 | ConPTY 终端鼠标输入解析 SGR。 |
 | 1007 | Alternate Scroll | 备用屏幕滚轮转换为光标键，遵循模式优先级和 DECCKM/VT52。 | 与 2004/1004 等输入模式独立。 |
+| 1047 | 切换备用屏幕（退出时清空） | 设置切到备用屏幕，复位切回主屏幕；不保存/恢复光标；进入时不清空，退出时清空备用屏幕。 | corehost 扩展；查询按当前备用屏幕返回 1/2。 |
+| 1048 | 保存/恢复光标 | 设置执行 DECSC，复位执行 DECRC；无持久模式位。 | corehost 扩展；动作模式查询返回 0。 |
 | 1049 | 备用屏幕（保存光标） | 切换主/备用屏幕，保存/恢复光标状态，处理主/备用保存槽；查询由屏幕当前状态派生。 | API 切屏同步发送 `CSI ? 1049 h/l`。 |
 | 2004 | Bracketed Paste | 窗口粘贴按 VT 输入、模式和配置包装；ESC 跳过；VT 输入下处理 LF→CR 和 CRLF 过滤。 | ConPTY 转发模式序列。 |
 | 2027 | Grapheme Cluster Mode | 永久状态由会话文本测量配置派生；查询返回 `3`/`4`；设置/复位不改变配置。 | 无独立模式位。 |
@@ -154,14 +160,10 @@ ConPTY 输入：
 | 66 | DECNKM | 状态和 DECRQM 查询。 | 不实现应用键盘的数字键盘编码；ConPTY 仍原样转发模式和查询。 |
 | 2026 | Synchronized Output | 状态和 DECRQM 查询；ConPTY 原样转发。 | 不实现本地同步等待、延迟提交或超时清除；主机渲染不按该模式合并帧。 |
 
-### 3.3 conhost 不支持或未识别的模式
+### 3.3 corehost 不本地实现的模式
 
 | 模式 | 名称 | 主机模式 | ConPTY 模式 |
 |---:|---|---|---|
-| 47 | 切换备用屏幕（不保存光标） | 忽略；查询返回 `0`。 | 原样转发；查询由终端回答；不执行本地模式语义。 |
-| 1047 | 切换备用屏幕（离开时清空） | 忽略；查询返回 `0`。 | 原样转发；查询由终端回答；不执行本地模式语义。 |
-| 1048 | 保存/恢复光标 | 忽略；查询返回 `0`。 | 原样转发；查询由终端回答；不执行本地模式语义。 |
-| 1015 | URXVT 鼠标编码 | 忽略；查询返回 `0`。 | 原样转发；查询由终端回答；不执行本地编码语义。 |
 | 其他未登记编号 | 未识别模式 | 不产生本地效果；查询返回 `0`。 | 原样转发原始 VT 和查询，由终端处理/回答。 |
 
 ## 4. 代码模块映射
@@ -187,10 +189,10 @@ ConPTY 输入：
 
 ### 5.1 测试
 
-当前 Release 测试总数为 91，全部通过。与 private mode 直接相关的覆盖包括：
+当前 Release 测试总数为 92，全部通过。与 private mode 直接相关的覆盖包括：
 
 - Parser：`VtParser.Reference`、`VtParser.RawOutput`、`VtParser.VT52`、`VtParser.FocusSequences`。
-- 模式状态、查询和本地语义：`VtState.PrivateModeQuery`、`VtState.Reference`、`VtState.ApplierState`、`VtState.SoftReset`、`VtState.HardReset`、`VtState.EraseColor`、`VtState.SixelDisplay`、`VtState.HorizontalMargins`。
+- 模式状态、查询和本地语义：`VtState.PrivateModeQuery`、`VtState.Reference`、`VtState.ApplierState`、`VtState.SoftReset`、`VtState.HardReset`、`VtState.EraseColor`、`VtState.SixelDisplay`、`VtState.HorizontalMargins`、`VtState.AlternateScreenModes`。
 - 主机渲染：`Window.RendererViewSync`、`Window.RendererBlinkTimeout`、`Window.ScrollStateSnap`。
 - 主机输入：`ConsoleInput.KeyCodec`、`ConsoleInput.MouseCodec`、`Window.RealWindowKey`、`Window.RealWindowMouse`、`Window.RealWindowApp`、`Window.RealWindowSource`。
 - Console API 和控制台状态：`ConsoleAPI.Reference`、`ConsoleApi.ResizeRules`、`ConsoleApi.ReadUnbuffered`、`ConsoleApi.WriteOutputClip`、`ConsoleApi.ReadOutputClip`、`ConsoleApi.ReadInputCapacity`、`ConsoleKernel.Reference`。
@@ -219,7 +221,8 @@ ConPTY 输入：
 3. 模式 2026：不实现实际同步等待、延迟提交或超时清除；保留状态、查询和 ConPTY 转发。
 4. 独立 Win32 screen buffer API：不实现完整的 `CreateConsoleScreenBuffer`，保持单 buffer 模型。
 5. ConPTY 终端鼠标输入：只解析 SGR；默认 X10 和 UTF-8 不本地解析。
-6. conhost 不支持的模式（包括 47、1047、1048、1015）：主机模式忽略并查询 `0`；ConPTY 原样转发并让终端回答。
+6. 未登记编号：主机模式忽略并查询 `0`；ConPTY 原样转发并让终端回答。
+7. 47、1047、1048：按 xterm 语义作为 corehost 扩展实现，与 conhost 的不支持行为刻意不同；详见 0005 的 2.35。
 
 ## 7. 文档维护
 
