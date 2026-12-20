@@ -158,9 +158,9 @@ class renderer_content_damage
         for (const auto &[begin, end] : ranges_)
         {
             const auto top = static_cast<std::uint32_t>(
-                std::clamp(std::floor(static_cast<double>(begin) * row_height), 0.0, static_cast<double>(height)));
+                std::clamp(std::ceil(static_cast<double>(begin) * row_height - 0.5), 0.0, static_cast<double>(height)));
             const auto bottom = static_cast<std::uint32_t>(
-                std::clamp(std::ceil(static_cast<double>(end) * row_height), 0.0, static_cast<double>(height)));
+                std::clamp(std::ceil(static_cast<double>(end) * row_height - 0.5), 0.0, static_cast<double>(height)));
             assert(top < bottom);
             bands_.emplace_back(top, bottom);
         }
