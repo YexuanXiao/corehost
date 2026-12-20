@@ -9,6 +9,7 @@
 #include "cjk_terminal_input_worker.hpp"
 #include "large_mixed_vt_cjk_output_worker.hpp"
 #include "long_line_three_vt_output_worker.hpp"
+#include "private_mode_matrix_worker.hpp"
 #include "sgr_sequence_matrix_worker.hpp"
 #include "powershell_type_input.hpp"
 #include "win32/wait.hpp"
@@ -298,6 +299,16 @@ inline int run(int argc, wchar_t **argv)
         return emit_sgr_sequence_case_to_stdout(argv[2], static_cast<size_t>(_wcstoui64(argv[3], nullptr, 10)),
                                                 argc >= 5 ? argv[4] : L"", argc >= 6 ? argv[5] : L"",
                                                 argc == 7 ? argv[6] : L"");
+
+    if ((argc >= 3 && argc <= 6) && wcscmp(argv[1], L"--emit-private-mode-dense") == 0)
+        return emit_private_mode_dense_to_stdout(static_cast<size_t>(_wcstoui64(argv[2], nullptr, 10)),
+                                                 argc >= 4 ? argv[3] : L"", argc >= 5 ? argv[4] : L"",
+                                                 argc == 6 ? argv[5] : L"");
+
+    if ((argc >= 3 && argc <= 6) && wcscmp(argv[1], L"--emit-private-mode-api-alternate") == 0)
+        return emit_private_mode_api_alternate_to_stdout(static_cast<size_t>(_wcstoui64(argv[2], nullptr, 10)),
+                                                         argc >= 4 ? argv[3] : L"", argc >= 5 ? argv[4] : L"",
+                                                         argc == 6 ? argv[5] : L"");
 
     if ((argc == 3 || argc == 4) && wcscmp(argv[1], L"--consume-input") == 0)
         return consume_stdin_until_marker(argv[2], argc == 4 ? argv[3] : L"");

@@ -43,6 +43,24 @@ bool wait_mouse(mouse_probe &probe, corehost::window::window_input_event &event,
     }
     return false;
 }
+
+bool wait_horizontal_wheel(mouse_probe &probe, corehost::window::window_input_event &event)
+{
+    std::size_t scanned = 0;
+    for (int i = 0; i < 100; ++i)
+    {
+        while (scanned < probe.events.size())
+        {
+            event = probe.events[scanned++];
+            if (event.wheel_horizontal && event.wheel_delta != 0)
+            {
+                return true;
+            }
+        }
+        ::Sleep(5);
+    }
+    return false;
+}
 } // namespace
 
 int main()
@@ -70,10 +88,14 @@ int main()
     (void)::PostMessageW(source.handle(), WM_LBUTTONUP, 0, MAKELPARAM(50, 60));
     const bool up = wait_mouse(probe, event, 50, 60, false);
 
+    (void)::PostMessageW(source.handle(), WM_MOUSEHWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(10, 20));
+    const bool horizontal_wheel = wait_horizontal_wheel(probe, event);
+
     source.stop_and_join();
-    if (!down || !move || !up)
+    if (!down || !move || !up || !horizontal_wheel)
     {
-        std::fprintf(stderr, "mouse events missing (down=%d move=%d up=%d)\n", down ? 1 : 0, move ? 1 : 0, up ? 1 : 0);
+        std::fprintf(stderr, "mouse events missing (down=%d move=%d up=%d hwheel=%d)\n", down ? 1 : 0, move ? 1 : 0,
+                     up ? 1 : 0, horizontal_wheel ? 1 : 0);
         return EXIT_FAILURE;
     }
 

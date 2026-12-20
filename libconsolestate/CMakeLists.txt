@@ -16,6 +16,8 @@ target_sources(libconsolestate
         FILE_SET HEADERS
             FILES
                 console_state.hpp
+                dec_private_mode.hpp
+                private_mode.hpp
 )
 
 target_include_directories(libconsolestate INTERFACE

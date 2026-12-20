@@ -34,8 +34,8 @@ class console_kernel
                    bool ambiguous_is_wide = false, win32::handle_view space_event = {},
                    std::size_t scrollback_lines = 3000)
         : shared_{}, context_{size, input_event, measurement, ambiguous_is_wide, space_event, scrollback_lines},
-          processes_{processes},
-          api_{context_.screen(), context_.state(), context_.input(), objects, window, processes_, payload}
+          processes_{processes}, api_{context_.screen(), context_.state(), context_.input(),      objects, window,
+                                      processes_,        payload,          host_console_surface{}}
     {
     }
 
@@ -82,7 +82,7 @@ class console_kernel
         return processes_;
     }
 
-    [[nodiscard]] consoleapi::console_api &api() noexcept
+    [[nodiscard]] consoleapi::host_console_api &api() noexcept
     {
         return api_;
     }
@@ -126,7 +126,7 @@ class console_kernel
     console_shared_state shared_;
     console_context context_;
     coreio::process_registry &processes_;
-    consoleapi::console_api api_;
+    consoleapi::host_console_api api_;
 };
 
 } // namespace corehost::console

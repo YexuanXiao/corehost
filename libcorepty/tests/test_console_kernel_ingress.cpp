@@ -15,7 +15,7 @@ int main()
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 2}, processes, objects, window, payload, input_event.view()};
-    corehost::console::console_kernel_ingress ingress{kernel.context(), kernel.api()};
+    corehost::console::host_console_kernel_ingress ingress{kernel.context(), kernel.api()};
 
     ingress.feed_input(u"a");
     if (kernel.input().record_count() == 0)
@@ -38,6 +38,24 @@ int main()
     if (kernel.screen().at(0, 0).primary() != u'X' || kernel.screen().at(1, 0).primary() != u'Y')
     {
         std::fprintf(stderr, "raw write ingress failed\n");
+        return EXIT_FAILURE;
+    }
+
+    ingress.clear();
+    const char vt52[] = "\x1b[2;2H\x1b[?2l\x1b"
+                        "A";
+    ingress.write_raw(std::span<const char>{vt52, sizeof(vt52) - 1});
+    if (kernel.state().private_mode_enabled(corehost::console::private_mode::ansi) || kernel.screen().cursor_x() != 1 ||
+        kernel.screen().cursor_y() != 0)
+    {
+        std::fprintf(stderr, "raw VT52 output parser switch failed\n");
+        return EXIT_FAILURE;
+    }
+    const char vt52_exit[] = "\x1b<";
+    ingress.write_raw(std::span<const char>{vt52_exit, sizeof(vt52_exit) - 1});
+    if (!kernel.state().private_mode_enabled(corehost::console::private_mode::ansi))
+    {
+        std::fprintf(stderr, "raw VT52 exit failed\n");
         return EXIT_FAILURE;
     }
 

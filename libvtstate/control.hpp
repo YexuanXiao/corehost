@@ -4,6 +4,7 @@
 #include "utility/numeric.hpp"
 #include "text.hpp"
 #include "libconfig/config.hpp"
+#include "libconsolestate/private_mode.hpp"
 
 #include <cstdint>
 #include <string_view>
@@ -115,10 +116,26 @@ inline void append_cursor_shape(byte_buffer &output, corehost::config::cursor_st
                                            static_cast<std::size_t>(first - sequence)});
 }
 
-inline void append_private_mode(byte_buffer &output, std::u8string_view mode, bool enabled)
+inline void append_private_mode(byte_buffer &output, unsigned mode, bool enabled)
 {
     output.append_text(u8"\x1b[?");
-    output.append_text(mode);
+    output.append_number(static_cast<int>(mode));
+    output.append_text(enabled ? u8"h" : u8"l");
+}
+
+inline void append_private_mode(byte_buffer &output, console::private_mode mode, bool enabled)
+{
+    append_private_mode(output, console::private_mode_number(mode), enabled);
+}
+
+// Conhost couples the console API mouse-input switch to both VT mouse tracking
+// and SGR encoding in one sequence.
+inline void append_mouse_input_mode(byte_buffer &output, bool enabled)
+{
+    output.append_text(u8"\x1b[?");
+    output.append_number(console::private_mode_number(console::private_mode::mouse_tracking_any));
+    output.append_text(u8";");
+    output.append_number(console::private_mode_number(console::private_mode::mouse_encoding_sgr));
     output.append_text(enabled ? u8"h" : u8"l");
 }
 
@@ -180,6 +197,22 @@ template <typename String>
 inline void append_device_attributes_response(String &output)
 {
     output.append(u"\x1b[?1;2c");
+}
+
+template <typename String>
+inline void append_vt52_device_attributes_response(String &output)
+{
+    output.append(u"\x1b/Z");
+}
+
+template <typename String>
+inline void append_private_mode_response(String &output, unsigned mode, unsigned status)
+{
+    output.append(u"\x1b[?");
+    utility::append_integer(output, static_cast<int>(mode));
+    output.push_back(u';');
+    utility::append_integer(output, static_cast<int>(status));
+    output.append(u"$y");
 }
 inline void append_request_cursor_position(byte_buffer &output)
 {

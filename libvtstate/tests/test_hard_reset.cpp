@@ -36,7 +36,7 @@ int main()
 
     // 造历史、进备用屏、拨乱需要复位的状态。
     (void)buffer.write_text_lines(u"hello", state.measurement, state.ambiguous_is_wide, state.default_style,
-                                  (state.output_mode & 0x0001) != 0, state.scroll_top(), state.scroll_bottom(), true,
+                                  state.processed_output(), state.scroll_top(), state.scroll_bottom(), true,
                                   state.default_hyperlink);
     buffer.scroll_up(1);
     check(buffer.history_size() != 0, "history must exist before RIS");
@@ -48,7 +48,7 @@ int main()
     state.tabs().set(interop::to_column_count(3), true);
     buffer.set_cursor_position(std::size_t{4}, std::size_t{2});
     state.insert_mode = true;
-    state.origin_mode = true;
+    state.set_private_mode(corehost::console::private_mode::origin, true);
     state.default_style = static_cast<screen::cell_style>(1);
     state.default_attributes = 0x0F;
     state.line_drawing_charset = true;
@@ -56,7 +56,7 @@ int main()
     state.set_private_mode(1, true);
     state.set_private_mode(7, false);
     state.set_scroll_region(interop::to_row_count(2), interop::to_row_count(3), buffer.height());
-    state.cursor().visible = false;
+    state.set_private_mode(corehost::console::private_mode::cursor_visible, false);
     state.cursor().default_shape = false;
 
     const auto result = parser.parse(u"\x1b"
@@ -70,13 +70,13 @@ int main()
     check(buffer.cursor_x() == 0 && buffer.cursor_y() == 0, "cursor must be homed");
 
     check(!state.insert_mode, "insert mode must be reset");
-    check(!state.origin_mode, "origin mode must be reset");
+    check(!state.private_mode_enabled(corehost::console::private_mode::origin), "origin mode must be reset");
     check(state.default_style == screen::default_cell_style, "SGR style must be default");
     check(state.default_attributes == 0x07, "SGR attributes must be default");
     check(!state.line_drawing_charset, "charset must be ASCII");
-    check(!state.keypad_application, "keypad must be numeric");
-    check(!state.private_modes.test(1), "cursor keys must be normal");
-    check(state.private_modes.test(7), "autowrap must be on");
+    check(!state.private_mode_enabled(corehost::console::private_mode::keypad_application), "keypad must be numeric");
+    check(!state.private_mode_enabled(corehost::console::private_mode::cursor_keys), "cursor keys must be normal");
+    check(state.private_mode_enabled(corehost::console::private_mode::auto_wrap), "autowrap must be on");
     check(state.scroll_top() == 0 && state.scroll_bottom() == static_cast<interop::row_count>(buffer.height() - 1),
           "scroll region must cover the screen");
     check(state.cursor().visible, "cursor must be visible");

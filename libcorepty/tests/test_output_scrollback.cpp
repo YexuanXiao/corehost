@@ -44,8 +44,8 @@ void push_history_line(corehost::console::console_kernel &kernel, char16_t value
     auto &state = kernel.state();
     const char16_t text[1]{value};
     (void)screen.write_text_lines(std::u16string_view{text, 1}, state.measurement, state.ambiguous_is_wide,
-                                  state.default_style, (state.output_mode & 0x0001) != 0, state.scroll_top(),
-                                  state.scroll_bottom(), true, state.default_hyperlink);
+                                  state.default_style, state.auto_wrap(), state.scroll_top(), state.scroll_bottom(),
+                                  true, state.default_hyperlink);
     screen.scroll_up(1);
 }
 } // namespace

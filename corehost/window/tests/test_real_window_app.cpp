@@ -29,9 +29,19 @@ int main()
     win32::event input_event{win32::create_tag, true, false};
     corehost::coreio::set_server_info(server.view(), input_event.view());
     corehost::coreio::process_registry processes;
-    corehost::window::real_window_app<corehost::coreio::win32_transport> app{
-        transport, processes, server.view(),      corehost::window::no_connect_initializer{u"test"}, 200, 100, config,
-        {},        u"test",   input_event.view(), corehost::window::local_console_control{}};
+    corehost::window::real_window_app<corehost::coreio::win32_transport, corehost::window::local_console_control,
+                                      corehost::window::no_connect_initializer>
+        app{transport,
+            processes,
+            server.view(),
+            corehost::window::no_connect_initializer{u"test"},
+            200,
+            100,
+            config,
+            {},
+            u"test",
+            input_event.view(),
+            corehost::window::local_console_control{}};
     std::thread worker{[&app] { app.run(); }};
     ::Sleep(200);
 

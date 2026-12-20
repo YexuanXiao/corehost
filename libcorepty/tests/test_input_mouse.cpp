@@ -58,7 +58,7 @@ int main()
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 5}, processes, objects, window, payload, input_event.view()};
-    corehost::console::console_kernel_ingress ingress{kernel.context(), kernel.api()};
+    corehost::console::host_console_kernel_ingress ingress{kernel.context(), kernel.api()};
     kernel.state().set_private_mode(1000, true);
 
     // 左键按下：事件与状态都应显示 0x0001。
@@ -80,6 +80,31 @@ int main()
     ingress.feed_input(u"\x1b[<0;11;5m");
     check(drain_mouse_state(kernel) == 0, "release event clears button");
     check(kernel.input().mouse_buttons() == 0, "release stored state");
+
+    // VT input mode: the terminal mouse sequence is application-visible raw
+    // input, independent of the local private tracking switch.
+    const auto saved_input_mode = kernel.state().input_mode;
+    kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
+    ingress.feed_input(u"\x1b[<0;10;5M");
+    consoleinput::input_event raw_mouse{};
+    const auto raw_count = kernel.input().read_raw(std::span{&raw_mouse, 1});
+    check(raw_count == 1 && raw_mouse.type() == consoleinput::input_event_type::text &&
+              raw_mouse.text() == u"\x1b[<0;10;5M",
+          "VT input must pass raw mouse sequence");
+    check(kernel.input().mouse_buttons() == 0, "VT raw mouse must not mutate Win32 mouse state");
+    kernel.state().input_mode = saved_input_mode;
+
+    // Non-VT input: a received terminal mouse sequence becomes a Win32
+    // MOUSE_EVENT; private tracking state is not an ingress filter.
+    (void)kernel.state().set_private_mode(1000, false);
+    ingress.feed_input(u"\x1b[<0;10;5M");
+    check(drain_mouse_state(kernel) == 0x0001, "non-VT mouse conversion must not require private tracking");
+
+    // Alternate screen must not change mouse delivery.
+    kernel.screen().set_alternate(true);
+    ingress.feed_input(u"\x1b[<2;10;5M");
+    check(drain_mouse_state(kernel) == 0x0002, "alternate screen must keep mouse delivery");
+    kernel.screen().set_alternate(false);
 
     if (failures != 0)
     {

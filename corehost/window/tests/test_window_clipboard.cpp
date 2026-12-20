@@ -30,17 +30,43 @@ int main()
         return EXIT_FAILURE;
     }
 
-    auto pasted = clipboard.read_text(source.handle(), 10000, false);
+    auto pasted = clipboard.read_text(source.handle(), 10000);
     if (!pasted || *pasted != text)
     {
         std::fprintf(stderr, "clipboard paste mismatch\n");
         return EXIT_FAILURE;
     }
 
-    auto bracketed = clipboard.read_text(source.handle(), 10000, true);
-    if (!bracketed || !bracketed->starts_with(u"\x1b[200~") || !bracketed->ends_with(u"\x1b[201~"))
+    const auto bracketed = clipboard.format_paste(text, true, true);
+    if (!bracketed.starts_with(u"\x1b[200~") || !bracketed.ends_with(u"\x1b[201~"))
     {
         std::fprintf(stderr, "clipboard bracketed mismatch\n");
+        return EXIT_FAILURE;
+    }
+
+    if (clipboard.format_paste(u"a\nb", false, false) != u"a\nb")
+    {
+        std::fprintf(stderr, "non-VT paste must keep LF\n");
+        return EXIT_FAILURE;
+    }
+    if (clipboard.format_paste(u"a\nb", false, true) != u"a\rb")
+    {
+        std::fprintf(stderr, "VT paste must convert LF to CR\n");
+        return EXIT_FAILURE;
+    }
+    if (clipboard.format_paste(u"a\r\nb", false, true) != u"a\rb")
+    {
+        std::fprintf(stderr, "paste must filter LF after CR\n");
+        return EXIT_FAILURE;
+    }
+    if (clipboard.format_paste(u"a\n\nb", false, true) != u"a\r\rb")
+    {
+        std::fprintf(stderr, "only a raw CR may suppress the following LF\n");
+        return EXIT_FAILURE;
+    }
+    if (clipboard.format_paste(u"a\x1b[201~b", true, true) != u"\x1b[200~a[201~b\x1b[201~")
+    {
+        std::fprintf(stderr, "bracketed paste must drop ESC from content\n");
         return EXIT_FAILURE;
     }
 

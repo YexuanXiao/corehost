@@ -502,6 +502,9 @@ int main()
     state.output.title_changed = false;
 
     parser.reset();
+    result = parser.parse(u"\x1b[?40h");
+    (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
+    parser.reset();
     result = parser.parse(u"\x1b[?3h");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
     if (buffer.width() != 132)
@@ -521,7 +524,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[?1000h");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (!state.private_modes.test(1000) || !state.mouse_tracking())
+    if (!state.private_mode_enabled(1000) || !state.mouse_tracking())
     {
         std::fprintf(stderr, "private mode enable failed\n");
         return EXIT_FAILURE;
@@ -529,7 +532,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[?1000l");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.private_modes.test(1000) || state.mouse_tracking())
+    if (state.private_mode_enabled(1000) || state.mouse_tracking())
     {
         std::fprintf(stderr, "private mode disable failed\n");
         return EXIT_FAILURE;
@@ -576,7 +579,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[?1h");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (!state.private_modes.test(1))
+    if (!state.private_mode_enabled(1))
     {
         std::fprintf(stderr, "cursor key mode failed\n");
         return EXIT_FAILURE;
@@ -599,7 +602,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b=");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (!state.keypad_application)
+    if (!state.private_mode_enabled(corehost::console::private_mode::keypad_application))
     {
         std::fprintf(stderr, "keypad application mode failed\n");
         return EXIT_FAILURE;

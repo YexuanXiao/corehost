@@ -1,6 +1,7 @@
 #pragma once
 
 #include "console_session.hpp"
+#include "conpty_console_surface.hpp"
 #include "libconsole/console_context.hpp"
 #include "libconsole/console_shared_state.hpp"
 #include "libcoreio/input_payload.hpp"
@@ -24,7 +25,7 @@ namespace corehost::conpty
 
 // Standalone ConPTY composition. It owns the new sources, kernel, ingress and
 // terminal sink; it does not use corepty::session or session_loop.
-template <typename Transport, typename Connection = coreio::server_connection>
+template <typename Transport, typename Connection>
 class conpty_app
 {
   public:
@@ -33,20 +34,22 @@ class conpty_app
                win32::handle_view input_event, interop::cell_extent size, config::text_measurement text_measurement,
                bool ambiguous_is_wide, bool inherit_cursor = false)
         : transport_{transport}, processes_{processes}, payload_{connection.server}, objects_{}, window_endpoint_{},
-          context_{size, input_event, text_measurement, ambiguous_is_wide},
-          api_{context_.screen(), context_.state(), context_.input(), objects_, window_endpoint_, processes, payload_},
-          window_{connection.server}, input_{vt_in, *this}, signal_{signal, *this},
-          render_event_{win32::create_tag, false, false}, stop_event_{win32::create_tag, true, false},
-          carrier_{vt_out,
-                   inherit_cursor,
-                   context_,
-                   shared_,
-                   render_event_.view(),
-                   window_.visibility_event(),
-                   window_.visible_state()},
+          shared_{}, context_{size, input_event, text_measurement, ambiguous_is_wide}, window_{connection.server},
+          input_{vt_in, *this}, signal_{signal, *this}, render_event_{win32::create_tag, false, false},
+          stop_event_{win32::create_tag, true, false}, carrier_{vt_out,
+                                                                inherit_cursor,
+                                                                context_,
+                                                                shared_,
+                                                                render_event_.view(),
+                                                                window_.visibility_event(),
+                                                                window_.visible_state()},
+          api_{context_.screen(), context_.state(), context_.input(), objects_,
+               window_endpoint_,  processes,        payload_,         conpty_console_surface{carrier_}},
           session_{transport_, std::move(connection), connection.server, context_, api_, processes, objects_, *this}
     {
-        context_.state().output_mode = 0x0001 | 0x0002 | 0x0004;
+        context_.state().output_mode = interop::win32::enable_processed_output |
+                                       interop::win32::enable_wrap_at_eol_output |
+                                       interop::win32::enable_virtual_terminal_processing;
         LOG2("conpty handles in=%p out=%p type_in=%u type_out=%u", reinterpret_cast<void *>(vt_in.get()),
              reinterpret_cast<void *>(vt_out.get()), ::GetFileType(vt_in.get()), ::GetFileType(vt_out.get()));
     }
@@ -93,22 +96,16 @@ class conpty_app
         LOG("conpty main loop exit window_close=%d terminal_close=%d", window_close_ ? 1 : 0, terminal_close_ ? 1 : 0);
 
         // 退出前必须往输出管道写一次模式关闭序列，把启动时开的 Focus Event
-        // Mode 和 Win32 Input Mode 关掉。
-        //
-        // 启动时我们发了 "\x1b[?9001h" 打开 Win32 Input Mode（构造函数里），
-        // 但退出时从不发送对应的关闭序列。客户端于是仍处在这个模式下去读输入，
-        // 而宿主已经开始销毁控制台——PSReadLine 的后台 ReadKey 因此在
-        // System.Console.ReadKey 里抛未捕获的 InvalidOperationException：
-        //   WER Fault bucket 1326533859606945315, type 5
-        //   P6: System.Console.ReadKey   P7: PSRead..adKey Thread
-        // cmd.exe 不用后台 ReadKey，所以不受影响，与实测一致。
+        // Mode 和 Win32 Input Mode 关掉。不关闭的话，客户端会停在这些模式下读输入，
+        // 而宿主已经开始销毁控制台；PSReadLine 的后台 ReadKey 可能在
+        // System.Console.ReadKey 里得到无效操作。
         //
         // 三种退出原因都意味着"终端没了"：窗口主动要求关闭、输出管道断开、
         // 以及 vt_in 读到 EOF（on_input_eof 置的 stop_event_）。后两者都不会
         // 置 window_close_/terminal_close_，所以这里不能只看那两个标志。
-        LOG("conpty sending 9001l/1004l before teardown");
-        carrier_.write_private_mode(u8"1004", false);
-        carrier_.write_private_mode(u8"9001", false);
+        LOG("conpty sending 1004l/9001l before teardown");
+        carrier_.write_private_mode(console::private_mode::focus_events, false);
+        carrier_.write_private_mode(console::private_mode::win32_input, false);
 
         // CTRL_CLOSE 不在退出主路径投递，而是在 vt_in 读到 EOF 的清理里发。
     }
@@ -239,15 +236,15 @@ class conpty_app
     coreio::window_endpoint window_endpoint_;
     console::console_shared_state shared_;
     console::console_context context_;
-    // API 服务由 app 装配（C1 第 2 步）：它引用 context 的状态与三条通路。
-    consoleapi::console_api api_;
     conptyio::pseudo_window_source window_;
     conptyio::pty_input_source<conpty_app> input_;
     conptyio::pty_signal_source<conpty_app> signal_;
     win32::event render_event_;
     win32::event stop_event_;
+    // carrier_ 必须先于 api_ 构造：API 持有的 Surface 引用它。
     pipe_carrier carrier_;
-    console_session<Transport, Connection, conpty_app> session_;
+    consoleapi::console_api<conpty_console_surface> api_;
+    console_session<Transport, Connection, conpty_app, conpty_console_surface> session_;
     coreio::ctrl_delivery delivery_;
     bool window_close_{};
     bool terminal_close_{};

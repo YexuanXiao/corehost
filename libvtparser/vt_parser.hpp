@@ -41,10 +41,13 @@
 //
 #pragma once
 #include <algorithm>
+#include <array>
+#include <cassert>
 #include <bit>
 #include <ranges>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <string>
 #include <string_view>
 #include <libunicode/convert.h>
@@ -94,7 +97,7 @@ enum class vt_message_id
     // 文本之外的 OSC/窗口元数据。title 会写入本地状态；OSC 8 只透传给
     // 宿主终端，corehost 不建模 hyperlink 属性。
     set_window_title,
-    set_private_mode,
+    private_mode,
     osc8_hyperlink,
     semantic_prompt_mark,
     apc_sequence,
@@ -124,15 +127,8 @@ enum class vt_message_id
     cursor_position,
     save_cursor,
     restore_cursor,
-    ansi_save_cursor,
     ansi_restore_cursor,
     set_cursor_shape,
-    cursor_enable_blinking,
-    cursor_disable_blinking,
-    cursor_show,
-    cursor_hide,
-    cursor_keys_app_mode,
-    cursor_keys_normal_mode,
 
     // Tab、keypad 和 G0 charset 模式。它们影响终端输入/字符解释或本地 tab
     // stop，不属于屏幕内容本身。
@@ -156,11 +152,8 @@ enum class vt_message_id
     erase_in_display,
     erase_in_line,
     set_scrolling_region,
+    set_left_right_margin,
     set_line_rendition,
-    use_alternate_buffer,
-    use_main_buffer,
-    set_columns_132,
-    set_columns_80,
     resize_window, // \x1b[8;height;width t — terminal resize notification
     window_show,   // \x1b[1 t — de-iconify / show window (XTWINOPS)
     window_hide,   // \x1b[2 t — iconify / hide window (XTWINOPS)
@@ -176,7 +169,8 @@ enum class vt_message_id
     full_reset, // ESC c — RIS，硬复位
     report_cursor_position,
     device_attributes,
-    cpr_response, // \x1b[Pl;PcR — 终端对 DSR CPR 的应答
+    vt52_identify, // ESC Z — VT52 Identify
+    cpr_response,  // \x1b[Pl;PcR — 终端对 DSR CPR 的应答
 
     // 键盘输入消息。输入方向会转换为 INPUT_RECORD 或 cooked 编辑动作；输出
     // 方向不应把这些 id 写给 vt_out。
@@ -251,6 +245,13 @@ struct vt_scroll_region_payload
     short top = 1;
     // DECSTBM bottom margin，0 表示未显式提供，调用方使用 viewport 最后一行。
     short bottom = 0;
+};
+
+struct vt_horizontal_margin_payload
+{
+    // DECSLRM left/right margins，1-based；0 表示使用默认边界。
+    short left = 0;
+    short right = 0;
 };
 
 struct vt_resize_payload
@@ -426,10 +427,11 @@ struct vt_mouse_payload
 
 struct vt_private_mode_payload
 {
-    std::array<unsigned short, 4> modes{};
-    unsigned short mode{};
-    unsigned char count{};
+    // 指向 parser 为当前结果保留的模式参数；仅在下一次 parse/reset 前有效。
+    // 参数上限与 conhost 一致：最多 32 项，超出的参数被忽略。
+    std::span<const int> modes{};
     bool enabled{};
+    bool query{};
 };
 
 struct vt_hyperlink_payload
@@ -459,6 +461,8 @@ union vt_message_payload {
     short erase_mode;
     // DECSTBM 滚动区域参数。
     vt_scroll_region_payload scroll_region;
+    // DECSLRM 左右边距参数。
+    vt_horizontal_margin_payload horizontal_margin;
     // DEC line rendition: 3/4/5/6（DECDWL/DECDHL top/bottom）。
     short line_rendition = 0;
     // DECSCUSR 光标形状参数，0 表示未指定形状。
@@ -511,13 +515,21 @@ struct vt_parse_result
     // 当前 result 对应的结构化 payload。continue_ 时内容无效。调用方必须在
     // 下一次 parse/reset 前消费其中的 string_view。
     vt_message message;
+    // true 表示当前序列按 VT52 语法解析。VT52 序列在 ConPTY 中同样必须原样
+    // 转发给终端，且不能与 ANSI 模式下同 id 的 CSI 序列混淆。
+    bool vt52 = false;
+    // 本次结果对应的无损原始输出范围。对文本和控制字符是本次 parse 输入的
+    // 已消费部分；对跨多次 parse 完成的控制序列也只是本次新增的部分（此前
+    // 的部分已在各自的结果中输出）；continue_ 时同样返回本次已消费的部分。
+    // 视图指向本次 parse 输入，只在下一次 parse/reset 或调用方修改输入前有效。
+    std::u16string_view raw_output;
 };
 
 // ── vt_parser ────────────────────────────────────────
 class vt_parser
 {
-    // CSI 参数数量上限。超过该数量时标记 overflow，整条序列按文本处理。
-    static constexpr size_t MAX_PARAMS = 16;
+    // CSI 参数数量上限。与 conhost 一致：保存前 32 个参数，超出的参数忽略。
+    static constexpr size_t MAX_PARAMS = 32;
 
     enum class parser_mode
     {
@@ -537,12 +549,21 @@ class vt_parser
         apc,
         dcs,
         string_st,
+        // VT52 的 Direct Cursor Address 参数状态（ESC Y 后的两个字符）。
+        vt52_param,
     };
 
   public:
     // raw 由调用方持有，parser 把当前消息文本/标题 view 指向该缓冲。
     explicit vt_parser(utility::raw_u16buffer &raw) noexcept : _raw(raw), _ground_text{simd::select_ground_backend()}
     {
+    }
+
+    // DECANM 模式切换后由调用方同步解析语法。VT52 模式下 ESC 后的单字符
+    // 序列按 VT52 解析；ANSI 模式下按 CSI/OSC/SS3/ESC 解析。
+    void set_ansi_mode(bool ansi) noexcept
+    {
+        _ansi_mode = ansi;
     }
 
     [[nodiscard]] vt_parse_result parse(std::u16string_view input) noexcept
@@ -564,12 +585,12 @@ class vt_parser
             if (text_run != 0)
             {
                 _msg.payload.text = input.substr(0, text_run);
-                return _make_result(ascii ? vt_message_id::text_ascii : vt_message_id::continue_text, text_run);
+                return _make_result(ascii ? vt_message_id::text_ascii : vt_message_id::continue_text, text_run, input);
             }
 
             auto id = _parse_ground_control(input[0]);
             if (id != vt_message_id::continue_)
-                return _make_result(id, 1);
+                return _make_result(id, 1, input);
             i = 1;
         }
 
@@ -577,9 +598,9 @@ class vt_parser
         {
             auto id = _parse_sequence_char(input[i]);
             if (id != vt_message_id::continue_)
-                return _make_result(id, i + 1);
+                return _make_result(id, i + 1, input);
         }
-        return {vt_message_id::continue_, input_size};
+        return {vt_message_id::continue_, input_size, {}, {}, false, input.substr(0, input_size)};
     }
 
   private:
@@ -599,7 +620,8 @@ class vt_parser
         return {_raw.data() + _seq_start, _raw.size() - _seq_start};
     }
 
-    [[nodiscard]] vt_parse_result _make_result(vt_message_id id, size_t consumed) const noexcept
+    [[nodiscard]] vt_parse_result _make_result(vt_message_id id, size_t consumed,
+                                               std::u16string_view input) const noexcept
     {
         auto message = vt_message{};
         auto raw_sequence = std::u16string_view{};
@@ -609,10 +631,7 @@ class vt_parser
             raw_sequence = _raw_sequence();
         }
         return {
-            id,
-            consumed,
-            raw_sequence,
-            message,
+            id, consumed, raw_sequence, message, _vt52_sequence, input.substr(0, std::min(consumed, input.size())),
         };
     }
 
@@ -752,6 +771,8 @@ class vt_parser
             return _parse_string(ch);
         case parser_mode::string_st:
             return _parse_string_st(ch);
+        case parser_mode::vt52_param:
+            return _parse_vt52_param(ch);
         }
         std::unreachable();
     }
@@ -941,6 +962,11 @@ class vt_parser
             return vt_message_id::esc_character;
         }
 
+        if (!_ansi_mode)
+        {
+            return _parse_vt52_esc(ch);
+        }
+
         switch (ch)
         {
         case u'[':
@@ -1000,6 +1026,106 @@ class vt_parser
         }
     }
 
+    [[nodiscard]] vt_message_id _parse_vt52_esc(char16_t ch) noexcept
+    {
+        _vt52_sequence = true;
+        if (ch == u'Y')
+        {
+            _reset_params();
+            _mode = parser_mode::vt52_param;
+            return vt_message_id::continue_;
+        }
+        auto id = _dispatch_vt52(ch);
+        _mode = parser_mode::ground;
+        return _finish_seq(id);
+    }
+
+    [[nodiscard]] vt_message_id _parse_vt52_param(char16_t ch) noexcept
+    {
+        if (ch == 0x7F)
+        {
+            return vt_message_id::continue_;
+        }
+        if (_is_c0_or_del(ch))
+        {
+            _set_unknown_sequence(_seq_start);
+            _mode = parser_mode::ground;
+            _reset_params();
+            return vt_message_id::unknown_sequence;
+        }
+        assert(_param_index < 2);
+        _params[_param_index++] = static_cast<int>(ch);
+        if (_param_index < 2)
+        {
+            return vt_message_id::continue_;
+        }
+
+        const auto row = static_cast<int>(_params[0]) - u' ' + 1;
+        const auto col = static_cast<int>(_params[1]) - u' ' + 1;
+        _reset_params();
+        _mode = parser_mode::ground;
+        _vt52_sequence = true;
+        _msg.payload.position.row =
+            static_cast<short>(std::clamp(row, 0, static_cast<int>(std::numeric_limits<short>::max())));
+        _msg.payload.position.col =
+            static_cast<short>(std::clamp(col, 0, static_cast<int>(std::numeric_limits<short>::max())));
+        _msg.payload.position.modifier = 0;
+        return vt_message_id::cursor_position;
+    }
+
+    [[nodiscard]] vt_message_id _dispatch_vt52(char16_t code) noexcept
+    {
+        switch (code)
+        {
+        case u'A':
+            _msg.payload.count.value = 1;
+            return vt_message_id::cursor_up;
+        case u'B':
+            _msg.payload.count.value = 1;
+            return vt_message_id::cursor_down;
+        case u'C':
+            _msg.payload.count.value = 1;
+            return vt_message_id::cursor_forward;
+        case u'D':
+            _msg.payload.count.value = 1;
+            return vt_message_id::cursor_backward;
+        case u'F':
+            return vt_message_id::designate_charset_line_drawing;
+        case u'G':
+            return vt_message_id::designate_charset_ascii;
+        case u'H':
+            _msg.payload.position.row = 1;
+            _msg.payload.position.col = 1;
+            _msg.payload.position.modifier = 0;
+            return vt_message_id::cursor_position;
+        case u'I':
+            return vt_message_id::reverse_index;
+        case u'J':
+            _msg.payload.erase_mode = 0;
+            return vt_message_id::erase_in_display;
+        case u'K':
+            _msg.payload.erase_mode = 0;
+            return vt_message_id::erase_in_line;
+        case u'Z':
+            return vt_message_id::vt52_identify;
+        case u'=':
+            return vt_message_id::keypad_app_mode;
+        case u'>':
+            return vt_message_id::keypad_numeric_mode;
+        case u'<': {
+            _last_mode_params[0] = 2;
+            auto &payload = _msg.payload.private_mode;
+            payload.modes = {_last_mode_params.data(), 1};
+            payload.enabled = true;
+            payload.query = false;
+            _ansi_mode = true;
+            return vt_message_id::private_mode;
+        }
+        default:
+            return vt_message_id::continue_;
+        }
+    }
+
     [[nodiscard]] vt_message_id _parse_ground_control(char16_t ch) noexcept
     {
         const auto kind = _classify_ground_char(ch);
@@ -1050,6 +1176,7 @@ class vt_parser
         _raw.clear();
         _seq_start = 0;
         _mode = parser_mode::ground;
+        _vt52_sequence = false;
     }
 
     // 解析出的消息体；消息类型由 parse(range) 返回的 vt_parse_result::id 给出。
@@ -1073,19 +1200,24 @@ class vt_parser
     // true 表示当前 CSI 使用 '?' private marker；只在 _mode==csi 时有意义。
     // CSI 私有标记字符（0 表示没有）：?\'?\' 或 \'<\'。
     char16_t _private_marker = 0;
+    // DECANM：true 为 ANSI，false 为 VT52。由调用方在模式命令生效后同步。
+    bool _ansi_mode = true;
+    // 当前结果是否来自 VT52 语法，见 vt_parse_result::vt52。
+    bool _vt52_sequence = false;
     // ── CSI 参数收集 ──
     // _params 保存已经被 ';' 结束的参数；_current_param 保存正在累积的参数。
     // _param_index 是已提交参数数量，范围 0..MAX_PARAMS。
     // 参数用 int 存储，累积时饱和到 max_parameter_value（65535），避免在 32767 先溢出。
     std::array<int, MAX_PARAMS> _params{};
+    // 当前模式命令冻结的参数。vt_private_mode_payload 用 span 指向这里，
+    // 因此消费方必须在同一同步 parse 循环中先处理完当前结果。
+    std::array<int, MAX_PARAMS> _last_mode_params{};
     size_t _param_index = 0;
     int _current_param = 0;
     // false 表示当前参数为空，dispatch 通过 _get_param 的默认值补 VT 默认参数。
     bool _has_param = false;
     // CSI/ESC intermediate 字节；0 表示当前序列没有 intermediate。
     char _intermediate = 0;
-    // 参数数量或数值溢出标记；为 true 时整条 CSI 作为 unknown_sequence 交付。
-    bool _csi_overflow = false;
 
     // ── OSC 参数收集 ──
     // OSC 操作码；0 既可能表示尚未解析，也可能是 OSC 0 标题，是否进入 payload
@@ -1109,18 +1241,16 @@ class vt_parser
         _has_param = false;
         _private_marker = 0;
         _intermediate = 0;
-        _csi_overflow = false;
     }
 
-    // 将当前正在收集的 CSI 参数保存到参数数组；参数过多时只标记 overflow。
+    // 将当前正在收集的 CSI 参数保存到参数数组；与 conhost 一致，超出的
+    // 参数继续被消费但不保存。
     void _add_param() noexcept
     {
         // 空参数通过 _has_param=false 表示；这里仍保存 0，dispatch 使用
         // _get_param(i, default) 决定默认值。
         if (_param_index < MAX_PARAMS)
             _params[_param_index++] = _current_param;
-        else
-            _csi_overflow = true;
         _current_param = 0;
         _has_param = false;
     }
@@ -1450,13 +1580,24 @@ class vt_parser
         }
     }
 
+    // 所有 private mode set/reset/query 都走同一条消息路径；模式号的含义由
+    // 上层模式引擎按目录解释，parser 不再为任何具体模式号生成专用消息。
+    vt_message_id _dispatch_private_mode(bool enabled, bool query) noexcept
+    {
+        const auto count = std::min<std::size_t>(_param_index, MAX_PARAMS);
+        std::copy_n(_params.begin(), count, _last_mode_params.begin());
+        auto &payload = _msg.payload.private_mode;
+        payload.modes = {_last_mode_params.data(), count};
+        payload.enabled = enabled;
+        payload.query = query;
+        return vt_message_id::private_mode;
+    }
+
     // 根据 CSI final 字符和已收集参数生成消息；不支持的组合返回 continue_，
     // 由 _finish_seq 转成 unknown_sequence 供调用方决定是否透传。
     vt_message_id _dispatch_csi(char16_t terminator, bool has_parameters) noexcept
     {
         auto &m = _msg;
-        if (_csi_overflow)
-            return vt_message_id::continue_; // 参数溢出，序列非法
         const bool priv = _private_marker == u'?';
 
         // SGR 1006 鼠标：ESC [ < b ; x ; y M/m。坐标是 1-based，转入 payload
@@ -1541,10 +1682,6 @@ class vt_parser
             m.payload.position.modifier =
                 (m.payload.position.row == 1 && _param_index > 1) ? _get_param(1, 1) : static_cast<short>(0);
             return vt_message_id::cursor_position;
-        case u's':
-            if (!priv)
-                return vt_message_id::ansi_save_cursor;
-            return vt_message_id::continue_;
         case u'u':
             if (!priv)
                 return vt_message_id::ansi_restore_cursor;
@@ -1554,55 +1691,11 @@ class vt_parser
         case u'h':
             if (!priv)
                 return vt_message_id::continue_;
-            switch (_get_param(0))
-            {
-            case 12:
-                return vt_message_id::cursor_enable_blinking;
-            case 25:
-                return vt_message_id::cursor_show;
-            case 1:
-                return vt_message_id::cursor_keys_app_mode;
-            case 3:
-                m.payload.window_width = 132;
-                return vt_message_id::set_columns_132;
-            case 1049:
-                return vt_message_id::use_alternate_buffer;
-            default:
-                m.payload.private_mode.mode = static_cast<unsigned short>(_get_param(0));
-                m.payload.private_mode.enabled = true;
-                m.payload.private_mode.count = static_cast<unsigned char>(std::min<std::size_t>(_param_index, 4));
-                for (std::size_t i = 0; i < m.payload.private_mode.count; ++i)
-                {
-                    m.payload.private_mode.modes[i] = static_cast<unsigned short>(_get_param(i));
-                }
-                return vt_message_id::set_private_mode;
-            }
+            return _dispatch_private_mode(true, false);
         case u'l':
             if (!priv)
                 return vt_message_id::continue_;
-            switch (_get_param(0))
-            {
-            case 12:
-                return vt_message_id::cursor_disable_blinking;
-            case 25:
-                return vt_message_id::cursor_hide;
-            case 1:
-                return vt_message_id::cursor_keys_normal_mode;
-            case 3:
-                m.payload.window_width = 80;
-                return vt_message_id::set_columns_80;
-            case 1049:
-                return vt_message_id::use_main_buffer;
-            default:
-                m.payload.private_mode.mode = static_cast<unsigned short>(_get_param(0));
-                m.payload.private_mode.enabled = false;
-                m.payload.private_mode.count = static_cast<unsigned char>(std::min<std::size_t>(_param_index, 4));
-                for (std::size_t i = 0; i < m.payload.private_mode.count; ++i)
-                {
-                    m.payload.private_mode.modes[i] = static_cast<unsigned short>(_get_param(i));
-                }
-                return vt_message_id::set_private_mode;
-            }
+            return _dispatch_private_mode(false, false);
 
         // 滚动
         case u'S':
@@ -1804,6 +1897,16 @@ class vt_parser
             m.payload.scroll_region.bottom = _clamp(_get_param(1, 0));
             return vt_message_id::set_scrolling_region;
 
+        // 左右边距；模式 69 关闭时由上层解释为 ANSI 保存光标。
+        case u's':
+            if (priv)
+            {
+                return vt_message_id::continue_;
+            }
+            m.payload.horizontal_margin.left = _get_param(0, 0);
+            m.payload.horizontal_margin.right = _get_param(1, 0);
+            return vt_message_id::set_left_right_margin;
+
         // 查询
         case u'n':
             if (_get_param(0) == 6)
@@ -1835,8 +1938,10 @@ class vt_parser
             }
             return vt_message_id::continue_;
 
-        // 软复位
+        // 软复位与 DECRQM private mode 查询
         case u'p':
+            if (priv && _intermediate == '$')
+                return _dispatch_private_mode(false, true);
             if (_intermediate == '!')
                 return vt_message_id::soft_reset;
             return vt_message_id::continue_;

@@ -55,18 +55,16 @@ class render_snapshot
                                               SessionState &session) noexcept;
 
     [[nodiscard]] static render_snapshot from_flags(std::size_t scroll_lines, bool alternate_changed,
-                                                    bool viewport_changed, bool damage, bool cursor_changed,
-                                                    bool cursor_attributes_changed) noexcept
+                                                    bool viewport_changed, bool damage, bool cursor_changed) noexcept
     {
-        return render_snapshot{scroll_lines, alternate_changed, viewport_changed,
-                               damage,       cursor_changed,    cursor_attributes_changed};
+        return render_snapshot{scroll_lines, alternate_changed, viewport_changed, damage, cursor_changed};
     }
 
     [[nodiscard]] render_frame_kind kind() const noexcept
     {
         if (alternate_changed_ || viewport_changed_)
             return render_frame_kind::full;
-        if (scroll_lines_ != 0 || damage_ || cursor_changed_ || cursor_attributes_changed_)
+        if (scroll_lines_ != 0 || damage_ || cursor_changed_)
             return render_frame_kind::incremental;
         return render_frame_kind::none;
     }
@@ -76,16 +74,11 @@ class render_snapshot
         return scroll_lines_;
     }
 
-    [[nodiscard]] bool cursor_attributes_changed() const noexcept
-    {
-        return cursor_attributes_changed_;
-    }
-
   private:
     render_snapshot(std::size_t scroll_lines, bool alternate_changed, bool viewport_changed, bool damage,
-                    bool cursor_changed, bool cursor_attributes_changed) noexcept
+                    bool cursor_changed) noexcept
         : scroll_lines_{scroll_lines}, alternate_changed_{alternate_changed}, viewport_changed_{viewport_changed},
-          damage_{damage}, cursor_changed_{cursor_changed}, cursor_attributes_changed_{cursor_attributes_changed}
+          damage_{damage}, cursor_changed_{cursor_changed}
     {
     }
 
@@ -94,17 +87,12 @@ class render_snapshot
     bool viewport_changed_{};
     bool damage_{};
     bool cursor_changed_{};
-    bool cursor_attributes_changed_{};
 };
 
 inline render_snapshot render_snapshot::take(screen::screen_buffer &screen, console::console_state &console) noexcept
 {
-    return render_snapshot{screen.take_scroll_up(),
-                           false,
-                           false,
-                           screen.has_damage(),
-                           console.output.take_cursor_changed(),
-                           console.output.take_cursor_attributes_changed()};
+    return render_snapshot{screen.take_scroll_up(), false, false, screen.has_damage(),
+                           console.output.take_cursor_changed()};
 }
 
 template <typename SessionState>
@@ -134,7 +122,7 @@ inline void render_snapshot_frame(const render_snapshot &snapshot, screen::scree
         progress.invalidate();
         if (snapshot.kind() == render_frame_kind::full)
         {
-            vtserializer::render_viewport(output, screen, cursor, &console, false, move_cursor, false);
+            vtserializer::render_viewport(output, screen, cursor, console, false, move_cursor, false);
         }
         else
         {
@@ -143,18 +131,12 @@ inline void render_snapshot_frame(const render_snapshot &snapshot, screen::scree
         }
         screen.clear_damage();
         note_terminal_cursor(progress, screen, cursor);
-        if (snapshot.cursor_attributes_changed())
-        {
-            vtserializer::append_cursor_visibility(output, console.cursor().visible);
-            vtserializer::append_cursor_shape(output, console.cursor().style, console.cursor().blinking,
-                                              console.cursor().default_shape);
-        }
         return;
     }
     switch (snapshot.kind())
     {
     case render_frame_kind::full:
-        vtserializer::render_viewport(output, screen, cursor, &console, false, move_cursor);
+        vtserializer::render_viewport(output, screen, cursor, console, false, move_cursor, true);
         screen.clear_damage();
         note_terminal_cursor(progress, screen, cursor);
         break;
@@ -169,12 +151,6 @@ inline void render_snapshot_frame(const render_snapshot &snapshot, screen::scree
         break;
     case render_frame_kind::none:
         break;
-    }
-    if (snapshot.cursor_attributes_changed())
-    {
-        vtserializer::append_cursor_visibility(output, console.cursor().visible);
-        vtserializer::append_cursor_shape(output, console.cursor().style, console.cursor().blinking,
-                                          console.cursor().default_shape);
     }
 }
 

@@ -40,6 +40,40 @@ add_test(NAME TerminalSink.Overlapped COMMAND test_terminal_sink_overlapped)
 set_tests_properties(TerminalSink.Overlapped PROPERTIES LABELS "terminalsink" TIMEOUT 30)
 set_tests_properties(TerminalSink.Reference PROPERTIES LABELS "terminalsink" TIMEOUT 30)
 
+add_executable(test_terminal_sink_backpressure
+    test_terminal_sink_backpressure.cpp)
+target_link_libraries(test_terminal_sink_backpressure PRIVATE libcorepty)
+add_test(NAME TerminalSink.Backpressure COMMAND test_terminal_sink_backpressure)
+set_tests_properties(TerminalSink.Backpressure PROPERTIES LABELS "terminalsink" TIMEOUT 30)
+
+add_executable(test_pipe_carrier
+    test_pipe_carrier.cpp
+)
+target_link_libraries(test_pipe_carrier PRIVATE libcorepty)
+add_test(NAME ConptyIO.PipeCarrier COMMAND test_pipe_carrier)
+set_tests_properties(ConptyIO.PipeCarrier PROPERTIES LABELS "conptyio" TIMEOUT 30)
+
+add_executable(test_query_surface
+    test_query_surface.cpp
+)
+target_link_libraries(test_query_surface PRIVATE libcorepty)
+add_test(NAME ConsoleQuery.Surface COMMAND test_query_surface)
+set_tests_properties(ConsoleQuery.Surface PROPERTIES LABELS "consolekernel" TIMEOUT 30)
+
+add_executable(test_conpty_surface
+    test_conpty_surface.cpp
+)
+target_link_libraries(test_conpty_surface PRIVATE libcorepty)
+add_test(NAME ConptyIO.Surface COMMAND test_conpty_surface)
+set_tests_properties(ConptyIO.Surface PROPERTIES LABELS "conptyio" TIMEOUT 30)
+
+add_executable(test_raw_output_relay
+    test_raw_output_relay.cpp
+)
+target_link_libraries(test_raw_output_relay PRIVATE libcorepty)
+add_test(NAME ConptyIO.RawOutputRelay COMMAND test_raw_output_relay)
+set_tests_properties(ConptyIO.RawOutputRelay PROPERTIES LABELS "conptyio" TIMEOUT 30)
+
 
 add_executable(test_console_kernel_ingress
     test_console_kernel_ingress.cpp
@@ -120,12 +154,6 @@ add_executable(test_input_mouse
 target_link_libraries(test_input_mouse PRIVATE libcorepty)
 add_test(NAME ConsoleInput.MouseState COMMAND test_input_mouse)
 set_tests_properties(ConsoleInput.MouseState PROPERTIES LABELS "consoleinput" TIMEOUT 30)
-add_executable(test_output_private_modes
-    test_output_private_modes.cpp
-)
-target_link_libraries(test_output_private_modes PRIVATE libcorepty)
-add_test(NAME ConsoleOutput.PrivateModes COMMAND test_output_private_modes)
-set_tests_properties(ConsoleOutput.PrivateModes PROPERTIES LABELS "consoleoutput" TIMEOUT 30)
 add_executable(test_output_title
     test_output_title.cpp
 )

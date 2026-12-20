@@ -42,3 +42,38 @@ add_executable(test_tab_focus_output
 target_link_libraries(test_tab_focus_output PRIVATE libvtstate)
 add_test(NAME VtState.TabFocusOutput COMMAND test_tab_focus_output)
 set_tests_properties(VtState.TabFocusOutput PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_private_mode_query
+    test_private_mode_query.cpp
+)
+target_link_libraries(test_private_mode_query PRIVATE libvtstate)
+add_test(NAME VtState.PrivateModeQuery COMMAND test_private_mode_query)
+set_tests_properties(VtState.PrivateModeQuery PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_alternate_screen_modes
+    test_alternate_screen_modes.cpp
+)
+target_link_libraries(test_alternate_screen_modes PRIVATE libvtstate)
+add_test(NAME VtState.AlternateScreenModes COMMAND test_alternate_screen_modes)
+set_tests_properties(VtState.AlternateScreenModes PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_erase_color
+    test_erase_color.cpp
+)
+target_link_libraries(test_erase_color PRIVATE libvtstate)
+add_test(NAME VtState.EraseColor COMMAND test_erase_color)
+set_tests_properties(VtState.EraseColor PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_sixel_display
+    test_sixel_display.cpp
+)
+target_link_libraries(test_sixel_display PRIVATE libvtstate)
+add_test(NAME VtState.SixelDisplay COMMAND test_sixel_display)
+set_tests_properties(VtState.SixelDisplay PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_horizontal_margins
+    test_horizontal_margins.cpp
+)
+target_link_libraries(test_horizontal_margins PRIVATE libvtstate)
+add_test(NAME VtState.HorizontalMargins COMMAND test_horizontal_margins)
+set_tests_properties(VtState.HorizontalMargins PROPERTIES LABELS "vtstate" TIMEOUT 30)

@@ -12,13 +12,13 @@ namespace corehost::conpty
 
 // Routes one ConDrv message to the appropriate ingress. It does not own a
 // server handle or a console session; the caller owns the frame lifetime.
-template <typename Connection = coreio::server_connection>
+template <typename Connection, typename Surface>
 class console_server_ingress
 {
   public:
     using connection_type = console_connection_ingress<Connection>;
 
-    console_server_ingress(connection_type &connection, console::console_kernel_ingress &kernel,
+    console_server_ingress(connection_type &connection, console::console_kernel_ingress<Surface> &kernel,
                            console_raw_ingress &raw, win32::handle_view server) noexcept
         : connection_{connection}, kernel_{kernel}, raw_{raw}, server_{server}
     {
@@ -70,7 +70,7 @@ class console_server_ingress
 
   private:
     connection_type &connection_;
-    console::console_kernel_ingress &kernel_;
+    console::console_kernel_ingress<Surface> &kernel_;
     console_raw_ingress &raw_;
     win32::handle_view server_;
 };

@@ -8,7 +8,9 @@
 #include "utility/raw_buffer.hpp"
 #include "utility/numeric.hpp"
 #include "libconfig/config.hpp"
+#include "libinterop/win32_types.hpp"
 #include "output_state.hpp"
+#include "private_mode.hpp"
 #include "libscreen/screen_buffer.hpp"
 
 #include <Windows.h>
@@ -112,53 +114,6 @@ struct selection_range
 
 static_assert(sizeof(selection_range) == 16);
 
-// DEC private modes are sparse but the valid range is 0..2047. This small
-// fixed bitset keeps the same range while avoiding std bitset's checked
-// narrow API on the per-input mouse_tracking() path.
-class private_mode_set
-{
-  public:
-    static constexpr std::size_t capacity = 2048;
-    static constexpr std::size_t word_bits = 64;
-    static constexpr std::size_t word_count = capacity / word_bits;
-
-    [[nodiscard]] bool test(std::size_t mode) const noexcept
-    {
-        assert(mode < capacity);
-        const auto mask = std::uint64_t{1} << (mode % word_bits);
-        return (words_[mode / word_bits] & mask) != 0;
-    }
-
-    // Returns true when the bit changed.
-    bool set(std::size_t mode, bool enabled) noexcept
-    {
-        assert(mode < capacity);
-        const auto mask = std::uint64_t{1} << (mode % word_bits);
-        auto &word = words_[mode / word_bits];
-        const auto previous = word;
-        if (enabled)
-            word |= mask;
-        else
-            word &= ~mask;
-        return ((previous & mask) != 0) != enabled;
-    }
-
-    // 1000/1002/1003 are all in the same bitmap word. Check them with one load
-    // on the input hot path instead of three independent test() calls.
-    [[nodiscard]] bool mouse_tracking() const noexcept
-    {
-        constexpr auto word_index = std::size_t{1000} / word_bits;
-        static_assert(std::size_t{1002} / word_bits == word_index);
-        static_assert(std::size_t{1003} / word_bits == word_index);
-        constexpr auto mask = (std::uint64_t{1} << (1000 % word_bits)) | (std::uint64_t{1} << (1002 % word_bits)) |
-                              (std::uint64_t{1} << (1003 % word_bits));
-        return (words_[word_index] & mask) != 0;
-    }
-
-  private:
-    std::array<std::uint64_t, word_count> words_{};
-};
-
 // Console-level state shared by VT and Console API paths. This deliberately
 // remains separate from page/cell storage: cursor, tabs, margins, selection and
 // search matches are screen state, not persistent cell content.
@@ -186,9 +141,7 @@ class console_state
     void save_alt_cursor(screen::screen_buffer &screen) noexcept;
     [[nodiscard]] bool restore_alt_cursor(screen::screen_buffer &screen) noexcept;
 
-    bool wrap_at_eol{true};
     bool insert_mode{false};
-    bool origin_mode{false};
     bool dec_line_drawing_mode{false};
     screen::cell_style default_style{screen::default_cell_style};
     screen::cell_style plain_style{screen::default_cell_style};
@@ -218,17 +171,13 @@ class console_state
     std::size_t command_history_limit{50};
     std::uint32_t display_mode{};
     bool line_drawing_charset{};
-    bool keypad_application{};
     // 输出侧一次性增量（光标/标题/历史/私有模式…），由当前载体一帧一次取走。
     output_state output;
     bool has_read_input{};
     // 最近一次上报给客户端的窗口尺寸；用于抑制重复的 window-buffer-size 事件。
     interop::cell_extent last_window_size{};
 
-    bool win32_input_mode{true};
-    bool win32_input_changed{};
     bool echo_line_feed{};
-    private_mode_set private_modes;
     std::uint32_t output_code_page{};
     std::uint32_t font_index{};
     interop::font_extent font_size{8, 12};
@@ -266,9 +215,26 @@ class console_state
         return scroll_bottom_;
     }
 
+    [[nodiscard]] interop::column_count scroll_left() const noexcept
+    {
+        return scroll_left_;
+    }
+
+    [[nodiscard]] interop::column_count scroll_right() const noexcept
+    {
+        return scroll_right_;
+    }
+
+    [[nodiscard]] bool in_horizontal_margins(interop::column_count x) const noexcept
+    {
+        return x >= scroll_left_ && x <= scroll_right_;
+    }
+
     // 尺寸来自 screen_buffer，这里只在设置滚动区时按需传入。
     void set_scroll_region(interop::row_count top, interop::row_count bottom, interop::row_count height);
     void reset_scroll_region(interop::row_count height) noexcept;
+    void set_horizontal_margins(interop::column_count left, interop::column_count right) noexcept;
+    void reset_horizontal_margins(interop::column_count width) noexcept;
     [[nodiscard]] bool in_scroll_region(interop::row_count y) const noexcept;
 
     [[nodiscard]] tab_stop_table &tabs() noexcept
@@ -300,29 +266,210 @@ class console_state
     void selected_text_into(const screen::screen_buffer &buffer, String &result);
     void set_keypad_application(bool value) noexcept
     {
-        if (keypad_application == value)
-        {
-            return;
-        }
-        keypad_application = value;
+        (void)set_private_mode(private_mode::keypad_application, value);
     }
 
     [[nodiscard]] bool mouse_tracking() const noexcept
     {
-        return private_modes.mouse_tracking();
+        return private_modes_.mouse_tracking();
     }
 
-    void set_private_mode(std::uint16_t mode, bool enabled)
+    [[nodiscard]] mouse_tracking_mode tracking_mode() const noexcept
     {
-        if (mode >= private_mode_set::capacity)
+        return private_modes_.tracking();
+    }
+
+    [[nodiscard]] mouse_encoding_mode mouse_encoding() const noexcept
+    {
+        return private_modes_.encoding();
+    }
+
+    [[nodiscard]] std::uint32_t mouse_tracking_generation() const noexcept
+    {
+        return private_modes_.tracking_generation();
+    }
+
+    [[nodiscard]] bool processed_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_processed_input) != 0;
+    }
+
+    [[nodiscard]] bool line_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_line_input) != 0;
+    }
+
+    [[nodiscard]] bool echo_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_echo_input) != 0;
+    }
+
+    [[nodiscard]] bool window_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_window_input) != 0;
+    }
+
+    [[nodiscard]] bool mouse_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_mouse_input) != 0;
+    }
+
+    [[nodiscard]] bool virtual_terminal_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_virtual_terminal_input) != 0;
+    }
+
+    [[nodiscard]] bool input_insert_mode() const noexcept
+    {
+        return ((input_mode | input_private_mode) & interop::win32::enable_insert_mode) != 0;
+    }
+
+    [[nodiscard]] bool quick_edit_mode() const noexcept
+    {
+        return ((input_mode | input_private_mode) & interop::win32::enable_quick_edit_mode) != 0;
+    }
+
+    [[nodiscard]] bool input_auto_position_mode() const noexcept
+    {
+        return ((input_mode | input_private_mode) & interop::win32::enable_auto_position) != 0;
+    }
+
+    [[nodiscard]] bool processed_output() const noexcept
+    {
+        return (output_mode & interop::win32::enable_processed_output) != 0;
+    }
+
+    [[nodiscard]] bool auto_wrap() const noexcept
+    {
+        return (output_mode & interop::win32::enable_wrap_at_eol_output) != 0;
+    }
+
+    [[nodiscard]] bool virtual_terminal_processing() const noexcept
+    {
+        return (output_mode & interop::win32::enable_virtual_terminal_processing) != 0;
+    }
+
+    [[nodiscard]] bool disable_newline_auto_return() const noexcept
+    {
+        return (output_mode & interop::win32::disable_newline_auto_return) != 0;
+    }
+
+    [[nodiscard]] bool private_mode_enabled(private_mode mode) const noexcept
+    {
+        switch (mode)
+        {
+        case private_mode::auto_wrap:
+            return auto_wrap();
+        case private_mode::cursor_blinking:
+            return cursor_.blinking;
+        case private_mode::cursor_visible:
+            return cursor_.visible;
+        case private_mode::alternate_screen_no_save:
+        case private_mode::alternate_screen_clear:
+        case private_mode::save_cursor:
+        case private_mode::alternate_screen:
+            assert(false);
+            return false;
+        case private_mode::text_measurement:
+            assert(false);
+            return false;
+        case private_mode::invalid:
+            assert(false);
+            return false;
+        default:
+            return private_modes_.test(mode);
+        }
+    }
+
+    [[nodiscard]] bool private_mode_enabled(std::uint16_t number) const noexcept
+    {
+        const auto mode = private_mode_from_number(number);
+        return mode != private_mode::invalid && private_mode_enabled(mode);
+    }
+
+    // Returns true when the stored value changed.
+    bool set_private_mode(private_mode mode, bool enabled) noexcept
+    {
+        switch (mode)
+        {
+        case private_mode::auto_wrap: {
+            const auto mask = interop::win32::enable_wrap_at_eol_output;
+            const auto previous = (output_mode & mask) != 0;
+            if (previous == enabled)
+            {
+                return false;
+            }
+            if (enabled)
+            {
+                output_mode |= mask;
+            }
+            else
+            {
+                output_mode &= ~mask;
+            }
+            return true;
+        }
+        case private_mode::cursor_blinking:
+            if (cursor_.blinking == enabled)
+            {
+                return false;
+            }
+            cursor_.blinking = enabled;
+            return true;
+        case private_mode::cursor_visible:
+            if (cursor_.visible == enabled)
+            {
+                return false;
+            }
+            cursor_.visible = enabled;
+            return true;
+        case private_mode::alternate_screen_no_save:
+        case private_mode::alternate_screen_clear:
+        case private_mode::save_cursor:
+        case private_mode::alternate_screen:
+        case private_mode::text_measurement:
+            return false;
+        case private_mode::ansi:
+            // DECANM always soft-resets the G0 charset selection, even when
+            // ANSI/VT52 mode itself does not change.
+            line_drawing_charset = false;
+            return private_modes_.set(mode, enabled);
+        case private_mode::invalid:
+            return false;
+        default:
+            if (!private_modes_.set(mode, enabled))
+            {
+                return false;
+            }
+            return true;
+        }
+    }
+
+    void set_private_mode(std::uint16_t number, bool enabled) noexcept
+    {
+        const auto mode = private_mode_from_number(number);
+        if (mode == private_mode::invalid)
         {
             return;
         }
-        if (!private_modes.set(mode, enabled))
+        (void)set_private_mode(mode, enabled);
+    }
+
+    void reset_private_modes(bool ris) noexcept
+    {
+        for (const auto &definition : private_mode_definitions)
         {
-            return;
+            if (definition.query != private_mode_query_kind::temporary)
+            {
+                continue;
+            }
+            const auto reset = ris ? definition.reset_on_ris : definition.reset_on_decstr;
+            if (!reset)
+            {
+                continue;
+            }
+            (void)set_private_mode(definition.mode, definition.initial);
         }
-        output.private_modes_changed = true;
     }
 
     static constexpr std::size_t no_history_selection = static_cast<std::size_t>(-1);
@@ -399,9 +546,12 @@ class console_state
     [[nodiscard]] bool is_selected(interop::column_count x, interop::virtual_row_index y) const noexcept;
 
   private:
+    private_mode_state private_modes_;
     cursor_state cursor_;
     interop::row_count scroll_top_{};
     interop::row_count scroll_bottom_{};
+    interop::column_count scroll_left_{};
+    interop::column_count scroll_right_{};
     tab_stop_table tabs_;
     selection_range selection_;
 };
@@ -482,9 +632,13 @@ inline console_state::console_state(interop::column_count width, interop::row_co
     input_code_page = initial_console_code_page();
     output_code_page = input_code_page;
     scroll_bottom_ = interop::to_row_count(height - 1);
-    input_mode = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0040;
-    input_private_mode = 0x0020 | 0x0040 | 0x0100;
-    output_mode = 0x0001 | 0x0002;
+    reset_horizontal_margins(width);
+    input_mode = interop::win32::enable_processed_input | interop::win32::enable_line_input |
+                 interop::win32::enable_echo_input | interop::win32::enable_mouse_input |
+                 interop::win32::enable_quick_edit_mode;
+    input_private_mode = interop::win32::enable_insert_mode | interop::win32::enable_quick_edit_mode |
+                         interop::win32::enable_auto_position;
+    output_mode = interop::win32::enable_processed_output | interop::win32::enable_wrap_at_eol_output;
     reset_tab_stops(width);
 }
 
@@ -494,6 +648,7 @@ inline void console_state::resize(interop::column_count width, interop::row_coun
 
     tabs_.resize(width, false);
     reset_scroll_region(height);
+    reset_horizontal_margins(width);
     clear_selection();
 }
 
@@ -532,7 +687,6 @@ inline bool console_state::restore_alt_cursor(screen::screen_buffer &screen) noe
     {
         return false;
     }
-    output.cursor_changed = true;
     default_style = alt_saved_cursor.style;
     if (keep_default_shape)
     {
@@ -540,8 +694,6 @@ inline bool console_state::restore_alt_cursor(screen::screen_buffer &screen) noe
         // global terminal state and must survive the alternate-buffer switch
         // that edit.exe performs after emitting "0 q".
         cursor_.default_shape = true;
-        output.cursor_attributes_changed = true;
-        output.cursor_changed = true;
     }
     return true;
 }
@@ -565,6 +717,20 @@ inline void console_state::reset_scroll_region(interop::row_count height) noexce
 inline bool console_state::in_scroll_region(interop::row_count y) const noexcept
 {
     return y >= scroll_top_ && y <= scroll_bottom_;
+}
+
+inline void console_state::set_horizontal_margins(interop::column_count left, interop::column_count right) noexcept
+{
+    assert(left <= right);
+    scroll_left_ = left;
+    scroll_right_ = right;
+}
+
+inline void console_state::reset_horizontal_margins(interop::column_count width) noexcept
+{
+    assert(width != 0);
+    scroll_left_ = 0;
+    scroll_right_ = interop::to_column_count(width - 1);
 }
 
 inline void console_state::reset_tab_stops(interop::column_count width)

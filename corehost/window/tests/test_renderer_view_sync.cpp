@@ -3,6 +3,7 @@
 #include "console_state.hpp"
 #include "renderer_composition_state.hpp"
 #include "renderer_row_cache.hpp"
+#include "renderer_text_style.hpp"
 #include "renderer_view.hpp"
 #include "screen_buffer.hpp"
 
@@ -34,9 +35,7 @@ void check(bool condition, const char *what)
 bool sync(renderer_view &view, screen_buffer &screen, console_state &state, bool force_full, bool cleared = false,
           std::size_t scrolled_rows = 0, UINT dpi = 96)
 {
-    renderer_sync_input input;
-    input.screen = &screen;
-    input.state = &state;
+    renderer_sync_input input{screen, state};
     input.force_full = force_full;
     input.scrolled_rows = scrolled_rows;
     input.scrollback_cleared = cleared;
@@ -61,6 +60,23 @@ int main()
     check(sync(view, screen, state, true), "first sync reports change");
     check(view.buffer().at(0, 0).primary() == u'A', "first sync copies row 0");
     check(view.dirty_full(), "first sync is full");
+
+    // 1b) DECSCNM changes force a full content repaint even when no cell data
+    // changes, and the renderer flag follows the console state.
+    (void)state.set_private_mode(corehost::console::private_mode::screen_reversed, true);
+    check(sync(view, screen, state, false), "screen reverse reports change");
+    check(view.screen_reversed() && view.dirty_full() && view.dirty_virtual_full(),
+          "screen reverse forces full repaint");
+    (void)state.set_private_mode(corehost::console::private_mode::screen_reversed, false);
+    check(sync(view, screen, state, false), "screen reverse reset reports change");
+    check(!view.screen_reversed() && view.dirty_full(), "screen reverse reset forces full repaint");
+
+    corehost::screen::text_style styled{};
+    const auto reversed_style = corehost::window::renderer_style(styled, true);
+    check(corehost::window::renderer_style(styled, false) == styled, "normal style is unchanged");
+    check(reversed_style.attributes != styled.attributes &&
+              corehost::window::renderer_style(reversed_style, true) == styled,
+          "screen reverse toggles the effective negative bit");
 
     // 2) 只有一行变脏时只复制该行，且不破坏其他行。
     (void)screen.write_scalar(1, 1, u'B', style);
@@ -131,9 +147,7 @@ int main()
         (void)flag_screen.write_scalar(0, 0, u'X', flag_style);
         flag_state.output.alternate_changed = true;
 
-        renderer_sync_input input;
-        input.screen = &flag_screen;
-        input.state = &flag_state;
+        renderer_sync_input input{flag_screen, flag_state};
         input.force_full = true;
         input.dpi = 96;
         check(flag_view.sync_from(input), "flag sync reports initial change");

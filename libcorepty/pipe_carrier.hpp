@@ -29,10 +29,11 @@ class pipe_carrier
                  win32::event_view visibility_event, const std::atomic<bool> &visible_state)
         : writer_{vt_out}, sink_{writer_, context, shared, render_event, visibility_event, visible_state}
     {
-        // 清屏 + 归位 + Win32 Input Mode；inherit_cursor 时请求一次光标位置。
+        // 清屏 + 归位 + Focus Event Mode + Win32 Input Mode；inherit_cursor 时请求一次光标位置。
         vtserializer::append_clear_screen(writer_.buffer());
         vtserializer::append_cup(writer_.buffer(), 0, 0);
-        vtserializer::append_private_mode(writer_.buffer(), u8"9001", true);
+        vtserializer::append_private_mode(writer_.buffer(), console::private_mode::focus_events, true);
+        vtserializer::append_private_mode(writer_.buffer(), console::private_mode::win32_input, true);
         if (inherit_cursor)
         {
             vtserializer::append_request_cursor_position(writer_.buffer());
@@ -59,10 +60,42 @@ class pipe_carrier
     }
 
     // 退出前同步写私有模式关闭序列（关闭 Win32 Input Mode / Focus Event Mode）。
-    void write_private_mode(std::u8string_view mode, bool enabled)
+    void write_private_mode(console::private_mode mode, bool enabled)
     {
-        vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
-        writer_.flush();
+        sink_.write_private_mode(mode, enabled);
+    }
+
+    void begin_application_vt()
+    {
+        sink_.begin_application_vt();
+    }
+
+    // 应用原始 VT 进入与生成帧相同的有序终端输出路径；本地应用结果已应用后
+    // 追加到当前 batch，由 end_application_vt 一次性写出并吸收输出增量。
+    void append_application_vt(std::u16string_view sequence, bool understood, bool reset_shadow)
+    {
+        sink_.append_application_vt(sequence, understood, reset_shadow);
+    }
+
+    void append_private_mode(console::private_mode mode, bool enabled)
+    {
+        sink_.append_private_mode(mode, enabled);
+    }
+
+    void end_application_vt()
+    {
+        sink_.end_application_vt();
+    }
+
+    void write_mouse_input_mode(bool enabled)
+    {
+        sink_.write_mouse_input_mode(enabled);
+    }
+
+    // 调用者持有 console lock。先输出此前的 API 屏幕变化，再发原始 VT/API 模式。
+    void flush_pending_output()
+    {
+        sink_.flush_pending_output();
     }
 
     [[nodiscard]] win32::event_view closed_event() const noexcept

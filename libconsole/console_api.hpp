@@ -8,7 +8,9 @@
 #include "libscreen/screen_buffer.hpp"
 
 #include "libinterop/win32_types.hpp"
+#include "console_surface.hpp"
 #include "input.hpp"
+#include "vt_output_processor.hpp"
 #include "line_editor.hpp"
 #include "libcoreio/input_payload.hpp"
 #include "libcoreio/process_registry.hpp"
@@ -153,7 +155,9 @@ static_assert(static_cast<std::uint32_t>(level3_api::set_current_font) ==
               static_cast<std::uint32_t>(ConsolepSetCurrentFont - CONSOLE_FIRST_API_NUMBER(3)));
 
 // Native console-facing operations. This layer owns cursor advancement and
-// ABI projection, while libscreen owns cell storage.
+// ABI projection, while libscreen owns cell storage. The compile-time Surface
+// isolates terminal-less and ConPTY output/query policy without virtual calls.
+template <typename Surface>
 class console_api
 {
   public:
@@ -165,12 +169,17 @@ class console_api
     };
     console_api(screen::screen_buffer &buffer, console::console_state &state, consoleinput::input_channel &input,
                 coreio::condrv_objects &objects, coreio::window_endpoint &window, coreio::process_registry &processes,
-                coreio::input_payload_reader &payload) noexcept
+                coreio::input_payload_reader &payload, Surface surface) noexcept
         : buffer_{buffer}, state_{state}, input_{input}, objects_{objects}, window_{window}, processes_{processes},
-          payload_{payload}
+          payload_{payload}, surface_{std::move(surface)}, output_processor_{surface_, buffer_, state_, input_}
     {
         state_.last_window_size = interop::cell_extent{buffer_.width(), buffer_.height()};
         state_.plain_style = buffer_.style_for_attributes(0x07);
+    }
+
+    [[nodiscard]] console::vt_output_processor<Surface> &output_processor() noexcept
+    {
+        return output_processor_;
     }
 
     void fill_cells(interop::cell_rect area, char16_t character, std::uint16_t attributes) noexcept
@@ -476,7 +485,7 @@ class console_api
 
     void queue_window_buffer_size_event()
     {
-        if ((state_.input_mode & 0x0008) == 0)
+        if (!state_.window_input())
         {
             return;
         }
@@ -681,7 +690,7 @@ class console_api
         const auto capacity = std::min<std::size_t>(coreio::extra_out<CONSOLE_READCONSOLE_MSG>(message), local);
         auto *output = reinterpret_cast<char16_t *>(coreio::api_out<CONSOLE_READCONSOLE_MSG>(message));
         const auto max_units = capacity / sizeof(char16_t);
-        if ((state_.input_mode & 0x0002) == 0)
+        if (!state_.line_input())
         {
             read_console_unbuffered(message, pending_allowed, request, output, max_units);
             return;
@@ -713,7 +722,7 @@ class console_api
             }
         }
 
-        const bool echo = (state_.input_mode & 0x0004) != 0;
+        const bool echo = state_.echo_input();
         const screen::coord echo_origin = cooked_active_ ? cooked_origin_
                                                          : screen::coord{static_cast<std::int32_t>(buffer_.cursor_x()),
                                                                          static_cast<std::int32_t>(buffer_.cursor_y())};
@@ -808,7 +817,7 @@ class console_api
 
             if (character < u' ')
             {
-                if (character == 3 && (state_.input_mode & 0x0001) != 0)
+                if (character == 3 && state_.processed_input())
                 {
                     cooked_active_ = false;
                     editor.reset();
@@ -817,7 +826,7 @@ class console_api
                     coreio::prepare_completion<CONSOLE_READCONSOLE_MSG>(message, coreio::error::status_alerted);
                     return;
                 }
-                if (request->ProcessControlZ != FALSE && character == 26 && (state_.input_mode & 0x0001) != 0)
+                if (request->ProcessControlZ != FALSE && character == 26 && state_.processed_input())
                 {
                     line_complete = true;
                     break;
@@ -985,7 +994,7 @@ class console_api
         }
         pending_read_kind_ = pending_read_kind::none;
 
-        const bool echo = (state_.input_mode & 0x0004) != 0;
+        const bool echo = state_.echo_input();
         std::size_t units = 0;
         std::size_t index = 0;
         for (; index < parsed; ++index)
@@ -1055,7 +1064,7 @@ class console_api
     {
         const char16_t text[1]{character};
         (void)buffer_.write_text_lines(std::u16string_view{text, 1}, state_.measurement, state_.ambiguous_is_wide,
-                                       state_.default_style, (state_.output_mode & 0x0001) != 0, state_.scroll_top(),
+                                       state_.default_style, state_.auto_wrap(), state_.scroll_top(),
                                        state_.scroll_bottom(), character < 0x80, state_.default_hyperlink);
     }
 
@@ -1365,7 +1374,8 @@ class console_api
         {
             return;
         }
-        info->Mode = input ? (state_.input_mode | 0x0080 | state_.input_private_mode) : state_.output_mode;
+        info->Mode = input ? (state_.input_mode | interop::win32::enable_extended_flags | state_.input_private_mode)
+                           : state_.output_mode;
         coreio::prepare_completion<CONSOLE_MODE_MSG>(message, 0);
         return;
     }
@@ -1377,9 +1387,17 @@ class console_api
         {
             return;
         }
-        constexpr std::uint32_t valid_input = 0x0001 | 0x0002 | 0x0004 | 0x0008 | 0x0010 | 0x0200;
-        constexpr std::uint32_t private_input = 0x0020 | 0x0040 | 0x0080 | 0x0100;
-        constexpr std::uint32_t valid_output = 0x0001 | 0x0002 | 0x0004 | 0x0008 | 0x0010;
+        constexpr std::uint32_t valid_input = interop::win32::enable_processed_input |
+                                              interop::win32::enable_line_input | interop::win32::enable_echo_input |
+                                              interop::win32::enable_window_input | interop::win32::enable_mouse_input |
+                                              interop::win32::enable_virtual_terminal_input;
+        constexpr std::uint32_t private_input =
+            interop::win32::enable_insert_mode | interop::win32::enable_quick_edit_mode |
+            interop::win32::enable_extended_flags | interop::win32::enable_auto_position;
+        constexpr std::uint32_t valid_output =
+            interop::win32::enable_processed_output | interop::win32::enable_wrap_at_eol_output |
+            interop::win32::enable_virtual_terminal_processing | interop::win32::disable_newline_auto_return |
+            interop::win32::enable_lvb_grid_worldwide;
         if (input)
         {
             const auto requested = info->Mode;
@@ -1388,8 +1406,9 @@ class console_api
                 coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
                 return;
             }
+            const auto old_input_mode = state_.input_mode;
             state_.input_mode = requested & ~private_input;
-            if ((requested & 0x0080) != 0)
+            if ((requested & interop::win32::enable_extended_flags) != 0)
             {
                 state_.input_private_mode = requested & private_input;
             }
@@ -1406,7 +1425,19 @@ class console_api
             // tracking（1000/1002/1003/1006）由应用自己的输出序列管理；
             // edit.exe 会在不设置 ENABLE_MOUSE_INPUT 的情况下启用 SGR
             // mouse tracking，SetConsoleMode 不应清除这些私有模式。
-            state_.set_private_mode(1004, (state_.input_mode & 0x0008) != 0);
+            // 1004 同样是 VT 输入模式，不受 ENABLE_WINDOW_INPUT 控制；非 VT
+            // 输入模式的窗口焦点始终产生 FOCUS_EVENT。
+            //
+            // Conhost nevertheless tells the terminal about the effective API
+            // mouse-input switch with ?1003;1006, without changing the local
+            // private-mode state (the two sources are independent).
+            const bool quick_edit = state_.quick_edit_mode();
+            const bool old_mouse = ((old_input_mode & interop::win32::enable_mouse_input) != 0) && !quick_edit;
+            const bool new_mouse = ((state_.input_mode & interop::win32::enable_mouse_input) != 0) && !quick_edit;
+            if (old_mouse != new_mouse)
+            {
+                output_processor_.mode_engine().set_console_api_mouse_input(new_mouse);
+            }
         }
         else
         {
@@ -1415,7 +1446,7 @@ class console_api
                 coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
                 return;
             }
-            state_.output_mode = info->Mode;
+            output_processor_.mode_engine().set_console_api_output_mode(info->Mode);
         }
         coreio::prepare_completion(message);
         return;
@@ -1427,8 +1458,13 @@ class console_api
         // 不支持 Win32 的独立 screen buffer；CreateConsoleScreenBuffer
         // 创建的 handle 不会走到这里产生真正的 buffer 切换。
         const bool alternate = objects_.alternate_object != 0 && message.descriptor.Object == objects_.alternate_object;
-        buffer_.set_alternate(alternate);
-        state_.output.alternate_changed = true;
+        const bool was_alternate = buffer_.alternate_active();
+        if (was_alternate == alternate)
+        {
+            coreio::prepare_completion(message);
+            return;
+        }
+        output_processor_.mode_engine().set_console_api_alternate_screen(alternate);
         coreio::prepare_completion(message);
         return;
     }
@@ -2641,10 +2677,8 @@ class console_api
             coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
             return;
         }
-        state_.cursor().visible = info->Visible != FALSE;
-        state_.output.cursor_attributes_changed = true;
         state_.cursor().size = info->CursorSize;
-        state_.output.cursor_changed = true;
+        output_processor_.mode_engine().set_console_api_cursor_visibility(info->Visible != FALSE);
         coreio::prepare_completion(message);
         return;
     }
@@ -2746,32 +2780,7 @@ class console_api
     {
         LOG2("parse_output_text attrs=%04x style=%u len=%zu", state_.default_attributes,
              static_cast<unsigned>(state_.default_style), input.size());
-        const auto size = input.size();
-        auto remaining = input;
-        while (!remaining.empty())
-        {
-            const auto result = vt_parser_.parse(remaining);
-            remaining.remove_prefix(result.consumed);
-            if (result.id == vtparser::vt_message_id::continue_)
-            {
-                break;
-            }
-            if (append_terminal_response(result))
-            {
-                vt_parser_.reset();
-                continue;
-            }
-            if ((result.id == vtparser::vt_message_id::apc_sequence ||
-                 result.id == vtparser::vt_message_id::dcs_sequence) &&
-                vt_applier_.apply_image(result.raw_sequence, buffer_, state_))
-            {
-                vt_parser_.reset();
-                continue;
-            }
-            (void)vtstate::apply(result.id, result.message, buffer_, state_, vt_applier_);
-            vt_parser_.reset();
-        }
-        return size;
+        return output_processor_.parse(input);
     }
 
     void push_converted_input(consoleinput::input_event event, bool append, std::size_t &written)
@@ -2787,30 +2796,16 @@ class console_api
         ++written;
     }
 
-    // 终端查询（如 CPR）的回应必须回到输入队列，供客户端 ReadConsoleInput 读到。
-    [[nodiscard]] bool append_terminal_response(const vtparser::vt_parse_result &result)
-    {
-        utility::raw_u16string response;
-        if (!vtstate::append_terminal_response(result.id, state_, buffer_, response))
-        {
-            return false;
-        }
-        const auto size = response.size();
-        input_.push(consoleinput::input_event{std::move(response)});
-        LOG2("terminal response id=%d size=%zu", static_cast<int>(result.id), size);
-        return true;
-    }
-
     std::size_t write_console_text(std::u16string_view text) noexcept
     {
         // ENABLE_VIRTUAL_TERMINAL_PROCESSING: 输出文本带转义序列，由 api 自己的
         // 解析器解释，不经过上层模块。
-        if ((state_.output_mode & 0x0004) != 0)
+        if (state_.virtual_terminal_processing())
         {
             return parse_output_text(text);
         }
         return buffer_.write_text_lines(text, state_.measurement, state_.ambiguous_is_wide, state_.default_style,
-                                        (state_.output_mode & 0x0001) != 0, state_.scroll_top(), state_.scroll_bottom(),
+                                        state_.auto_wrap(), state_.scroll_top(), state_.scroll_bottom(),
                                         consoleinput::is_ascii_text(text), state_.default_hyperlink);
     }
 
@@ -3075,13 +3070,10 @@ class console_api
     coreio::condrv_objects &objects_;
     // 窗口通路的端点由入口拥有，这里只读引用。
     coreio::window_endpoint &window_;
-    // 输出方向的 VT 解析器。输入方向在 console_kernel_ingress 里另有自己的一份，
-    // 两者不共享状态。
-    utility::raw_u16buffer vt_raw_;
-    vtparser::vt_parser vt_parser_{vt_raw_};
-    vtstate::state_applier vt_applier_;
     coreio::process_registry &processes_;
     coreio::input_payload_reader &payload_;
+    Surface surface_;
+    console::vt_output_processor<Surface> output_processor_;
     utility::raw_byte_vector<std::u16string_view> alias_exes_seen_;
     utility::raw_byte_vector<std::int32_t> ctrl_targets_;
     // Large enough for one complete terminal reply (for example an OSC 4
@@ -3107,5 +3099,7 @@ class console_api
     bool cancel_pending_{};
     utility::raw_byte_vector<std::pair<DWORD, DWORD>> ctrl_events_;
 };
+
+using host_console_api = console_api<console::host_console_surface>;
 
 } // namespace corehost::consoleapi

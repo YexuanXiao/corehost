@@ -22,12 +22,12 @@
 namespace corehost::conpty
 {
 
-template <typename Transport, typename Connection, typename Receiver>
+template <typename Transport, typename Connection, typename Receiver, typename Surface>
 class console_session
 {
   public:
     console_session(Transport &transport, Connection connection, win32::handle_view server,
-                    console::console_context &context, consoleapi::console_api &api,
+                    console::console_context &context, consoleapi::console_api<Surface> &api,
                     coreio::process_registry &processes, coreio::condrv_objects &objects, Receiver &receiver)
         : kernel_ingress_{context, api}, connection_{std::move(connection), processes, objects}, raw_{context},
           server_ingress_{connection_, kernel_ingress_, raw_, server}, pump_{server_ingress_},
@@ -74,7 +74,7 @@ class console_session
         return connection_;
     }
 
-    [[nodiscard]] console::console_kernel_ingress &kernel_ingress() noexcept
+    [[nodiscard]] console::console_kernel_ingress<Surface> &kernel_ingress() noexcept
     {
         return kernel_ingress_;
     }
@@ -85,12 +85,15 @@ class console_session
     }
 
   private:
-    console::console_kernel_ingress kernel_ingress_;
+    console::console_kernel_ingress<Surface> kernel_ingress_;
     console_connection_ingress<Connection> connection_;
     console_raw_ingress raw_;
-    console_server_ingress<Connection> server_ingress_;
-    console_server_frame_pump<Connection> pump_;
+    console_server_ingress<Connection, Surface> server_ingress_;
+    console_server_frame_pump<Connection, Surface> pump_;
     coreio::condrv_server_source<Transport, Receiver> server_;
 };
+
+template <typename Transport, typename Connection, typename Receiver>
+using host_console_session = console_session<Transport, Connection, Receiver, console::host_console_surface>;
 
 } // namespace corehost::conpty

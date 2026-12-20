@@ -73,16 +73,20 @@ struct window_input_event
     interop::window_offset mouse_x{};
     interop::window_offset mouse_y{};
     interop::window_offset wheel_delta{};
-    bool focused{};
-    bool button_down{};
-    bool moved{};
-    bool control{};
-    bool shift{};
-    bool alt{};
+    bool focused : 1 {};
+    bool button_down : 1 {};
+    bool moved : 1 {};
+    bool control : 1 {};
+    bool shift : 1 {};
+    bool alt : 1 {};
+    bool wheel_horizontal : 1 {};
+    bool key_down : 1 {true};
+    bool key_repeat : 1 {};
     winrt::WindowsUdk::UI::Themes::VisualTheme visual_theme{};
     char16_t character{};
     std::uint16_t virtual_key{};
     std::uint16_t scan_code{};
+    std::uint16_t repeat_count{1};
     kind type{};
     mouse_button button{};
 };
@@ -427,8 +431,8 @@ class real_window_source
             }
             window_input_event event;
             event.type = window_input_event::kind::mouse;
-            event.mouse_x = static_cast<interop::window_offset>(LOWORD(lparam));
-            event.mouse_y = static_cast<interop::window_offset>(HIWORD(lparam));
+            event.mouse_x = static_cast<interop::window_offset>(static_cast<short>(LOWORD(lparam)));
+            event.mouse_y = static_cast<interop::window_offset>(static_cast<short>(HIWORD(lparam)));
             event.button = window_input_event::mouse_button::left;
             event.moved = message == WM_MOUSEMOVE;
             event.button_down = message != WM_LBUTTONUP && (wparam & MK_LBUTTON) != 0;
@@ -470,6 +474,9 @@ class real_window_source
                                  std::numeric_limits<interop::window_offset>::max()));
             event.moved = true;
             event.button_down = (::GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+            event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            event.control = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            event.alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
             self->deliver(std::move(event));
             return 0;
         }
@@ -477,7 +484,8 @@ class real_window_source
             self->mouse_tracking_ = false;
             return 0;
         }
-        case WM_MOUSEWHEEL: {
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL: {
             POINT point{static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam))};
             (void)::ScreenToClient(hwnd, &point);
             window_input_event event;
@@ -486,6 +494,10 @@ class real_window_source
             event.mouse_x = static_cast<interop::window_offset>(point.x);
             event.mouse_y = static_cast<interop::window_offset>(point.y);
             event.wheel_delta = static_cast<interop::window_offset>(GET_WHEEL_DELTA_WPARAM(wparam));
+            event.wheel_horizontal = message == WM_MOUSEHWHEEL;
+            event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            event.control = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            event.alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
             self->deliver(std::move(event));
             return 0;
         }
@@ -498,9 +510,12 @@ class real_window_source
             event.button = (message == WM_RBUTTONDOWN || message == WM_RBUTTONUP)
                                ? window_input_event::mouse_button::right
                                : window_input_event::mouse_button::middle;
-            event.mouse_x = static_cast<interop::window_offset>(LOWORD(lparam));
-            event.mouse_y = static_cast<interop::window_offset>(HIWORD(lparam));
+            event.mouse_x = static_cast<interop::window_offset>(static_cast<short>(LOWORD(lparam)));
+            event.mouse_y = static_cast<interop::window_offset>(static_cast<short>(HIWORD(lparam)));
             event.button_down = message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN;
+            event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            event.control = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            event.alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
             self->deliver(std::move(event));
             return 0;
         }
@@ -523,6 +538,8 @@ class real_window_source
             event.character = static_cast<char16_t>(wparam);
             event.virtual_key = paired_key;
             event.scan_code = paired_scan;
+            event.repeat_count = static_cast<std::uint16_t>(LOWORD(lparam));
+            event.key_repeat = (lparam & 0x40000000) != 0;
             event.control = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
             event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
             event.alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
@@ -541,6 +558,8 @@ class real_window_source
             event.character = static_cast<char16_t>(wparam);
             event.virtual_key = paired_key;
             event.scan_code = paired_scan;
+            event.repeat_count = static_cast<std::uint16_t>(LOWORD(lparam));
+            event.key_repeat = (lparam & 0x40000000) != 0;
             event.control = control;
             event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
             event.alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
@@ -555,6 +574,24 @@ class real_window_source
             event.type = window_input_event::kind::key;
             event.virtual_key = static_cast<std::uint16_t>(wparam);
             event.scan_code = static_cast<std::uint16_t>(HIWORD(lparam));
+            event.repeat_count = static_cast<std::uint16_t>(LOWORD(lparam));
+            event.key_repeat = (lparam & 0x40000000) != 0;
+            event.control = control;
+            event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            event.alt = alt;
+            self->deliver(std::move(event));
+            return 0;
+        }
+        case WM_KEYUP:
+        case WM_SYSKEYUP: {
+            const bool control = (::GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            const bool alt = (::GetKeyState(VK_MENU) & 0x8000) != 0;
+            window_input_event event;
+            event.type = window_input_event::kind::key;
+            event.virtual_key = static_cast<std::uint16_t>(wparam);
+            event.scan_code = static_cast<std::uint16_t>(HIWORD(lparam));
+            event.repeat_count = static_cast<std::uint16_t>(LOWORD(lparam));
+            event.key_down = false;
             event.control = control;
             event.shift = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
             event.alt = alt;

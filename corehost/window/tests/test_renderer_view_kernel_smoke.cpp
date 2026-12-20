@@ -23,9 +23,7 @@ struct kernel_view_provider
 
     bool provide(corehost::window::renderer_view &view, corehost::window::renderer_composition_state &)
     {
-        corehost::window::renderer_sync_input input;
-        input.screen = &kernel->screen();
-        input.state = &kernel->state();
+        corehost::window::renderer_sync_input input{kernel->screen(), kernel->state()};
         input.force_full = true;
         input.focused = true;
         input.client_size = {320, 200};
@@ -68,7 +66,7 @@ int main()
         corehost::interop::cell_extent{40, 10}, processes, objects, window, payload, input_event.view()};
     auto &state = kernel.state();
     (void)kernel.screen().write_text_lines(u"kernel view", state.measurement, state.ambiguous_is_wide,
-                                           state.default_style, (state.output_mode & 0x0001) != 0, state.scroll_top(),
+                                           state.default_style, state.processed_output(), state.scroll_top(),
                                            state.scroll_bottom(), true, state.default_hyperlink);
 
     corehost::window::test::noop_receiver receiver;

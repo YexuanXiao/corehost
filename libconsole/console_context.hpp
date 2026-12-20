@@ -61,17 +61,13 @@ class console_context
     // 取走本帧的输出增量。必须在持有装配层锁时调用，一次 drain 只调用一次。
     [[nodiscard]] console_output take_output() noexcept
     {
-        console_output output;
-        output.screen = &screen_;
-        output.state = &state_;
+        console_output output{screen_, state_};
         output.scroll_lines = screen_.take_scroll_up();
         output.alternate_changed = state_.output.alternate_changed;
         state_.output.alternate_changed = false;
         output.viewport_changed = state_.output.take_viewport_changed();
         output.damage = screen_.has_damage();
         output.cursor_changed = state_.output.take_cursor_changed();
-        output.cursor_attributes_changed = state_.output.take_cursor_attributes_changed();
-        output.private_modes_changed = state_.output.take_private_modes_changed();
         output.title_changed = state_.output.take_title_changed();
         output.scrollback_cleared = state_.output.take_scrollback_cleared();
         output.window_visibility_changed = state_.output.take_window_visibility_changed();

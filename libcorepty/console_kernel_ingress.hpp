@@ -2,6 +2,8 @@
 
 #include "libconsole/console_api.hpp"
 #include "libconsole/console_context.hpp"
+#include "libconsole/input_focus.hpp"
+#include "libconsole/key_input.hpp"
 #include "libconsole/key_map.hpp"
 
 #include "libvtstate/apply.hpp"
@@ -17,14 +19,15 @@
 namespace corehost::console
 {
 
-// Kernel-side ingress for decoded ConPTY input. It owns the VT parser state
-// that used to live in corepty::session, but never touches HWND, pty handles,
-// terminal_writer, or the old session.
+// Kernel-side ingress for decoded ConPTY input. It owns the separate input and
+// output VT parser states that used to live in corepty::session, but never
+// touches HWND, pty handles, terminal_writer, or the old session.
+template <typename Surface>
 class console_kernel_ingress
 {
   public:
-    console_kernel_ingress(console_context &context, consoleapi::console_api &api) noexcept
-        : context_{context}, api_{api}, parser_{raw_}
+    console_kernel_ingress(console_context &context, consoleapi::console_api<Surface> &api) noexcept
+        : context_{context}, api_{api}, input_parser_{input_raw_}
     {
     }
 
@@ -37,7 +40,7 @@ class console_kernel_ingress
         while (!input.empty())
         {
             const auto offset = original.size() - input.size();
-            const auto result = parser_.parse(input);
+            const auto result = input_parser_.parse(input);
             input.remove_prefix(result.consumed);
             if (result.id == vtparser::vt_message_id::continue_)
             {
@@ -56,13 +59,13 @@ class console_kernel_ingress
                     pending_text_offset_ = offset;
                 }
                 pending_text_size_ += result.message.payload.text.size();
-                parser_.reset();
+                input_parser_.reset();
                 continue;
             }
 
             flush_pending_text(original);
             consume(result);
-            parser_.reset();
+            input_parser_.reset();
         }
 
         flush_pending_text(original);
@@ -106,29 +109,7 @@ class console_kernel_ingress
         text_.resize(static_cast<std::size_t>(units));
 
         auto input = std::u16string_view{text_};
-        while (!input.empty())
-        {
-            const auto result = parser_.parse(input);
-            input.remove_prefix(result.consumed);
-            if (result.id == vtparser::vt_message_id::continue_)
-            {
-                break;
-            }
-            if (respond_terminal_query(result))
-            {
-                parser_.reset();
-                continue;
-            }
-            if ((result.id == vtparser::vt_message_id::apc_sequence ||
-                 result.id == vtparser::vt_message_id::dcs_sequence) &&
-                applier_.apply_image(result.raw_sequence, context_.screen(), context_.state()))
-            {
-                parser_.reset();
-                continue;
-            }
-            (void)vtstate::apply(result.id, result.message, context_.screen(), context_.state(), applier_);
-            parser_.reset();
-        }
+        (void)api_.output_processor().parse(input);
         return units;
     }
 
@@ -167,19 +148,6 @@ class console_kernel_ingress
             utility::raw_u16string{original.substr(pending_text_offset_, pending_text_size_)}});
         pending_text_offset_ = 0;
         pending_text_size_ = 0;
-    }
-
-    [[nodiscard]] bool respond_terminal_query(const vtparser::vt_parse_result &result)
-    {
-        utility::raw_u16string response;
-        if (!vtstate::append_terminal_response(result.id, context_.state(), context_.screen(), response))
-        {
-            return false;
-        }
-        const auto size = response.size();
-        context_.input().push(consoleinput::input_event{std::move(response)});
-        LOG2("terminal response id=%d size=%zu", static_cast<int>(result.id), size);
-        return true;
     }
 
     [[nodiscard]] static std::u16string_view vt_input_sequence(consoleinput::virtual_key key) noexcept
@@ -308,7 +276,7 @@ class console_kernel_ingress
             if ((key->control_state & 0x0008) != 0 && (key->control_state & 0x0002) == 0)
             {
                 const auto vk = std::to_underlying(key->key);
-                if (vk == 'C' && (state.input_mode & 0x0001) != 0)
+                if (vk == 'C' && state.processed_input())
                 {
                     if (key->key_down)
                     {
@@ -333,6 +301,81 @@ class console_kernel_ingress
             {
                 return; // Alt+Esc
             }
+            if (state.virtual_terminal_input())
+            {
+                // The outer terminal keeps sending Win32 input even after the
+                // application disables 9001. Re-encode the parsed key event
+                // through the same local keyboard codec as host input, which
+                // produces a canonical Win32 sequence when 9001 is enabled and
+                // ordinary VT input text when it is disabled.
+                key_input_event input_key;
+                input_key.virtual_key = static_cast<std::uint16_t>(std::to_underlying(key->key));
+                input_key.scan_code = static_cast<std::uint16_t>(key->scan_code & 0x00FFu);
+                input_key.character = key->character;
+                input_key.control_state = key->control_state;
+                input_key.repeat_count = key->repeat_count;
+                input_key.key_down = key->key_down;
+                const bool local_win32 = state.private_mode_enabled(private_mode::win32_input);
+                if (!local_win32)
+                {
+                    if (input_key.key_down)
+                    {
+                        input_key.key_repeat =
+                            has_last_win32_virtual_key_ && last_win32_virtual_key_ == input_key.virtual_key;
+                        has_last_win32_virtual_key_ = true;
+                        last_win32_virtual_key_ = input_key.virtual_key;
+                    }
+                    else
+                    {
+                        has_last_win32_virtual_key_ = false;
+                    }
+                }
+                utility::raw_u16string sequence;
+                if (try_encode_host_key(state, input_key, sequence))
+                {
+                    if (!sequence.empty())
+                    {
+                        input.push(consoleinput::input_event{std::move(sequence)});
+                    }
+                    return;
+                }
+                if (input_key.key_down)
+                {
+                    const bool alt = key_alt(input_key.control_state);
+                    const bool control = key_control(input_key.control_state);
+                    const bool shift = key_shift(input_key.control_state);
+                    const auto key_code = input_key.virtual_key;
+                    if (input_key.character != 0)
+                    {
+                        if (control)
+                        {
+                            input_key.character = control_character(input_key.character);
+                        }
+                        if (alt && state.private_mode_enabled(private_mode::ansi))
+                        {
+                            sequence.push_back(u'\x1b');
+                        }
+                        sequence.push_back(input_key.character);
+                    }
+                    else if (alt && !control && key_code >= u'A' && key_code <= u'Z')
+                    {
+                        if (state.private_mode_enabled(private_mode::ansi))
+                        {
+                            sequence.push_back(u'\x1b');
+                        }
+                        sequence.push_back(static_cast<char16_t>(shift ? key_code : key_code - u'A' + u'a'));
+                    }
+                    else if (control && !alt && key_code >= u'A' && key_code <= u'Z')
+                    {
+                        sequence.push_back(control_character(static_cast<char16_t>(key_code)));
+                    }
+                    if (!sequence.empty())
+                    {
+                        input.push(consoleinput::input_event{std::move(sequence)});
+                    }
+                }
+                return;
+            }
             if (key->character == 0 && screen.alternate_active())
             {
                 if (key->key_down)
@@ -356,15 +399,16 @@ class console_kernel_ingress
 
         // 解析器已经把 `CSI I` / `CSI O` 识别成焦点序列（无参数形式）；
         // 输出方向对同一个 id 另有含义（CHT / 无动作），由 apply 处理。
+        // 焦点输入和主机窗口焦点必须共用同一投递规则。
         if (result.id == vtparser::vt_message_id::focus_in)
         {
-            input.push(consoleinput::input_event{consoleinput::focus_event{.focused = true}});
+            consoleinput::push_focus_input(input, state, true, result.raw_sequence);
             return;
         }
 
         if (result.id == vtparser::vt_message_id::focus_out)
         {
-            input.push(consoleinput::input_event{consoleinput::focus_event{.focused = false}});
+            consoleinput::push_focus_input(input, state, false, result.raw_sequence);
             return;
         }
 
@@ -372,7 +416,7 @@ class console_kernel_ingress
         // 带 Alt 的按键。字符由 payload 携带，不需要再看 raw_sequence。
         if (result.id == vtparser::vt_message_id::esc_character)
         {
-            if ((state.input_mode & 0x0200) != 0)
+            if (state.virtual_terminal_input())
             {
                 input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
                 return;
@@ -392,6 +436,15 @@ class console_kernel_ingress
         // 影响。解析器把未识别序列报成 unknown_sequence；cursor_next_line 和
         // cursor_horiz_absolute 只有输出方向有含义，输入方向同样交回。
         //
+        // VT 输入模式下，终端发来的已识别控制序列也必须原样交给应用；只有
+        // Win32 Input Mode、焦点事件和响应文本由本端按专用协议处理。conhost
+        // 的输入状态机同样在 VT 输入模式下让普通键序列透传。
+        if (state.virtual_terminal_input() && !result.raw_sequence.empty())
+        {
+            input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
+            return;
+        }
+        //
         // 整段作为一个 text 事件入队：read() 在队列边界把它展开成逐单元的 down/up 对，
         // 消费方看到的记录与逐字符入队完全一致，而队列只存一个事件、只唤醒一次。
         // 原样入队也意味着不经过键盘映射重新编码。
@@ -404,21 +457,15 @@ class console_kernel_ingress
             return;
         }
 
-        // 鼠标按键状态归 input_state；先取到本地，解析后无条件写回。
-        // mouse_from_message 只对鼠标消息改动它，因此非鼠标消息写回是空操作。
+        // Mouse input encoding is carried by the sequence itself. In VT input
+        // mode the raw sequence belongs to the application; otherwise it is
+        // converted to a Win32 MOUSE_EVENT. Private tracking state controls what
+        // the terminal sends, not how a received sequence is delivered.
         std::uint32_t buttons = context_.input().mouse_buttons();
         const auto mouse = consoleinput::mouse_from_message(result.id, result.message, &buttons);
-        context_.input().set_mouse_buttons(buttons);
-        if (mouse.has_value() && state.mouse_tracking())
+        if (mouse.has_value())
         {
-            if (screen.alternate_active())
-            {
-                for (const auto ch : result.raw_sequence)
-                {
-                    input.push(consoleinput::input_event{consoleinput::key_from_character(ch, true)});
-                }
-                return;
-            }
+            context_.input().set_mouse_buttons(buttons);
             input.push(consoleinput::input_event{*mouse});
             return;
         }
@@ -568,17 +615,22 @@ class console_kernel_ingress
             return;
         }
 
-        (void)vtstate::apply(result.id, result.message, screen, state, applier_);
+        (void)vtstate::apply(result.id, result.message, screen, state, api_.output_processor().applier());
     }
 
     console_context &context_;
-    consoleapi::console_api &api_;
-    utility::raw_u16buffer raw_;
-    vtparser::vt_parser parser_;
-    vtstate::state_applier applier_;
+    consoleapi::console_api<Surface> &api_;
+    // 终端输入固定按 ANSI 解析（ConPTY 传输始终使用 Win32 输入序列）；
+    // 应用输出由 api_ 的共享 vt_output_processor 统一处理。
+    utility::raw_u16buffer input_raw_;
+    vtparser::vt_parser input_parser_;
     utility::raw_u16string text_;
     std::size_t pending_text_offset_{};
     std::size_t pending_text_size_{};
+    bool has_last_win32_virtual_key_{};
+    std::uint16_t last_win32_virtual_key_{};
 };
+
+using host_console_kernel_ingress = console_kernel_ingress<host_console_surface>;
 
 } // namespace corehost::console

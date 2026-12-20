@@ -30,7 +30,8 @@ class defterm_app
                 bool ambiguous_is_wide, win32::handle_view input_event)
         : transport_{transport}, payload_{server}, objects_{}, window_endpoint_{},
           context_{size, input_event, text_measurement, ambiguous_is_wide},
-          api_{context_.screen(), context_.state(), context_.input(), objects_, window_endpoint_, processes, payload_},
+          api_{context_.screen(), context_.state(), context_.input(), objects_,
+               window_endpoint_,  processes,        payload_,         console::host_console_surface{}},
           session_{transport_, coreio::server_connection{server}, server, context_, api_, processes, objects_, *this},
           carrier_{server}, server_handle_{server}
     {
@@ -70,6 +71,7 @@ class defterm_app
 
     void run()
     {
+        shutdown_guard guard{*this};
         LOG2("defterm app run start");
         carrier_.start();
         LOG2("defterm window started");
@@ -110,8 +112,8 @@ class defterm_app
     console::console_shared_state shared_;
     console::console_context context_;
     // API 服务由 app 装配（C1 第 2 步）。
-    consoleapi::console_api api_;
-    conpty::console_session<Transport, coreio::server_connection, defterm_app> session_;
+    consoleapi::host_console_api api_;
+    conpty::host_console_session<Transport, coreio::server_connection, defterm_app> session_;
     null_carrier carrier_;
     win32::handle_view server_handle_;
     win32::event stop_event_{win32::create_tag, true, false};

@@ -1,0 +1,129 @@
+#pragma once
+
+#include "pipe_carrier.hpp"
+#include "libvtparser/vt_parser.hpp"
+#include "utility/raw_buffer.hpp"
+
+#include <cassert>
+#include <cstdint>
+#include <string_view>
+#include <utility>
+
+namespace corehost::conpty
+{
+
+// ConPTY is attached to a terminal. Application-originated VT that the terminal
+// must own is forwarded verbatim in write order, and local query responses are
+// suppressed because the terminal answers them. Mode, cursor-shape and reset
+// commands are never re-synthesized from final console state.
+class conpty_console_surface
+{
+  public:
+    static constexpr bool owns_terminal_queries = false;
+
+    explicit conpty_console_surface(pipe_carrier &carrier) noexcept : carrier_{carrier}
+    {
+    }
+
+    void begin_application_vt()
+    {
+        carrier_.begin_application_vt();
+    }
+
+    void commit_application_vt(const vtparser::vt_parse_result &result, bool understood)
+    {
+        assert(!result.raw_output.empty());
+        const bool reset_shadow = result.id == vtparser::vt_message_id::full_reset && understood;
+        carrier_.append_application_vt(result.raw_output, understood, reset_shadow);
+        if (result.id == vtparser::vt_message_id::full_reset)
+        {
+            reassert_host_modes();
+        }
+        else if (result.id == vtparser::vt_message_id::private_mode)
+        {
+            reassert_reset_host_modes(result.message);
+        }
+    }
+
+    void end_application_vt()
+    {
+        carrier_.end_application_vt();
+    }
+
+    // Console API changes must reach the terminal through the same ordering
+    // point as application VT. Host surfaces have no terminal and do nothing.
+    void on_console_api_auto_wrap(bool enabled)
+    {
+        carrier_.flush_pending_output();
+        carrier_.write_private_mode(console::private_mode::auto_wrap, enabled);
+    }
+
+    void on_console_api_cursor_visibility(bool visible)
+    {
+        carrier_.flush_pending_output();
+        carrier_.write_private_mode(console::private_mode::cursor_visible, visible);
+    }
+
+    void on_console_api_mouse_input(bool enabled)
+    {
+        carrier_.flush_pending_output();
+        carrier_.write_mouse_input_mode(enabled);
+    }
+
+    void on_console_api_alternate_screen(bool enabled)
+    {
+        carrier_.flush_pending_output();
+        carrier_.write_private_mode(console::private_mode::alternate_screen, enabled);
+    }
+
+    template <typename InputChannel>
+    void deliver_terminal_query(utility::raw_u16string &&, InputChannel &) noexcept
+    {
+        // The raw query has already been forwarded. The terminal's answer will
+        // arrive through the input pipe and is delivered as a response.
+    }
+
+  private:
+    void reassert_reset_host_modes(const vtparser::vt_message &message)
+    {
+        const auto &mode = message.payload.private_mode;
+        if (mode.query || mode.enabled)
+        {
+            return;
+        }
+        bool reassert_focus = false;
+        bool reassert_win32_input = false;
+        for (const auto number : mode.modes)
+        {
+            switch (console::private_mode_from_number(static_cast<std::uint16_t>(number)))
+            {
+            case console::private_mode::focus_events:
+                reassert_focus = true;
+                break;
+            case console::private_mode::win32_input:
+                reassert_win32_input = true;
+                break;
+            default:
+                break;
+            }
+        }
+        if (reassert_focus)
+        {
+            carrier_.append_private_mode(console::private_mode::focus_events, true);
+        }
+        if (reassert_win32_input)
+        {
+            carrier_.append_private_mode(console::private_mode::win32_input, true);
+        }
+    }
+
+    void reassert_host_modes()
+    {
+        carrier_.append_private_mode(console::private_mode::focus_events, true);
+        carrier_.append_private_mode(console::private_mode::win32_input, true);
+    }
+
+    pipe_carrier &carrier_;
+};
+
+} // namespace corehost::conpty

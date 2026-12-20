@@ -128,6 +128,13 @@ target_link_libraries(test_real_window_mouse PRIVATE libcorewindow)
 add_test(NAME Window.RealWindowMouse COMMAND test_real_window_mouse)
 set_tests_properties(Window.RealWindowMouse PROPERTIES LABELS "window" TIMEOUT 30)
 
+add_executable(test_real_window_key
+    test_real_window_key.cpp
+)
+target_link_libraries(test_real_window_key PRIVATE libcorewindow)
+add_test(NAME Window.RealWindowKey COMMAND test_real_window_key)
+set_tests_properties(Window.RealWindowKey PROPERTIES LABELS "window" TIMEOUT 30)
+
 add_executable(test_window_initial_state
     test_window_initial_state.cpp
 )

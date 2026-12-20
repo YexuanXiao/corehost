@@ -580,7 +580,10 @@ class screen_buffer
     void scroll_region_down(interop::cell_rect area, std::size_t lines, cell_style fill_style = default_cell_style);
 
     void resize(interop::cell_extent size, cell_style fill_style = default_cell_style);
+    // The one-argument form clears the alternate buffer on entry and exit.
+    // The two-argument form lets 47 preserve it and 1047 clear it on exit.
     void set_alternate(bool enabled);
+    void set_alternate(bool enabled, bool clear);
     [[nodiscard]] bool alternate_active() const noexcept
     {
         return alternate_active_;
@@ -2780,11 +2783,19 @@ inline void screen_buffer::resize(interop::cell_extent size, cell_style fill_sty
 }
 inline void screen_buffer::set_alternate(bool enabled)
 {
+    set_alternate(enabled, true);
+}
+
+inline void screen_buffer::set_alternate(bool enabled, bool clear)
+{
     if (enabled)
     {
         if (!alternate_active_)
         {
-            alternate_.clear(default_cell_style);
+            if (clear)
+            {
+                alternate_.clear(default_cell_style);
+            }
             alternate_.mark_all_dirty();
             alternate_active_ = true;
         }
@@ -2796,7 +2807,10 @@ inline void screen_buffer::set_alternate(bool enabled)
         return;
     }
 
-    alternate_.clear(default_cell_style);
+    if (clear)
+    {
+        alternate_.clear(default_cell_style);
+    }
     alternate_active_ = false;
     main_.mark_all_dirty();
 }

@@ -11,11 +11,11 @@ namespace corehost::conpty
 
 // 处理一帧；处理不了（RAW_READ / ReadConsoleInput 等要挂起）就记下它，
 // 等输入就绪后由 complete_pending 补完。
-template <typename Connection = coreio::server_connection>
+template <typename Connection, typename Surface>
 class console_server_frame_pump
 {
   public:
-    using ingress_type = console_server_ingress<Connection>;
+    using ingress_type = console_server_ingress<Connection, Surface>;
 
     explicit console_server_frame_pump(ingress_type &ingress) noexcept : ingress_{ingress}
     {

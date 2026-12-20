@@ -6,6 +6,7 @@
 #include "render_state.hpp"
 #include "terminal_writer.hpp"
 #include "utility/log.hpp"
+#include "libvtstate/text.hpp"
 
 #include "win32/event.hpp"
 #include "win32/io.hpp"
@@ -19,6 +20,7 @@
 #include <cassert>
 #include <cstddef>
 #include <atomic>
+#include <mutex>
 #include <span>
 #include <string_view>
 
@@ -52,6 +54,117 @@ class terminal_sink
         assert(!thread_.valid());
         thread_ = win32::basic_thread{&terminal_sink::thread_entry, this, {.name = u"corehost-terminal-writer"}};
     }
+
+    // Start one application output batch. Pending API-driven output is written
+    // before the batch, then the output lock is retained so the whole batch is
+    // composed into the existing writer buffer and written once at end.
+    void begin_application_vt()
+    {
+        assert(!application_vt_batch_active_);
+        std::unique_lock<win32::srwlock> output_lock{output_mutex_};
+        writer_.buffer().clear();
+        const auto bytes = compose(context_.take_output());
+        if (!bytes.empty())
+        {
+            write_frame(bytes);
+        }
+        writer_.buffer().clear();
+        application_vt_previous_cr_ = false;
+        application_output_lock_ = std::move(output_lock);
+        application_vt_batch_active_ = true;
+    }
+
+    // Append one raw application result (or the newly consumed part of a split
+    // sequence) into the batch. The batch is written by end_application_vt.
+    void append_application_vt(std::u16string_view sequence, bool understood, bool reset_shadow)
+    {
+        assert(application_vt_batch_active_);
+        assert(application_output_lock_.owns_lock());
+        if (!sequence.empty())
+        {
+            if (context_.state().disable_newline_auto_return())
+            {
+                vtserializer::append_utf16(writer_.buffer(), sequence);
+            }
+            else
+            {
+                vtserializer::append_utf16_translate_crlf(writer_.buffer(), sequence, application_vt_previous_cr_);
+            }
+        }
+        if (reset_shadow)
+        {
+            assert(understood);
+            shadow_unknown_ = false;
+        }
+        if (!understood)
+        {
+            shadow_unknown_ = true;
+        }
+    }
+
+    // Append a mode reassertion produced by the current application transaction.
+    void append_private_mode(console::private_mode mode, bool enabled)
+    {
+        assert(application_vt_batch_active_);
+        assert(application_output_lock_.owns_lock());
+        vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
+        application_vt_previous_cr_ = false;
+    }
+
+    // Write the composed batch once, then absorb the whole local output delta.
+    void end_application_vt()
+    {
+        assert(application_vt_batch_active_);
+        assert(application_output_lock_.owns_lock());
+        assert(!writer_.buffer().empty());
+        write_frame(writer_.buffer().bytes());
+
+        auto output = context_.take_output();
+        output.screen.clear_damage();
+        if (shadow_unknown_)
+        {
+            progress_.invalidate();
+        }
+        else
+        {
+            corepty::note_terminal_cursor(progress_, output.screen, output.screen.cursor_position());
+        }
+        application_output_lock_.unlock();
+        application_vt_batch_active_ = false;
+    }
+
+    void write_private_mode(console::private_mode mode, bool enabled)
+    {
+        assert(!application_vt_batch_active_);
+        std::unique_lock<win32::srwlock> output_lock{output_mutex_};
+        writer_.buffer().clear();
+        vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
+        write_frame(writer_.buffer().bytes());
+    }
+
+    void write_mouse_input_mode(bool enabled)
+    {
+        assert(!application_vt_batch_active_);
+        std::unique_lock<win32::srwlock> output_lock{output_mutex_};
+        writer_.buffer().clear();
+        vtserializer::append_mouse_input_mode(writer_.buffer(), enabled);
+        write_frame(writer_.buffer().bytes());
+    }
+
+    // Flush pending API-driven output before an application/API mode sequence
+    // or raw VT. The caller holds the console lock, so the writer thread cannot
+    // compose a newer frame; the output lock waits for any in-flight frame.
+    void flush_pending_output()
+    {
+        assert(!application_vt_batch_active_);
+        std::unique_lock<win32::srwlock> output_lock{output_mutex_};
+        writer_.buffer().clear();
+        const auto bytes = compose(context_.take_output());
+        if (!bytes.empty())
+        {
+            write_frame(bytes);
+        }
+    }
     terminal_sink(const terminal_sink &) = delete;
     terminal_sink &operator=(const terminal_sink &) = delete;
 
@@ -61,58 +174,10 @@ class terminal_sink
         writer_.buffer().clear();
         assert(writer_.buffer().empty());
 
-        // 私有模式的转义必须先于本帧内容发出（宿主据此才肯回送 SGR 鼠标序列）。
-        // 状态层只报告"可能变了"；这里拿当前位图与上次发给宿主的快照比较，
-        // 只发最终值：同帧内来回翻转不会产生多余的转义。
-        if (output.private_modes_changed)
-        {
-            const auto &current = output.state->private_modes;
-            for (std::uint16_t mode = 0; mode < console::private_mode_set::capacity; ++mode)
-            {
-                const auto enabled = current.test(mode);
-                if (enabled == last_private_modes_.test(mode))
-                {
-                    continue;
-                }
-                switch (mode)
-                {
-                case 1000:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1000", enabled);
-                    break;
-                case 1002:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1002", enabled);
-                    break;
-                case 1003:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1003", enabled);
-                    break;
-                case 1004:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1004", enabled);
-                    break;
-                case 1005:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1005", enabled);
-                    break;
-                case 1006:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1006", enabled);
-                    break;
-                case 1015:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"1015", enabled);
-                    break;
-                case 2004:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"2004", enabled);
-                    break;
-                case 9001:
-                    vtserializer::append_private_mode(writer_.buffer(), u8"9001", enabled);
-                    break;
-                default:
-                    break;
-                }
-            }
-            last_private_modes_ = current;
-        }
-        // 标题变化用 OSC 0 通知宿主；与私有模式一样，变化由 console_output 带出。
+        // 标题变化用 OSC 0 通知宿主；当前帧由 console_output 带出。
         if (output.title_changed)
         {
-            const auto &title = output.state->title;
+            const auto &title = output.state.title;
             vtserializer::append_window_title(writer_.buffer(), std::u16string_view{title.data(), title.size()});
         }
 
@@ -124,13 +189,24 @@ class terminal_sink
 
         if (output.window_visibility_changed)
         {
-            vtserializer::append_window_visibility(writer_.buffer(), output.state->window_visible);
+            vtserializer::append_window_visibility(writer_.buffer(), output.state.window_visible);
         }
 
-        const auto snapshot = corepty::render_snapshot::from_flags(
-            output.scroll_lines, output.alternate_changed, output.viewport_changed, output.damage,
-            output.cursor_changed, output.cursor_attributes_changed);
-        corepty::render_snapshot_frame(snapshot, *output.screen, *output.state, progress_, writer_.buffer());
+        const auto snapshot =
+            corepty::render_snapshot::from_flags(output.scroll_lines, output.alternate_changed, output.viewport_changed,
+                                                 output.damage, output.cursor_changed);
+        if (shadow_unknown_ && snapshot.kind() != corepty::render_frame_kind::none)
+        {
+            const auto cursor = output.screen.cursor_position();
+            vtserializer::render_viewport(writer_.buffer(), output.screen, cursor, output.state, false, true, true);
+            output.screen.clear_damage();
+            corepty::note_terminal_cursor(progress_, output.screen, cursor);
+            shadow_unknown_ = false;
+        }
+        else
+        {
+            corepty::render_snapshot_frame(snapshot, output.screen, output.state, progress_, writer_.buffer());
+        }
 
         return writer_.buffer().bytes();
     }
@@ -167,17 +243,30 @@ class terminal_sink
             if (wait.index == 2)
             {
                 const bool visible = visible_state_.load(std::memory_order_relaxed);
-                writer_.buffer().clear();
-                vtserializer::append_window_visibility(writer_.buffer(), visible);
-                write_frame(writer_.buffer().bytes());
+                std::unique_lock<win32::srwlock> output_lock;
+                std::span<const char8_t> bytes;
+                {
+                    std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+                    output_lock = std::unique_lock<win32::srwlock>{output_mutex_};
+                    writer_.buffer().clear();
+                    vtserializer::append_window_visibility(writer_.buffer(), visible);
+                    bytes = writer_.buffer().bytes();
+                }
+                assert(!bytes.empty());
+                write_frame(bytes);
                 continue;
             }
             assert(wait.index == 0);
 
             std::span<const char8_t> bytes;
+            std::unique_lock<win32::srwlock> output_lock;
             {
                 std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
                 bytes = compose(context_.take_output());
+                if (!bytes.empty())
+                {
+                    output_lock = std::unique_lock<win32::srwlock>{output_mutex_};
+                }
             }
             if (bytes.empty())
             {
@@ -187,9 +276,14 @@ class terminal_sink
         }
 
         std::span<const char8_t> bytes;
+        std::unique_lock<win32::srwlock> output_lock;
         {
             std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
             bytes = compose(context_.take_output());
+            if (!bytes.empty())
+            {
+                output_lock = std::unique_lock<win32::srwlock>{output_mutex_};
+            }
         }
         if (!bytes.empty())
         {
@@ -286,8 +380,12 @@ class terminal_sink
     bool is_overlapped_{};
     win32::event io_event_;
     OVERLAPPED overlapped_{};
+    win32::srwlock output_mutex_;
     vtstate::terminal_progress progress_;
-    console::private_mode_set last_private_modes_;
+    bool shadow_unknown_{};
+    bool application_vt_previous_cr_{};
+    bool application_vt_batch_active_{};
+    std::unique_lock<win32::srwlock> application_output_lock_;
     win32::basic_thread thread_;
 };
 

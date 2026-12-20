@@ -14,7 +14,7 @@ namespace corehost::conpty
 // maps client object ids to input/output handles and injects the resulting ids
 // into console_api. Raw reads and cooked line editing are intentionally not
 // part of this class.
-template <typename Connection = coreio::server_connection>
+template <typename Connection>
 class console_connection_ingress
 {
   public:

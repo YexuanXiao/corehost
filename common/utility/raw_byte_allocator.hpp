@@ -15,7 +15,7 @@ namespace corehost::utility
 // what byte and character buffers need. Debug standard-library containers
 // rebind allocators to internal non-trivial types such as _Container_proxy;
 // that rebind is the only case allowed to fall back to normal construction.
-template <typename T, bool EnforceTrivial = std::is_trivial_v<T>>
+template <typename T, bool EnforceTrivial>
 struct raw_byte_allocator_impl
 {
     static_assert(!EnforceTrivial || std::is_trivial_v<T>, "raw_byte_allocator requires a trivial value type");
@@ -76,7 +76,7 @@ struct raw_byte_allocator_impl
 };
 
 template <typename T>
-using raw_byte_allocator = raw_byte_allocator_impl<T>;
+using raw_byte_allocator = raw_byte_allocator_impl<T, std::is_trivial_v<T>>;
 
 template <typename T>
 struct raw_vector_allocator : raw_byte_allocator<T>

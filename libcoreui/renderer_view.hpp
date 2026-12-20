@@ -26,8 +26,8 @@ namespace corehost::window
 // 折算成这里的布尔值。
 struct renderer_sync_input
 {
-    screen::screen_buffer *screen{};
-    corehost::console::console_state *state{};
+    screen::screen_buffer &screen;
+    corehost::console::console_state &state;
     bool force_full{};
     bool virtual_full{};
     interop::row_count scrolled_rows{};
@@ -36,6 +36,11 @@ struct renderer_sync_input
     interop::window_extent client_size{};
     UINT dpi{};
     const corehost::console::selection_range *selection_override{};
+
+    renderer_sync_input(screen::screen_buffer &screen_value, corehost::console::console_state &state_value) noexcept
+        : screen{screen_value}, state{state_value}
+    {
+    }
 };
 
 // Complete renderer snapshot. It owns a screen/state copy so render_worker can
@@ -76,6 +81,11 @@ class renderer_view
     [[nodiscard]] bool alternate_active() const noexcept
     {
         return alternate_active_;
+    }
+
+    [[nodiscard]] bool screen_reversed() const noexcept
+    {
+        return screen_reversed_;
     }
 
     [[nodiscard]] UINT dpi() const noexcept
@@ -237,6 +247,7 @@ class renderer_view
     // screen_.alternate_active() here would require switching the mirror page
     // and auditing its history/scroll behavior.
     bool alternate_active_{};
+    bool screen_reversed_{};
     UINT dpi_{};
     std::uint64_t history_appended_total_{};
     std::uint64_t history_trimmed_total_{};
@@ -246,8 +257,8 @@ class renderer_view
 
 [[nodiscard]] inline bool renderer_view::sync_from(const renderer_sync_input &input)
 {
-    auto &source = *input.screen;
-    auto &source_state = *input.state;
+    auto &source = input.screen;
+    auto &source_state = input.state;
 
     bool full = input.force_full;
     history_trimmed_this_sync_ = 0;
@@ -275,6 +286,13 @@ class renderer_view
 
     const bool alternate_changed = alternate_active_ != source.alternate_active();
     if (alternate_changed)
+    {
+        full = true;
+    }
+    const bool screen_reversed = source_state.private_mode_enabled(console::private_mode::screen_reversed);
+    const bool screen_reversed_changed = screen_reversed_ != screen_reversed;
+    screen_reversed_ = screen_reversed;
+    if (screen_reversed_changed)
     {
         full = true;
     }
@@ -339,7 +357,7 @@ class renderer_view
 
     dirty_virtual_rows_.clear();
     dirty_virtual_full_ = dimensions_changed || history_rebuilt_this_sync_ || input.virtual_full || alternate_changed ||
-                          (input.force_full && input.scrolled_rows == 0);
+                          screen_reversed_changed || (input.force_full && input.scrolled_rows == 0);
     if (!dirty_virtual_full_)
     {
         // Output scrolling moves screen rows into history without changing

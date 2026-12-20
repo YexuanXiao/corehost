@@ -205,6 +205,7 @@ class renderer_grid_painter
     interop::render color_scale_{};
     interop::render atlas_scale_{};
     interop::render text_alpha_{};
+    bool reverse_{};
     bool row_has_blinking_{};
 };
 
@@ -338,8 +339,8 @@ inline void renderer_grid_painter::paint_composition_run(const config::corehost_
     {
         return;
     }
-    const auto foreground =
-        foreground_color(rows.styles().at(screen::default_cell_style), scheme.palette, config.text.bold_is_bright);
+    const auto foreground = foreground_color(renderer_style(rows.styles().at(screen::default_cell_style), reverse_),
+                                             scheme.palette, config.text.bold_is_bright);
 
     paint_complex_text(config, scheme, view, rows, glyphs, presenter, frame_.composition, frame_.composition_x, y,
                        foreground, 1.0f, uitext::font_style::regular);
@@ -359,6 +360,7 @@ inline void renderer_grid_painter::begin_frame(const config::corehost_config &co
                                                bool reset_glyph_frame)
 {
     frame_ = value;
+    reverse_ = view.screen_reversed();
     glyphs.begin_frame();
     transient_rows_.clear();
     row_shaped_.begin_frame(glyphs, value.rows, reset_glyph_frame);
@@ -430,7 +432,7 @@ inline bool renderer_grid_painter::paint_row(const config::corehost_config &conf
 {
     clear_row_layers(target);
     complex_runs_.build(config, scheme, rows, glyphs, y, frame_.columns, frame_.composition_x,
-                        frame_.composition_columns, frame_.composition_y, frame_.text_blink_on);
+                        frame_.composition_columns, frame_.composition_y, frame_.text_blink_on, reverse_);
     selection_spans_.build(view, rows, y, frame_.columns, frame_.rows, frame_.window_top_row, frame_.window_start_slot);
     paint_row_cells(config, scheme, view, rows, glyphs, presenter, y);
     finish_row_paint(config, scheme, view, rows, glyphs, presenter, y);
@@ -515,7 +517,7 @@ inline void renderer_grid_painter::paint_selection_spans(const config::corehost_
             continue;
         }
         const auto &cell = rows.cell_at(x, y);
-        const auto &style = rows.style_of(cell);
+        const auto style = renderer_style(rows.style_of(cell), reverse_);
         const auto foreground = foreground_color(style, scheme.palette, config.text.bold_is_bright);
         const auto background = background_color(style, scheme.palette);
         paint_selection(x, y, foreground, background, cell.width());
@@ -881,7 +883,7 @@ inline void renderer_grid_painter::paint_cell(const config::corehost_config &con
     {
         return;
     }
-    const auto &style = rows.style_of(cell);
+    const auto style = renderer_style(rows.style_of(cell), reverse_);
     const auto &palette = scheme.palette;
     const auto foreground = cell_foreground(config, scheme, style);
     const auto background = background_color(style, palette);

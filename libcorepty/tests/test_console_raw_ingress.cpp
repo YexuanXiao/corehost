@@ -14,8 +14,8 @@ int main()
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{80, 25}, processes, objects, window, payload, input_event.view()};
-    kernel.state().input_mode &= ~0x0002;
-    corehost::console::console_kernel_ingress input_ingress{kernel.context(), kernel.api()};
+    kernel.state().input_mode &= ~corehost::interop::win32::enable_line_input;
+    corehost::console::host_console_kernel_ingress input_ingress{kernel.context(), kernel.api()};
     corehost::conpty::console_raw_ingress raw_ingress{kernel.context()};
 
     char empty[1]{};
@@ -69,7 +69,8 @@ int main()
         return EXIT_FAILURE;
     }
 
-    kernel.state().input_mode |= 0x0006;
+    kernel.state().input_mode |=
+        (corehost::interop::win32::enable_line_input | corehost::interop::win32::enable_echo_input);
     input_ingress.feed_input(u"AB\r");
     char cooked[8]{};
     const auto cooked_count = raw_ingress.read(std::span<char>{cooked, sizeof(cooked)});

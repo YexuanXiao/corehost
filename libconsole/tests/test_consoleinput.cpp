@@ -1,5 +1,6 @@
 #include "key_map.hpp"
 #include "line_editor.hpp"
+#include "input_focus.hpp"
 
 #include "win32/event.hpp"
 #include <cstdio>
@@ -207,6 +208,44 @@ int main()
     {
         std::fprintf(stderr, "mouse mapping failed\n");
         return EXIT_FAILURE;
+    }
+
+    // 焦点投递规则：非 VT 输入产生 FOCUS_EVENT；VT 输入由 1004 决定是否
+    // 交回 CSI I/O 文本。主机窗口和 ConPTY 输入都走这一个规则。
+    {
+        corehost::console::console_state focus_state{4, 2};
+        win32::event focus_queue_event{win32::create_tag, true, false};
+        input_state focus_queue_state;
+        input_channel focus_queue{focus_queue_state, focus_queue_event.view()};
+
+        focus_state.input_mode = 0;
+        push_focus_input(focus_queue, focus_state, true, u"\x1b[I");
+        input_event focus_records[2]{};
+        if (focus_queue.read(focus_records) != 1 || focus_records[0].type() != input_event_type::focus ||
+            !focus_records[0].focus().focused)
+        {
+            std::fprintf(stderr, "non-VT focus record failed\n");
+            return EXIT_FAILURE;
+        }
+
+        focus_state.input_mode = corehost::interop::win32::enable_virtual_terminal_input;
+        push_focus_input(focus_queue, focus_state, true, u"\x1b[I");
+        input_event no_focus[1]{};
+        if (focus_queue.read(no_focus) != 0)
+        {
+            std::fprintf(stderr, "VT focus without 1004 must be dropped\n");
+            return EXIT_FAILURE;
+        }
+
+        (void)focus_state.set_private_mode(corehost::console::private_mode::focus_events, true);
+        push_focus_input(focus_queue, focus_state, false, u"\x1b[O");
+        input_event vt_focus[8]{};
+        if (focus_queue.read(vt_focus) != 6 || vt_focus[0].key().character != 0x1b ||
+            vt_focus[4].key().character != u'O')
+        {
+            std::fprintf(stderr, "VT focus sequence delivery failed\n");
+            return EXIT_FAILURE;
+        }
     }
 
     std::printf("libconsole input tests passed\n");
