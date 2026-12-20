@@ -7,7 +7,6 @@
 
 #include <cassert>
 #include <cstdint>
-#include <limits>
 #include <utility>
 
 namespace corehost::console
@@ -171,8 +170,11 @@ struct mouse_input_event
         return false;
     }
 
-    const auto encoding = state.mouse_encoding();
-    const bool sgr = encoding == mouse_encoding_mode::sgr;
+    if (state.mouse_encoding() != mouse_encoding_mode::sgr)
+    {
+        return false;
+    }
+
     const bool release = event.action == mouse_action::release;
     unsigned code = 0;
     switch (event.action)
@@ -193,7 +195,7 @@ struct mouse_input_event
         code = mouse_button_code(event.button);
         break;
     case mouse_action::release:
-        code = sgr ? mouse_button_code(event.button) : 3;
+        code = mouse_button_code(event.button);
         break;
     case mouse_action::move:
         code = pressed_mouse_button_code(event.pressed_buttons) + 0x20u;
@@ -202,43 +204,15 @@ struct mouse_input_event
     code += mouse_modifier_code(event.shift, event.alt, event.control);
 
     assert(event.x >= 0 && event.y >= 0);
-    if (sgr)
-    {
-        output.push_back(u'\x1b');
-        output.push_back(u'[');
-        output.push_back(u'<');
-        utility::append_integer(output, code);
-        output.push_back(u';');
-        utility::append_integer(output, event.x + 1);
-        output.push_back(u';');
-        utility::append_integer(output, event.y + 1);
-        output.push_back(release ? u'm' : u'M');
-        return true;
-    }
-
-    if (encoding == mouse_encoding_mode::none)
-    {
-        // Default X10 coordinates are single printable characters.
-        if (event.x > 94 || event.y > 94)
-        {
-            return false;
-        }
-    }
-    else
-    {
-        constexpr auto max_coordinate = std::numeric_limits<short>::max() - 33;
-        if (event.x > max_coordinate || event.y > max_coordinate)
-        {
-            return false;
-        }
-    }
-
     output.push_back(u'\x1b');
     output.push_back(u'[');
-    output.push_back(u'M');
-    output.push_back(static_cast<char16_t>(code + 32));
-    output.push_back(static_cast<char16_t>(event.x + 33));
-    output.push_back(static_cast<char16_t>(event.y + 33));
+    output.push_back(u'<');
+    utility::append_integer(output, code);
+    output.push_back(u';');
+    utility::append_integer(output, event.x + 1);
+    output.push_back(u';');
+    utility::append_integer(output, event.y + 1);
+    output.push_back(release ? u'm' : u'M');
     return true;
 }
 

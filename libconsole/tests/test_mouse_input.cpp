@@ -1,4 +1,4 @@
-// Host VT mouse encoding: tracking mode filtering, X10/UTF-8/SGR encodings,
+// Host VT mouse encoding: tracking mode filtering, SGR encoding,
 // modifiers, wheel axes and mode 1007 alternate-scroll conversion.
 
 #include "mouse_input.hpp"
@@ -20,7 +20,6 @@ constexpr corehost::console::private_mode tracking_modes[]{
     corehost::console::private_mode::mouse_tracking_button,
     corehost::console::private_mode::mouse_tracking_button_event,
     corehost::console::private_mode::mouse_tracking_any,
-    corehost::console::private_mode::mouse_encoding_utf8,
     corehost::console::private_mode::mouse_encoding_sgr,
 };
 
@@ -103,32 +102,11 @@ int main()
     check_sequence(state, false, mouse_input_event{.action = mouse_action::move, .x = 3, .y = 4}, u"\x1b[<35;4;5M",
                    "1003 hover");
 
-    // Default X10 encoding.
+    // Tracking without SGR has no wire encoding.
     reset_mouse_modes(state);
     (void)state.set_private_mode(private_mode::mouse_tracking_button, true);
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::press, .x = 0, .y = 0}, u"\x1b[M !!",
-                   "X10 left press");
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::release, .x = 0, .y = 0}, u"\x1b[M#!!",
-                   "X10 left release");
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::wheel_left, .x = 0, .y = 0}, u"\x1b[Mb!!",
-                   "X10 wheel left");
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::press, .x = 95, .y = 0}, u"",
-                   "X10 coordinate limit");
-    (void)state.set_private_mode(private_mode::mouse_tracking_any, true);
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::move, .x = 1, .y = 2}, u"\x1b[MC\"#",
-                   "X10 hover");
-
-    // UTF-8 1005 coordinates use the extended range.
-    reset_mouse_modes(state);
-    (void)state.set_private_mode(private_mode::mouse_tracking_any, true);
-    (void)state.set_private_mode(private_mode::mouse_encoding_utf8, true);
-    corehost::utility::raw_u16string utf8_expected{u"\x1b[MC"};
-    utf8_expected.push_back(static_cast<char16_t>(0x0085));
-    utf8_expected.push_back(static_cast<char16_t>(0x0085));
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::move, .x = 100, .y = 100},
-                   std::u16string_view{utf8_expected.data(), utf8_expected.size()}, "UTF-8 extended hover");
-    check_sequence(state, false, mouse_input_event{.action = mouse_action::press, .x = 32735, .y = 0}, u"",
-                   "UTF-8 coordinate limit");
+    check_sequence(state, false, mouse_input_event{.action = mouse_action::press, .x = 0, .y = 0}, u"",
+                   "mouse without SGR is ignored");
 
     // Mode 1007 alternate scroll.
     reset_mouse_modes(state);

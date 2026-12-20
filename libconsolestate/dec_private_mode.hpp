@@ -32,7 +32,6 @@ enum class private_mode : std::uint8_t
     mouse_tracking_button_event,
     mouse_tracking_any,
     focus_events,
-    mouse_encoding_utf8,
     mouse_encoding_sgr,
     alternate_scroll,
     alternate_screen_clear,
@@ -73,7 +72,6 @@ inline constexpr std::uint16_t mouse_tracking_button = 1000;       // VT200 mous
 inline constexpr std::uint16_t mouse_tracking_button_event = 1002; // button-event mouse
 inline constexpr std::uint16_t mouse_tracking_any = 1003;          // any-event mouse
 inline constexpr std::uint16_t focus_events = 1004;                // focus event mode
-inline constexpr std::uint16_t mouse_encoding_utf8 = 1005;         // UTF-8 mouse
 inline constexpr std::uint16_t mouse_encoding_sgr = 1006;          // SGR mouse
 inline constexpr std::uint16_t alternate_scroll = 1007;            // alternate scroll
 inline constexpr std::uint16_t alternate_screen_clear = 1047;      // alternate screen, clear on exit

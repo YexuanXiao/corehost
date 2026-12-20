@@ -72,8 +72,6 @@ inline constexpr std::array<private_mode_definition, private_mode_count> private
      false, true},
     {dec_private_mode::focus_events, private_mode::focus_events, private_mode_query_kind::temporary, false, false,
      true},
-    {dec_private_mode::mouse_encoding_utf8, private_mode::mouse_encoding_utf8, private_mode_query_kind::temporary,
-     false, false, true},
     {dec_private_mode::mouse_encoding_sgr, private_mode::mouse_encoding_sgr, private_mode_query_kind::temporary, false,
      false, true},
     {dec_private_mode::alternate_scroll, private_mode::alternate_scroll, private_mode_query_kind::temporary, true,
@@ -138,8 +136,6 @@ inline constexpr std::array<private_mode_definition, private_mode_count> private
         return private_mode::mouse_tracking_any;
     case dec_private_mode::focus_events:
         return private_mode::focus_events;
-    case dec_private_mode::mouse_encoding_utf8:
-        return private_mode::mouse_encoding_utf8;
     case dec_private_mode::mouse_encoding_sgr:
         return private_mode::mouse_encoding_sgr;
     case dec_private_mode::alternate_scroll:
@@ -221,8 +217,8 @@ enum class mouse_tracking_mode : std::uint8_t
 
 enum class mouse_encoding_mode : std::uint8_t
 {
+    // No VT mouse encoding. X10 encoding is not implemented.
     none,
-    utf8,
     sgr,
 };
 
@@ -284,8 +280,6 @@ class private_mode_state
             return mouse_tracking_ == mouse_tracking_mode::button_event;
         case private_mode::mouse_tracking_any:
             return mouse_tracking_ == mouse_tracking_mode::any;
-        case private_mode::mouse_encoding_utf8:
-            return mouse_encoding_ == mouse_encoding_mode::utf8;
         case private_mode::mouse_encoding_sgr:
             return mouse_encoding_ == mouse_encoding_mode::sgr;
         // These modes are owned by cursor/output/session state and must be
@@ -354,8 +348,6 @@ class private_mode_state
             return set_mouse_tracking(mouse_tracking_mode::button_event, enabled);
         case private_mode::mouse_tracking_any:
             return set_mouse_tracking(mouse_tracking_mode::any, enabled);
-        case private_mode::mouse_encoding_utf8:
-            return set_mouse_encoding(mouse_encoding_mode::utf8, enabled);
         case private_mode::mouse_encoding_sgr:
             return set_mouse_encoding(mouse_encoding_mode::sgr, enabled);
         case private_mode::auto_wrap:
