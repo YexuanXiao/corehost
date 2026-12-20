@@ -110,7 +110,7 @@ ConPTY 输入：
 - `console_api` 的 Surface 构造参数必须显式传入。
 - 必然存在的依赖使用引用存储，例如 `conpty_console_surface` 持有 `pipe_carrier &`，`console_output`/`renderer_sync_input` 持有 screen/state 引用，`render_viewport` 接收 `console_state &`。
 - 只有可选或瞬态数据保留指针，例如可空的 pending message、selection override 和外部 opaque context。
-- 所有 DEC private mode 的标识和数字常量集中在 `libconsolestate/dec_private_mode.hpp`；其他实现代码使用 `private_mode` 枚举或该文件导出的常量，不直接书写模式数字。
+- 所有已登记的 DEC private mode 标识和数字常量集中在 `libconsolestate/dec_private_mode.hpp`；其他实现代码使用 `private_mode` 枚举或该文件导出的常量，不直接书写模式数字。未支持或未知模式没有常量，也不加入模式目录。
 
 ## 3. 逐模式状态
 
@@ -168,7 +168,7 @@ ConPTY 输入：
 
 | 模块 | 当前职责 |
 |---|---|
-| `libconsolestate/dec_private_mode.hpp` | DEC private mode 枚举、模式数字常量（含文档明确不支持的编号）；模式编号的唯一来源。 |
+| `libconsolestate/dec_private_mode.hpp` | DEC private mode 枚举和已登记模式的数字常量；模式编号的唯一来源。 |
 | `libconsolestate/private_mode.hpp` | 模式目录、编号映射、查询类型、默认/复位元数据、鼠标跟踪/编码枚举和 canonical 状态存取。 |
 | `libconsole/private_mode_engine.hpp` | 应用 private mode set/reset/query；主机查询回答/ConPTY 查询转发；console API 模式同步。 |
 | `libvtparser/vt_parser.hpp` | 通用 private mode 命令解析、最多 32 个参数、原始序列/原始输出范围。 |

@@ -78,14 +78,6 @@ inline constexpr std::uint16_t synchronized_output = 2026;         // synchroniz
 inline constexpr std::uint16_t text_measurement = 2027;            // grapheme cluster mode
 inline constexpr std::uint16_t win32_input = 9001;                 // Win32 input mode
 
-// Mode numbers documented as conhost-unsupported. They are kept here so even
-// unsupported protocol identifiers have one named source; they are not added
-// to private_mode or the supported catalog.
-inline constexpr std::uint16_t alternate_screen_no_save = 47;
-inline constexpr std::uint16_t urxvt_mouse = 1015;
-inline constexpr std::uint16_t alternate_screen_clear = 1047;
-inline constexpr std::uint16_t save_cursor = 1048;
-
 } // namespace dec_private_mode
 
 } // namespace corehost::console
