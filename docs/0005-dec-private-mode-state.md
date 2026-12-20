@@ -1,174 +1,174 @@
-# DEC Private Mode：corehost 实现状态与支持能力
+# DEC Private Mode: corehost Implementation Status and Supported Capabilities
 
-## 1. 概述
+## 1. Overview
 
-本文档描述 corehost 对 DEC 私有模式的实现状态。
+This document describes corehost's implementation status for DEC private modes.
 
-### 1.1 两条执行路径
+### 1.1 Two Execution Paths
 
-| 路径 | 行为 |
+| Path | Behavior |
 |---|---|
-| 主机模式 | corehost 本地解释模式，维护状态，本地生成 DECRPM 响应 |
-| ConPTY 模式 | corehost 本地更新模式状态，把原始 `CSI ? Pm h/l` 和查询原样转发给终端；查询由终端回答，corehost 不生成 DECRPM |
+| Host mode | corehost interprets modes locally, maintains state, and generates DECRPM responses locally |
+| ConPTY mode | corehost updates mode state locally and forwards raw `CSI ? Pm h/l` and queries verbatim to the terminal; queries are answered by the terminal, and corehost does not generate DECRPM |
 
-未登记或未本地实现的模式：主机模式不产生本地效果、查询返回 `0`；ConPTY 仍原样转发序列和查询。
+For unregistered or not-locally-implemented modes: host mode produces no local effect and queries return `0`; ConPTY still forwards sequences and queries verbatim.
 
-### 1.2 状态分类
+### 1.2 Status Categories
 
-| 状态 | 含义 |
+| Status | Meaning |
 |---|---|
-| 完整 | 本地语义、状态、查询、默认值和复位均已实现 |
-| 状态/查询保留 | 状态和 DECRQM 已实现，但明确不实现额外的本地效果 |
-| 按 conhost 不支持处理 | conhost 不支持且 corehost 未扩展实现；主机模式忽略并返回 `0`，ConPTY 仍原样转发 |
+| Complete | Local semantics, state, query, defaults, and reset are all implemented |
+| State/query retained | State and DECRQM are implemented, but additional local effects are explicitly not implemented |
+| Treated as unsupported by conhost | Not supported by conhost and not extended by corehost; host mode ignores it and returns `0`, while ConPTY still forwards verbatim |
 
 ---
 
-## 2. 全局能力
+## 2. Global Capabilities
 
-### 2.1 命令与查询
+### 2.1 Commands and Queries
 
-- DECSET/DECRST：`CSI ? Pm h` / `CSI ? Pm l`
-- DECRQM：`CSI ? Pm $ p`，响应 `CSI ? Pm ; Ps $ y`
-- 多参数命令最多处理前 32 个参数
+- DECSET/DECRST: `CSI ? Pm h` / `CSI ? Pm l`
+- DECRQM: `CSI ? Pm $ p`, response `CSI ? Pm ; Ps $ y`
+- Multi-parameter commands process at most the first 32 parameters
 
-- 查询响应结果为：
-  - `0`：不支持；
-  - `1`：启用；
-  - `2`：禁用；
-  - `3`：永久启用；
-  - `4`：永久禁用。
+- Query response values:
+  - `0`: not supported;
+  - `1`: enabled;
+  - `2`: disabled;
+  - `3`: permanently enabled;
+  - `4`: permanently disabled.
 
-查询返回值规则：
+Query return value rules:
 
-| 模式类别 | 返回值 |
+| Mode category | Return value |
 |---|---|
-| 临时模式 | 1（Set）/ 2（Reset） |
-| 派生模式 47/1047/1049 | 按当前备用屏幕状态返回 1/2 |
-| 动作模式 1048 | 0 |
-| 模式 2027 | 3/4（按会话文本测量配置派生） |
-| 目录外模式 | 0 |
+| Temporary modes | 1 (Set) / 2 (Reset) |
+| Derived modes 47/1047/1049 | Return 1/2 according to the current alternate-screen state |
+| Action mode 1048 | 0 |
+| Mode 2027 | 3/4 (derived from session text measurement configuration) |
+| Out-of-catalog modes | 0 |
 
-### 2.2 复位规则
+### 2.2 Reset Rules
 
-- **DECSTR**：只复位标记为 DECSTR 复位的模式；不退出备用屏幕，不改变 1004/9001。
-- **RIS**：恢复模式初始状态；47/1047/1049 切回主屏幕，1049 还处理保存槽；1004/9001 按 2.3 重新声明。
-- 派生/动作模式 47/1047/1048 不由通用复位循环写模式位；1048 的保存槽语义保持独立。
-- 光标可见性、自动换行、鼠标跟踪/编码、边距、原点等 canonical 状态按目录复位。
-- 跨资源状态的复位通过 canonical owner 的操作完成，不维护重复模式位。
-- 模式 2027 是永久状态，不保存独立模式位；设置/复位不改变测量配置。
+- **DECSTR**: resets only modes marked for DECSTR reset; does not exit the alternate screen and does not change 1004/9001.
+- **RIS**: restores initial mode state; 47/1047/1049 switch back to the main screen, and 1049 also handles save slots; 1004/9001 are redeclared per 2.3.
+- Derived/action modes 47/1047/1048 are not written by the generic reset loop; 1048 save-slot semantics remain independent.
+- Cursor visibility, autowrap, mouse tracking/encoding, margins, origin, and other canonical states reset per the catalog.
+- Cross-resource resets are performed through canonical owner operations; no duplicate mode bits are maintained.
+- Mode 2027 is a permanent state and has no independent mode bit; set/reset does not change the measurement configuration.
 
-### 2.3 控制台 API 与生命周期同步
+### 2.3 Console API and Lifecycle Synchronization
 
-API 变化通过与原始 VT 相同的有序输出路径同步到终端：
+API changes are synchronized to the terminal through the same ordered output path as raw VT:
 
-| API | 生成序列 | 说明 |
+| API | Generated sequence | Notes |
 |---|---|---|
-| `ENABLE_WRAP_AT_EOL_OUTPUT` | `CSI ? 7 h/l` | 与模式 7 为同一状态 |
-| 光标可见性 API | `CSI ? 25 h/l` | 与模式 25 为同一状态 |
-| `ENABLE_MOUSE_INPUT` | `CSI ? 1003;1006 h/l` | 按 conhost 行为，不改变私有鼠标模式状态 |
-| 主/备用屏幕切换 | `CSI ? 1049 h/l` | 模式 1049 切屏时同步 |
+| `ENABLE_WRAP_AT_EOL_OUTPUT` | `CSI ? 7 h/l` | Same state as mode 7 |
+| Cursor visibility API | `CSI ? 25 h/l` | Same state as mode 25 |
+| `ENABLE_MOUSE_INPUT` | `CSI ? 1003;1006 h/l` | Per conhost behavior; does not change private mouse mode state |
+| Main/alternate screen switch | `CSI ? 1049 h/l` | Synchronized when mode 1049 switches screens |
 
-1004 / 9001 生命周期：
+1004 / 9001 lifecycle:
 
-- ConPTY 启动：发送 `CSI ? 1004 h`、`CSI ? 9001 h`
-- ConPTY 退出：发送 `CSI ? 1004 l`、`CSI ? 9001 l`
-- 应用复位 1004 后重发 `CSI ? 1004 h`；复位 9001 后重发 `CSI ? 9001 h`
-- RIS 后重发 `CSI ? 1004 h`、`CSI ? 9001 h`
-- 1004 不绑定 `ENABLE_WINDOW_INPUT`：非 VT 输入下窗口焦点变化产生 `FOCUS_EVENT`，VT 输入下由 1004 控制 `CSI I/O`
-- 9001 的应用可见输入状态与 ConPTY 传输状态分别维护，Surface 负责传输状态
+- ConPTY startup: send `CSI ? 1004 h`, `CSI ? 9001 h`
+- ConPTY exit: send `CSI ? 1004 l`, `CSI ? 9001 l`
+- After the application resets 1004, resend `CSI ? 1004 h`; after resetting 9001, resend `CSI ? 9001 h`
+- After RIS, resend `CSI ? 1004 h`, `CSI ? 9001 h`
+- 1004 is not bound to `ENABLE_WINDOW_INPUT`: under non-VT input, window focus changes produce `FOCUS_EVENT`; under VT input, 1004 controls `CSI I/O`
+- 9001 application-visible input state and ConPTY transport state are maintained separately; Surface is responsible for transport state
 
-### 2.4 输入能力
+### 2.4 Input Capabilities
 
-主机模式：
+Host mode:
 
-- 模式 1：DECCKM 光标键编码
-- 模式 2：ANSI/VT52 键盘映射
-- 模式 8：重复键过滤
-- 模式 67：退格键 BS/DEL、Ctrl 反转、Alt 前缀
-- 模式 9001：完整 Win32 输入序列编码（按下/释放、重复、VK、扫描码、Unicode、控制状态）
-- 模式 1000/1002/1003：互斥鼠标跟踪过滤；支持按下/释放/滚轮、1002/1003 移动过滤、1002/1003 去重
-- 模式 1006：主机窗口 VT 鼠标输出编码（SGR）；1005 和默认 X10 鼠标编码不实现
-- 模式 1007：备用屏幕滚轮转换为光标键，受模式优先级和 DECCKM/VT52 影响
-- 模式 1004：焦点事件与 VT 焦点序列按输入模式区分
-- 模式 2004：窗口粘贴方括号包装；仅在 VT 输入、模式 2004 和配置同时满足时启用；ESC 跳过；VT 输入下处理 LF→CR 和 CRLF 过滤
-- 模式 66：保留状态和查询；不实现应用键盘编码
+- Mode 1: DECCKM cursor-key encoding
+- Mode 2: ANSI/VT52 keyboard mapping
+- Mode 8: repeat-key filtering
+- Mode 67: backspace BS/DEL, Ctrl inversion, Alt prefix
+- Mode 9001: complete Win32 input sequence encoding (press/release, repeat, VK, scan code, Unicode, control state)
+- Modes 1000/1002/1003: mutually exclusive mouse tracking filtering; supports press/release/wheel, 1002/1003 motion filtering, and 1002/1003 deduplication
+- Mode 1006: host window VT mouse output encoding (SGR); 1005 and default X10 mouse encoding are not implemented
+- Mode 1007: alternate-screen wheel converted to cursor keys, subject to mode priority and DECCKM/VT52
+- Mode 1004: focus events and VT focus sequences are distinguished by input mode
+- Mode 2004: bracketed wrapping for window paste; enabled only when VT input, mode 2004, and configuration all satisfy; ESC is skipped; under VT input, LF→CR and CRLF filtering are handled
+- Mode 66: state and query retained; application keyboard encoding is not implemented
 
-ConPTY 输入：
+ConPTY input:
 
-- VT 输入模式下普通终端键序列原样透传
-- Win32 输入序列按本地模式重新编码：9001 开启时生成规范 Win32 序列，关闭时生成普通 VT 输入文本，并应用模式 1/2/8/67
-- 非 VT 输入仍转换为 Win32 `KEY_EVENT`
-- 终端鼠标输入只解析 SGR；默认 X10 和 UTF-8 不本地解析（按 conhost 当前输入传输行为的限制）
-- 鼠标输入适配不依赖私有鼠标跟踪状态，也不因备用屏幕改变投递方式
+- Under VT input, ordinary terminal key sequences are passed through verbatim
+- Win32 input sequences are re-encoded according to local modes: when 9001 is on, generate canonical Win32 sequences; when off, generate ordinary VT input text, applying modes 1/2/8/67
+- Non-VT input is still converted to Win32 `KEY_EVENT`
+- Terminal mouse input currently parses only SGR; default X10 and UTF-8 are not parsed locally (a limitation determined by conhost's current input transport behavior)
+- Mouse input adaptation does not depend on private mouse tracking state and does not change delivery method due to the alternate screen
 
-### 2.5 输出与终端能力
+### 2.5 Output and Terminal Capabilities
 
-- 模式 5：渲染器按全局反显与单元 SGR 反显位异或解析颜色；模式变化触发整屏重绘，不修改屏幕单元数据
-- 模式 6/69：原点模式、左右滚动边距、DECSLRM、边距感知的 ICH/DCH/IL/DL/SU/SD、换行、索引和文本换行
-- 模式 117：擦除/空白填充使用 DECECM 选择的属性/颜色规则
-- 模式 80：Sixel 两种放置/滚动规则；保留 Sixel 解析、解码、存储和窗口渲染能力
-- 模式 3/40：DECCOLM 许可、80/132 列切换、清屏、光标归位、原点和边距复位
-- ConPTY 原样转发所有应用 VT（文本、控制序列、模式、查询、图像、未知序列），不使用固定模式白名单
-- ConPTY terminal shadow 吸收已完全建模的本地输出增量；未建模或未知序列标记为 unknown，使下一次 API 屏幕输出强制整屏显式重绘
-- LF 按 `DISABLE_NEWLINE_AUTO_RETURN` 做 conhost 的 CRLF 转换；NEL 使用回车处理
-- 所有终端写入共用一条有序路径
+- Mode 5: the renderer resolves colors by XORing global reverse video with the cell SGR reverse-video bit; mode changes trigger a full-screen redraw and do not modify screen cell data
+- Modes 6/69: origin mode, left/right scrolling margins, DECSLRM, margin-aware ICH/DCH/IL/DL/SU/SD, line wrap, index, and text wrapping
+- Mode 117: erase/blank fill uses the attribute/color rules selected by DECECM
+- Mode 80: two Sixel placement/scrolling rules; retains Sixel parsing, decoding, storage, and window rendering capabilities
+- Modes 3/40: DECCOLM permission, 80/132-column switching, clear screen, cursor home, and origin/margin reset
+- ConPTY forwards all application VT verbatim (text, control sequences, modes, queries, images, unknown sequences), without using a fixed mode whitelist
+- ConPTY terminal shadow absorbs fully modeled local output deltas; unmodeled or unknown sequences are marked unknown, forcing the next API screen output to perform an explicit full-screen redraw
+- LF performs conhost's CRLF conversion according to `DISABLE_NEWLINE_AUTO_RETURN`; NEL uses carriage-return handling
+- All terminal writes share one ordered path
 
 ---
 
-## 3. 逐模式状态
+## 3. Per-Mode Status
 
-### 3.1 完整支持的模式
+### 3.1 Fully Supported Modes
 
-ConPTY 行为遵循 1.1 节通用约定，下表仅列主机模式本地实现；备注中的节号指向 API 同步或生命周期说明。
+ConPTY behavior follows the general conventions in 1.1; the table below lists only host-mode local implementation. Section references in Notes point to API synchronization or lifecycle descriptions.
 
-| 模式 | 名称 | 设置 (h) | 复位 (l) | 查询 | 主机模式本地实现 / 备注 |
+| Mode | Name | Set (h) | Reset (l) | Query | Host-mode local implementation / Notes |
 |---:|---|---|---|---|---|
-| 1 | DECCKM | 光标键使用应用模式编码 | 光标键使用普通模式编码 | 1/2 | 共享键盘 codec；ANSI/VT52 规则生效 |
-| 2 | DECANM | ANSI 模式 | VT52 模式 | 1/2 | ANSI/VT52 输出 parser；VT52 光标/擦除/字符集/识别；字符集软复位；键盘映射 |
-| 3 | DECCOLM | 切至 132 列并清屏 | 切至 80 列并清屏 | 1/2 | 受模式 40 许可；清屏、光标归位、原点与边距复位；多参数中的 3 逐项执行 |
-| 5 | DECSCNM | 全局反显 | 正常显示 | 1/2 | 渲染器按全局反显与单元 SGR 反显位异或解析；变化触发整屏重绘；不改屏幕单元数据 |
-| 6 | DECOM | 原点相对光标定位 | 绝对定位 | 1/2 | 原点相对定位与边距约束；设置/复位时执行需要的归位；与 69 协同 |
-| 7 | DECAWM | 右边距自动换行 | 右边距截断 | 1/2 | 与 `ENABLE_WRAP_AT_EOL_OUTPUT` 共享状态；API 同步见 2.3 |
-| 8 | DECARM | 按键重复生效 | 重复事件被过滤 | 1/2 | 主机键盘按模式过滤重复事件 |
-| 12 | ATT610 | 光标闪烁 | 光标不闪烁 | 1/2 | 写入 `cursor_state.blinking`，渲染时序读取该状态 |
-| 25 | DECTCEM | 光标可见 | 光标隐藏 | 1/2 | 与光标可见性 API 共用 canonical 状态；API 同步见 2.3 |
-| 40 | XTERM allow DECCOLM | 允许模式 3 切换列模式 | 禁止模式 3 切换列模式 | 1/2 | 默认关闭；DECSTR/RIS 复位 |
-| 47 | 切换备用屏幕（不保存光标） | 切到备用屏幕 | 切回主屏幕 | 当前备用屏幕状态 | corehost 扩展；不保存/恢复光标；进入和退出都不清空备用屏幕 |
-| 67 | DECBKM | 退格键发送 BS | 退格键发送 DEL | 1/2 | 键盘 codec 处理 BS/DEL、Ctrl 反转、Alt 前缀 |
-| 69 | DECLRMM | 启用左右边距 | 禁用左右边距 | 1/2 | 边距许可、边距清除、DECSLRM 与边距感知操作；设置时复位行显示方向；DECSTR/RIS 清除边距 |
-| 80 | DECSDM | Sixel 显示模式（规则 A） | Sixel 显示模式（规则 B） | 1/2 | 两种放置/滚动规则；保留 Sixel 解析、解码、存储、窗口渲染 |
-| 117 | DECECM | 擦除/空白填充用默认属性/颜色 | 擦除/空白填充保留当前颜色、清除样式/超链接 | 1/2 | 统一进入擦除路径 |
-| 1000 | VT200 鼠标跟踪 | 启用（仅按下/释放/滚轮） | 关闭 | 1/2 | 与 1002/1003 互斥；主机 VT 鼠标输出仅支持 SGR（1006） |
-| 1002 | 按键事件鼠标跟踪 | 启用（按住时报告移动） | 关闭 | 1/2 | 与 1000/1003 互斥；支持去重和编码选择 |
-| 1003 | 任意事件鼠标跟踪 | 启用（报告所有坐标变化） | 关闭 | 1/2 | 与 1000/1002 互斥；支持去重和编码选择 |
-| 1004 | 焦点事件模式 | 启用焦点事件 | 关闭 | 1/2 | 非 VT 输入产生 `FOCUS_EVENT`；VT 输入由本模式控制 `CSI I/O`；不绑定 `ENABLE_WINDOW_INPUT`；生命周期见 2.3 |
-| 1006 | SGR 扩展鼠标编码 | 启用 SGR 鼠标编码 | 关闭 | 1/2 | 主机 VT 鼠标输出与终端 SGR 鼠标输入支持 SGR |
-| 1007 | Alternate Scroll | 备用屏幕滚轮转换为光标键 | 关闭 | 1/2 | 遵循模式优先级和 DECCKM/VT52；与 2004/1004 等输入模式独立 |
-| 1047 | 切换备用屏幕（退出时清空） | 切到备用屏幕 | 切回主屏幕并清空备用屏幕 | 当前备用屏幕状态 | corehost 扩展；不保存/恢复光标；进入时不清空，退出时清空 |
-| 1048 | 保存/恢复光标 | 执行 DECSC | 执行 DECRC | 0 | corehost 扩展；动作模式；无持久模式位 |
-| 1049 | 备用屏幕（保存光标） | 保存光标并切到备用屏幕 | 切回主屏幕并恢复光标 | 当前备用屏幕状态 | 处理主/备用保存槽；查询由屏幕当前状态派生；API 切屏同步见 2.3 |
-| 2004 | Bracketed Paste | 启用括号粘贴 | 关闭 | 1/2 | 窗口粘贴按 VT 输入、模式和配置包装；ESC 跳过；VT 输入下处理 LF→CR 和 CRLF 过滤 |
-| 2027 | Grapheme Cluster Mode | 不改变配置 | 不改变配置 | 3/4（按会话文本测量配置派生） | 永久状态；无独立模式位；查询从会话配置派生 |
-| 9001 | Win32 Input Mode | 启用 Win32 输入序列编码 | 关闭 | 1/2 | 主机键盘生成完整 Win32 输入序列；生命周期见 2.3；应用状态与传输状态分离 |
+| 1 | DECCKM | Cursor keys use application-mode encoding | Cursor keys use normal-mode encoding | 1/2 | Shared keyboard codec; ANSI/VT52 rules apply |
+| 2 | DECANM | ANSI mode | VT52 mode | 1/2 | ANSI/VT52 output parser; VT52 cursor/erase/charset/identification actions; charset soft reset; keyboard mapping |
+| 3 | DECCOLM | Switch to 132 columns and clear screen | Switch to 80 columns and clear screen | 1/2 | Gated by mode 40; clear screen, cursor home, origin and margin reset; mode 3 in a multi-parameter command is executed item by item |
+| 5 | DECSCNM | Global reverse video | Normal display | 1/2 | Renderer resolves colors by XORing global reverse video and cell SGR reverse-video bit; change triggers full-screen redraw; does not modify screen cell data |
+| 6 | DECOM | Origin-relative cursor positioning | Absolute positioning | 1/2 | Origin-relative positioning and margin constraints; performs required homing on set/reset; coordinates with mode 69 |
+| 7 | DECAWM | Autowrap at right margin | Truncate at right margin | 1/2 | Shares state with `ENABLE_WRAP_AT_EOL_OUTPUT`; API sync see 2.3 |
+| 8 | DECARM | Key repeat enabled | Repeat events filtered | 1/2 | Host keyboard filters repeat events per mode |
+| 12 | ATT610 | Cursor blinking | Cursor not blinking | 1/2 | Writes `cursor_state.blinking`; rendering timing reads this state |
+| 25 | DECTCEM | Cursor visible | Cursor hidden | 1/2 | Shares canonical state with cursor visibility API; API sync see 2.3 |
+| 40 | XTERM allow DECCOLM | Allow mode 3 to switch column mode | Disallow mode 3 column switching | 1/2 | Default off; reset by DECSTR/RIS |
+| 47 | Switch to alternate screen (no cursor save) | Switch to alternate screen | Switch back to main screen | Current alternate-screen state | corehost extension; does not save/restore cursor; neither entering nor exiting clears the alternate screen |
+| 67 | DECBKM | Backspace sends BS | Backspace sends DEL | 1/2 | Keyboard codec handles BS/DEL, Ctrl inversion, and Alt prefix |
+| 69 | DECLRMM | Enable left/right margins | Disable left/right margins | 1/2 | Margin permission, margin clearing, DECSLRM and margin-aware operations; setting resets line display direction; DECSTR/RIS clears margins |
+| 80 | DECSDM | Sixel display mode (rule A) | Sixel display mode (rule B) | 1/2 | Two placement/scrolling rules; retains Sixel parsing, decoding, storage, and window rendering |
+| 117 | DECECM | Erase/blank fill uses default attributes/colors | Erase/blank fill preserves current colors and clears style/hyperlink | 1/2 | Unified erase path |
+| 1000 | VT200 mouse tracking | Enabled (press/release/wheel only) | Disabled | 1/2 | Mutually exclusive with 1002/1003; host VT mouse output supports only SGR (1006) |
+| 1002 | Button-event mouse tracking | Enabled (reports motion while button held) | Disabled | 1/2 | Mutually exclusive with 1000/1003; supports deduplication and encoding selection |
+| 1003 | Any-event mouse tracking | Enabled (reports all coordinate changes) | Disabled | 1/2 | Mutually exclusive with 1000/1002; supports deduplication and encoding selection |
+| 1004 | Focus event mode | Enable focus events | Disable | 1/2 | Non-VT input produces `FOCUS_EVENT`; VT input controlled by this mode for `CSI I/O`; not bound to `ENABLE_WINDOW_INPUT`; lifecycle see 2.3 |
+| 1006 | SGR extended mouse encoding | Enable SGR mouse encoding | Disable | 1/2 | Host VT mouse output and terminal SGR mouse input support SGR |
+| 1007 | Alternate Scroll | Alternate-screen wheel converted to cursor keys | Disable | 1/2 | Follows mode priority and DECCKM/VT52; independent of input modes such as 2004/1004 |
+| 1047 | Switch to alternate screen (clear on exit) | Switch to alternate screen | Switch back to main screen and clear the alternate screen | Current alternate-screen state | corehost extension; does not save/restore cursor; not cleared on entry, cleared on exit |
+| 1048 | Save/restore cursor | Execute DECSC | Execute DECRC | 0 | corehost extension; action mode; no persistent mode bit |
+| 1049 | Alternate screen (save cursor) | Save cursor and switch to alternate screen | Switch back to main screen and restore cursor | Current alternate-screen state | Handles main/alternate save slots; query derived from current screen state; API screen-switch sync see 2.3 |
+| 2004 | Bracketed Paste | Enable bracketed paste | Disable | 1/2 | Window paste is wrapped per VT input, mode, and configuration; ESC is skipped; under VT input, LF→CR and CRLF filtering are handled |
+| 2027 | Grapheme Cluster Mode | Does not change configuration | Does not change configuration | 3/4 (derived from session text measurement configuration) | Permanent state; no independent mode bit; query derived from session configuration |
+| 9001 | Win32 Input Mode | Enable Win32 input sequence encoding | Disable | 1/2 | Host keyboard generates complete Win32 input sequences; lifecycle see 2.3; application state and transport state are separated |
 
-### 3.2 按决定限制支持的模式
+### 3.2 Modes with Deliberately Limited Support
 
-| 模式 | 名称 | 已实现 | 明确限制 |
+| Mode | Name | Implemented | Explicit limitation |
 |---:|---|---|---|
-| 64 | DECPCCM | 状态和 DECRQM 查询 | 不实现更多页面、活动页/可见页分离、多页切换；保留一个活动页和一个可见页 |
-| 66 | DECNKM | 状态和 DECRQM 查询 | 不实现应用键盘数字键盘编码 |
-| 1005 | UTF-8 鼠标编码 | 状态和 DECRQM 查询 | 不实现 UTF-8 鼠标 |
-| 2026 | Synchronized Output | 状态和 DECRQM 查询 | 不实现本地同步等待、延迟提交或超时清除；主机渲染不按该模式合并帧 |
+| 64 | DECPCCM | State and DECRQM query | Does not implement additional pages, active/visible page separation, or multi-page switching; retains one active page and one visible page |
+| 66 | DECNKM | State and DECRQM query | Does not implement application-keypad numeric keypad encoding |
+| 1005 | UTF-8 mouse encoding | State and DECRQM query | Does not implement UTF-8 mouse |
+| 2026 | Synchronized Output | State and DECRQM query | Does not implement local synchronized waiting, deferred commit, or timeout clearing; host rendering does not merge frames per this mode |
 
-### 3.3 corehost 不本地实现的模式
+### 3.3 Modes Not Locally Implemented by corehost
 
-| 模式 | 名称 | 主机模式 | ConPTY 模式 |
+| Mode | Name | Host mode | ConPTY mode |
 |---:|---|---|---|
-| 其他未登记编号 | 未识别模式 | 不产生本地效果；查询返回 0 | 原样转发原始 VT 和查询，由终端处理/回答 |
+| Other unregistered numbers | Unrecognized mode | No local effect; query returns 0 | Forwards raw VT and queries verbatim; terminal handles/answers |
 
-### 3.4 与 conhost 的差异
+### 3.4 Differences from conhost
 
-| 类别 | 模式 |
+| Category | Modes |
 |---|---|
-| 不实现 | 1005、64、66、2026 |
-| 实现 | 47、1047、1048 |
+| Not implemented | 1005, 64, 66, 2026 |
+| Implemented | 47, 1047, 1048 |
