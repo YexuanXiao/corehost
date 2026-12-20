@@ -37,12 +37,6 @@ inline void lowercase_ascii(std::u16string &value)
     }
 }
 
-struct __declspec(uuid("7f3c2f87-2d4d-4a64-9c73-8b0c3a0f6c11")) IUiaEvents : IUnknown
-{
-    virtual HRESULT STDMETHODCALLTYPE NotifyTextChanged() = 0;
-    virtual HRESULT STDMETHODCALLTYPE NotifySelectionChanged() = 0;
-};
-
 class uia_provider;
 
 class uia_text_range : public winrt::implements<uia_text_range, ITextRangeProvider>
@@ -136,9 +130,8 @@ struct uia_document_target
     void (*metrics)(void *, uia_document_metrics &){};
 };
 
-class uia_provider
-    : public winrt::implements<uia_provider, IRawElementProviderSimple, IRawElementProviderFragment,
-                               IRawElementProviderFragmentRoot, ITextProvider, IScrollProvider, IUiaEvents>
+class uia_provider : public winrt::implements<uia_provider, IRawElementProviderSimple, IRawElementProviderFragment,
+                                              IRawElementProviderFragmentRoot, ITextProvider, IScrollProvider>
 {
   public:
     uia_provider(HWND window, uia_document_target document, uia_scroll_target scroll) noexcept
@@ -177,11 +170,6 @@ class uia_provider
     HRESULT STDMETHODCALLTYPE get_VerticalViewSize(double *size) override;
     HRESULT STDMETHODCALLTYPE get_HorizontallyScrollable(BOOL *scrollable) override;
     HRESULT STDMETHODCALLTYPE get_VerticallyScrollable(BOOL *scrollable) override;
-
-    void notify_text_changed();
-    void notify_selection_changed();
-    HRESULT STDMETHODCALLTYPE NotifyTextChanged() override;
-    HRESULT STDMETHODCALLTYPE NotifySelectionChanged() override;
 
     using text_snapshot = uia_text_snapshot;
 
@@ -888,33 +876,6 @@ inline HRESULT uia_provider::get_VerticallyScrollable(BOOL *scrollable)
     return S_OK;
 }
 
-inline HRESULT STDMETHODCALLTYPE uia_provider::NotifyTextChanged()
-{
-    notify_text_changed();
-    return S_OK;
-}
-
-inline HRESULT STDMETHODCALLTYPE uia_provider::NotifySelectionChanged()
-{
-    notify_selection_changed();
-    return S_OK;
-}
-
-inline void uia_provider::notify_text_changed()
-{
-    if (::UiaClientsAreListening())
-    {
-        (void)::UiaRaiseAutomationEvent(this, UIA_Text_TextChangedEventId);
-    }
-}
-
-inline void uia_provider::notify_selection_changed()
-{
-    if (::UiaClientsAreListening())
-    {
-        (void)::UiaRaiseAutomationEvent(this, UIA_Text_TextSelectionChangedEventId);
-    }
-}
 inline uia_provider::text_snapshot uia_provider::snapshot()
 {
     assert(document_.snapshot != nullptr);
