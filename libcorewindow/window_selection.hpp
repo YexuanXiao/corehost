@@ -191,9 +191,9 @@ class window_selection final
         return virtual_selection_.active ? &virtual_selection_ : nullptr;
     }
 
-    // UIA selection uses virtual (history + visible) rows. It can run on the
-    // UIA thread, so it must not call KillTimer here; a pending timer stops on
-    // its next window-thread tick after selecting_ is cleared.
+    // UIA selection uses virtual (history + visible) rows. UIA callbacks run on
+    // the window/UI thread, so this must not call KillTimer; a pending timer
+    // stops on its next window-thread tick after selecting_ is cleared.
     void select_virtual_range(corehost::console::console_context &context, std::size_t anchor_x, std::size_t anchor_y,
                               std::size_t caret_x, std::size_t caret_y, corehost::console::selection_mode mode) noexcept
     {

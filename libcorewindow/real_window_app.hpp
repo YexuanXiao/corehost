@@ -16,7 +16,6 @@
 #include "libinterop/dpi.hpp"
 #include "window_initializer.hpp"
 #include "real_window_source.hpp"
-#include "window_uia_provider_state.hpp"
 #include "window_scroll_repeat_state.hpp"
 #include "window_client_size_state.hpp"
 #include "window_composition_input_state.hpp"
@@ -232,7 +231,7 @@ class real_window_app
         }
         }
     }
-    // 只有 UIA 的 select 回调会走到这里，而它在 UI 线程上执行；console_state 归控制台
+    // 只有 UIA 的 select 回调会走到这里；UIA 回调固定在窗口线程执行，console_state 归控制台
     // 线程独占，因此必须持控制台锁写入，否则与 handle_input 的写入构成竞态。
     void select_cells(std::size_t anchor_x, std::size_t anchor_y, std::size_t caret_x, std::size_t caret_y)
     {
@@ -285,7 +284,7 @@ class real_window_app
                                 static_cast<std::uint16_t>(initial_grid.rows));
             }
             sync_scroll_content(true);
-            submit_view();
+            submit_view(false);
         }
         // 渲染线程自己拉取状态：provider 在控制台锁内同步镜像，damage 事件
         // 是唯一的唤醒信号。
@@ -322,7 +321,7 @@ class real_window_app
         }
         if (config_.accessibility.uia_enable)
         {
-            window_.set_uia_factory(*this);
+            window_.enable_uia();
         }
         LOG2("app window first grid ready, showing");
         window_.show();
@@ -625,14 +624,12 @@ class real_window_app
 
     IRawElementProviderSimple *install_uia_provider()
     {
-        return uia_.install([this] {
-            return winrt::make<uia_provider>(
-                window_.handle(),
-                uia_document_target{this, &real_window_app::uia_document_snapshot,
-                                    &real_window_app::uia_document_metrics},
-                uia_scroll_target{this, &real_window_app::uia_scroll_rows, &real_window_app::uia_select,
-                                  &real_window_app::uia_presented_layout, &real_window_app::uia_presented_scroll});
-        });
+        auto provider = winrt::make<uia_provider>(
+            window_.handle(),
+            uia_document_target{this, &real_window_app::uia_document_snapshot, &real_window_app::uia_document_metrics},
+            uia_scroll_target{this, &real_window_app::uia_scroll_rows, &real_window_app::uia_select,
+                              &real_window_app::uia_presented_layout, &real_window_app::uia_presented_scroll});
+        return provider.as<IRawElementProviderSimple>().detach();
     }
 
     void apply_app_theme(winrt::WindowsUdk::UI::Themes::VisualTheme theme) noexcept
@@ -1826,10 +1823,7 @@ class real_window_app
         {
             // UIA 直接从唯一 console 状态构建文本快照，不再保留整屏副本；
             // 这里只负责按 epoch 变化通知无障碍客户端"文本变了"。
-            if (auto events = uia_.events_for_text_change(shared_.damage_epoch()); events)
-            {
-                (void)events->NotifyTextChanged();
-            }
+            window_.notify_text_changed(shared_.damage_epoch());
         }
 
         RECT client{};
@@ -1857,8 +1851,7 @@ class real_window_app
     {
         LOG2("app shutdown begin");
         transport_.request_stop();
-        window_.disable_uia();
-        uia_.disconnect();
+        window_.shutdown_uia();
         session_.stop_and_join();
 
         renderer_.stop_and_join();
@@ -1890,7 +1883,6 @@ class real_window_app
     window_render_model render_model_;
     real_window_source<real_window_app> window_;
     std::u16string title_;
-    window_uia_provider_state uia_;
     window_clipboard clipboard_;
     window_selection selection_;
     std::uint64_t bell_count_{};

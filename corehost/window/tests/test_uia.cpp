@@ -188,7 +188,21 @@ int main(int argc, char **argv)
     }
     ::CoUninitialize();
 
-    ::TerminateProcess(process.hProcess, 0);
+    if (result == EXIT_SUCCESS)
+    {
+        if (::PostMessageW(state.window, WM_CLOSE, 0, 0) == FALSE ||
+            ::WaitForSingleObject(process.hProcess, 10000) != WAIT_OBJECT_0)
+        {
+            std::fprintf(stderr, "corehostw did not exit after WM_CLOSE\n");
+            result = EXIT_FAILURE;
+            (void)::TerminateProcess(process.hProcess, 1);
+        }
+    }
+    else
+    {
+        (void)::TerminateProcess(process.hProcess, 1);
+    }
+    (void)::WaitForSingleObject(process.hProcess, 5000);
     ::CloseHandle(process.hThread);
     ::CloseHandle(process.hProcess);
     return result;

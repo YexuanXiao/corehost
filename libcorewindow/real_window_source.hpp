@@ -28,7 +28,6 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -39,6 +38,8 @@
 
 inline constexpr UINT wm_app_theme_changed = WM_APP + 0x314;
 inline constexpr UINT wm_app_window_visibility = WM_APP + 0x315;
+inline constexpr UINT wm_app_enable_uia = WM_APP + 0x316;
+inline constexpr UINT wm_app_shutdown_uia = WM_APP + 0x317;
 
 namespace corehost::window
 {
@@ -188,17 +189,37 @@ class real_window_source
         return entry;
     }
 
-    using uia_create_fn = IRawElementProviderSimple *(*)(void *);
-
-    template <typename Factory>
-    void set_uia_factory(Factory &factory) noexcept
+    // UIA provider installation is owned by the window thread. The app asks
+    // the window thread to install the factory after the first grid is ready.
+    void enable_uia() noexcept
     {
-        uia_.set_factory(factory);
+        if (hwnd_ != nullptr)
+        {
+            (void)::PostMessageW(hwnd_, wm_app_enable_uia, 0, 0);
+        }
+        uia_.wait_enabled();
     }
 
-    void disable_uia() noexcept
+    void notify_text_changed(std::uint64_t epoch) noexcept
     {
-        uia_.disable();
+        assert(hwnd_ != nullptr && ::GetWindowThreadProcessId(hwnd_, nullptr) == ::GetCurrentThreadId());
+        uia_.notify_text_changed(epoch);
+    }
+
+    // Shutdown/disconnect must run on the provider's STA. The app posts this
+    // request and waits; the window thread disables the factory/root and
+    // disconnects the provider outside any SendMessage handling.
+    void shutdown_uia() noexcept
+    {
+        if (!thread_.valid())
+        {
+            return;
+        }
+        if (hwnd_ != nullptr && ::IsWindow(hwnd_) != FALSE)
+        {
+            (void)::PostMessageW(hwnd_, wm_app_shutdown_uia, 0, 0);
+        }
+        uia_.wait_shutdown();
     }
     void notify_bell(config::bell_mode_full mode) noexcept
     {
@@ -257,11 +278,6 @@ class real_window_source
         placement_.set_minimum_track_size(width, height);
     }
 
-    void set_uia_root(IRawElementProviderSimple *root) noexcept
-    {
-        uia_.set_root(root);
-    }
-
     void stop_tsf() noexcept
     {
         std::unique_lock<win32::srwlock> lock{tsf_lock_};
@@ -296,6 +312,11 @@ class real_window_source
         return 0;
     }
 
+    void finish_uia() noexcept
+    {
+        uia_.disconnect();
+    }
+
     void run()
     {
         win32::com_apartment apartment{COINIT_APARTMENTTHREADED};
@@ -316,6 +337,7 @@ class real_window_source
                                                                ::GetSystemMetrics(SM_CYSMICON), LR_SHARED));
         if (::RegisterClassExW(&window_class) == 0 && ::GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         {
+            finish_uia();
             ready_event_.set();
             return;
         }
@@ -330,6 +352,7 @@ class real_window_source
             initial_size.cx, initial_size.cy, nullptr, nullptr, window_class.hInstance, this);
         if (hwnd_ == nullptr)
         {
+            finish_uia();
             ready_event_.set();
             return;
         }
@@ -380,6 +403,7 @@ class real_window_source
         }
         theme_.stop();
         stop_tsf();
+        finish_uia();
     }
 
     // TSF 提交/组词直接到达（与 TSF 回调同一条 HWND 线程），不再经过 mailbox。
@@ -457,6 +481,16 @@ class real_window_source
         }
         case wm_app_window_visibility:
             (void)::ShowWindow(hwnd, wparam != FALSE ? SW_SHOWNOACTIVATE : SW_MINIMIZE);
+            return 0;
+        case wm_app_enable_uia:
+            if constexpr (requires(Receiver &receiver) { receiver.create(); })
+            {
+                self->uia_.set_factory(self->receiver_);
+            }
+            self->uia_.signal_enabled();
+            return 0;
+        case wm_app_shutdown_uia:
+            self->finish_uia();
             return 0;
         case WM_MOUSELEAVE: {
             self->mouse_tracking_ = false;
