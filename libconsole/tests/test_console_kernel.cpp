@@ -7,9 +7,9 @@
 [[nodiscard]] bool write_text(corehost::console::console_kernel &kernel, std::u16string_view text)
 {
     auto &state = kernel.state();
-    const auto written = kernel.screen().write_text_lines(
-        text, state.measurement, state.ambiguous_is_wide, state.default_style, (state.output_mode & 0x0002) != 0,
-        state.scroll_top(), state.scroll_bottom(), true, state.default_hyperlink);
+    const auto written = kernel.screen().write_text_lines(text, state.measurement, state.ambiguous_is_wide,
+                                                          state.default_style, state.auto_wrap(), state.scroll_top(),
+                                                          state.scroll_bottom(), true, state.default_hyperlink);
     return written == text.size();
 }
 

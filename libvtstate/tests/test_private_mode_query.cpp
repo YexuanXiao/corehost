@@ -124,11 +124,11 @@ int main()
     state.measurement = corehost::config::text_measurement::console;
     check(query(u"\x1b[?2027$p") == u"\x1b[?2027;4$y", "other text measurement reports permanent 4");
 
-    state.output_mode |= 0x0002;
+    state.output_mode |= corehost::interop::win32::enable_wrap_at_eol_output;
     check(state.private_mode_enabled(corehost::console::private_mode::auto_wrap),
           "output mode and mode 7 must share one state");
     (void)state.set_private_mode(corehost::console::private_mode::auto_wrap, false);
-    check((state.output_mode & 0x0002) == 0, "resetting mode 7 must clear the output wrap bit");
+    check(!state.auto_wrap(), "resetting mode 7 must clear the output wrap bit");
     check(query(u"\x1b[?7$p") == u"\x1b[?7;2$y", "mode 7 query must reflect the output mode");
 
     buffer.set_alternate(true);

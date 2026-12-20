@@ -66,7 +66,7 @@ int main()
         corehost::interop::cell_extent{40, 10}, processes, objects, window, payload, input_event.view()};
     auto &state = kernel.state();
     (void)kernel.screen().write_text_lines(u"kernel view", state.measurement, state.ambiguous_is_wide,
-                                           state.default_style, (state.output_mode & 0x0001) != 0, state.scroll_top(),
+                                           state.default_style, state.processed_output(), state.scroll_top(),
                                            state.scroll_bottom(), true, state.default_hyperlink);
 
     corehost::window::test::noop_receiver receiver;

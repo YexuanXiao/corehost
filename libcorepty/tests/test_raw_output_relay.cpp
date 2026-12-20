@@ -123,7 +123,7 @@ int main()
     check(!kernel.screen().has_damage(), "raw text damage is absorbed");
     check(!has_pending_output(carrier, kernel.context()), "raw text is not serialized a second time");
 
-    kernel.state().output_mode |= 0x0004;
+    kernel.state().output_mode |= corehost::interop::win32::enable_virtual_terminal_processing;
     write_console_vt(api, u"CD");
     check(drain(read_pipe) == "CD", "WriteConsole VT text is relayed raw");
     check(!has_pending_output(carrier, kernel.context()), "WriteConsole VT text is not serialized twice");
@@ -143,7 +143,7 @@ int main()
     check(drain(read_pipe) == "\r\n", "CRLF is forwarded without duplicate CR");
     check(kernel.screen().cursor_x() == 0 && kernel.screen().cursor_y() == 1, "CRLF moves to the next line");
 
-    kernel.state().output_mode |= 0x0008;
+    kernel.state().output_mode |= corehost::interop::win32::disable_newline_auto_return;
     write_raw(ingress, "\x1b[1;3H");
     (void)drain(read_pipe);
     write_raw(ingress, "\n");
@@ -156,7 +156,7 @@ int main()
     check(drain(read_pipe) == "\033E", "NEL is forwarded");
     check(kernel.screen().cursor_x() == 0 && kernel.screen().cursor_y() == 1,
           "NEL returns to the left edge even when LF auto return is disabled");
-    kernel.state().output_mode &= ~0x0008;
+    kernel.state().output_mode &= ~corehost::interop::win32::disable_newline_auto_return;
 
     write_raw(ingress, "\x1b]0;T\x07");
     check(drain(read_pipe) == "\x1b]0;T\x07", "raw title sequence is forwarded");
@@ -193,7 +193,7 @@ int main()
     check(kernel.input().empty(), "ConPTY does not generate a local query answer");
 
     (void)kernel.screen().write_text_lines(u"Z", kernel.state().measurement, kernel.state().ambiguous_is_wide,
-                                           kernel.state().default_style, (kernel.state().output_mode & 0x0002) != 0,
+                                           kernel.state().default_style, kernel.state().auto_wrap(),
                                            kernel.state().scroll_top(), kernel.state().scroll_bottom(), true,
                                            kernel.state().default_hyperlink);
     const auto full = carrier.compose(kernel.context().take_output());
@@ -202,7 +202,7 @@ int main()
     check(full_text.find('Z') != std::string::npos, "full repaint includes the API screen change");
 
     (void)kernel.screen().write_text_lines(u"Q", kernel.state().measurement, kernel.state().ambiguous_is_wide,
-                                           kernel.state().default_style, (kernel.state().output_mode & 0x0002) != 0,
+                                           kernel.state().default_style, kernel.state().auto_wrap(),
                                            kernel.state().scroll_top(), kernel.state().scroll_bottom(), true,
                                            kernel.state().default_hyperlink);
     const auto incremental = carrier.compose(kernel.context().take_output());

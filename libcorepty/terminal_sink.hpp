@@ -82,7 +82,7 @@ class terminal_sink
         assert(application_output_lock_.owns_lock());
         if (!sequence.empty())
         {
-            if ((context_.state().output_mode & 0x0008) != 0)
+            if (context_.state().disable_newline_auto_return())
             {
                 vtserializer::append_utf16(writer_.buffer(), sequence);
             }

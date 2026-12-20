@@ -84,7 +84,7 @@ int main()
     // VT input mode: the terminal mouse sequence is application-visible raw
     // input, independent of the local private tracking switch.
     const auto saved_input_mode = kernel.state().input_mode;
-    kernel.state().input_mode |= 0x0200;
+    kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
     ingress.feed_input(u"\x1b[<0;10;5M");
     consoleinput::input_event raw_mouse{};
     const auto raw_count = kernel.input().read_raw(std::span{&raw_mouse, 1});

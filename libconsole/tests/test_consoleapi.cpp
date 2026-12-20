@@ -22,8 +22,8 @@ corehost::coreio::process_registry test_processes;
                                   std::u16string_view text)
 {
     const auto written = buffer.write_text_lines(text, state.measurement, state.ambiguous_is_wide, state.default_style,
-                                                 (state.output_mode & 0x0002) != 0, state.scroll_top(),
-                                                 state.scroll_bottom(), true, state.default_hyperlink);
+                                                 state.auto_wrap(), state.scroll_top(), state.scroll_bottom(), true,
+                                                 state.default_hyperlink);
     return written == text.size();
 }
 
@@ -824,9 +824,13 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     set_mode_header->ApiNumber = ConsolepSetMode;
     set_mode_message.descriptor.Object = 1;
     auto *set_mode_request = reinterpret_cast<CONSOLE_MODE_MSG *>(set_mode_message.body + sizeof(CONSOLE_MSG_HEADER));
-    set_mode_request->Mode = 0x7;
+    set_mode_request->Mode = corehost::interop::win32::enable_processed_output |
+                             corehost::interop::win32::enable_wrap_at_eol_output |
+                             corehost::interop::win32::enable_virtual_terminal_processing;
     api.handle(set_mode_message);
-    if (state.output_mode != 0x7)
+    if (state.output_mode !=
+        (corehost::interop::win32::enable_processed_output | corehost::interop::win32::enable_wrap_at_eol_output |
+         corehost::interop::win32::enable_virtual_terminal_processing))
     {
         std::fprintf(stderr, "set console mode failed\n");
         return EXIT_FAILURE;
@@ -837,16 +841,19 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
-    set_mode_request->Mode = 0x5;
+    set_mode_request->Mode = corehost::interop::win32::enable_processed_output |
+                             corehost::interop::win32::enable_virtual_terminal_processing;
     api.handle(set_mode_message);
-    if ((state.output_mode & 0x0002) != 0 || state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
+    if (state.auto_wrap() || state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
     {
         std::fprintf(stderr, "clearing output wrap mode did not clear mode 7\n");
         return EXIT_FAILURE;
     }
-    set_mode_request->Mode = 0x7;
+    set_mode_request->Mode = corehost::interop::win32::enable_processed_output |
+                             corehost::interop::win32::enable_wrap_at_eol_output |
+                             corehost::interop::win32::enable_virtual_terminal_processing;
     api.handle(set_mode_message);
-    if ((state.output_mode & 0x0002) == 0 || !state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
+    if (!state.auto_wrap() || !state.private_mode_enabled(corehost::console::private_mode::auto_wrap))
     {
         std::fprintf(stderr, "restoring output wrap mode did not restore mode 7\n");
         return EXIT_FAILURE;
@@ -1220,7 +1227,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::screen::screen_buffer wrap_on_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state wrap_on_state{4, 2};
-    wrap_on_state.output_mode = 0x0002;
+    wrap_on_state.output_mode = corehost::interop::win32::enable_wrap_at_eol_output;
     corehost::consoleapi::host_console_api wrap_on_api{
         wrap_on_buffer, wrap_on_state,  test_input,   test_objects,
         test_window,    test_processes, test_payload, corehost::console::host_console_surface{}};
@@ -1497,9 +1504,11 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         buffer,      state,          test_input,   mode_objects,
         test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
     set_mode_message.descriptor.Object = 0x55;
-    set_mode_request->Mode = 0x0200 | 0x0080 | 0x0020;
+    set_mode_request->Mode = corehost::interop::win32::enable_virtual_terminal_input |
+                             corehost::interop::win32::enable_extended_flags |
+                             corehost::interop::win32::enable_insert_mode;
     mode_api.handle(set_mode_message);
-    if ((state.input_mode & 0x0200) == 0 || (state.input_private_mode & 0x0020) == 0)
+    if (!state.virtual_terminal_input() || !state.input_insert_mode())
     {
         std::fprintf(stderr, "set input mode private failed\n");
         return EXIT_FAILURE;
@@ -1507,7 +1516,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     get_mode_message.descriptor.Object = 0x55;
     mode_api.handle(get_mode_message);
     if ((reinterpret_cast<const CONSOLE_MODE_MSG *>(get_mode_message.body + sizeof(CONSOLE_MSG_HEADER))->Mode &
-         0x0080) == 0)
+         corehost::interop::win32::enable_extended_flags) == 0)
     {
         std::fprintf(stderr, "get input mode extended failed\n");
         return EXIT_FAILURE;
@@ -1518,7 +1527,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         const auto saved_input_mode = state.input_mode;
         const auto saved_focus_mode = state.private_mode_enabled(corehost::console::private_mode::focus_events);
         (void)state.set_private_mode(corehost::console::private_mode::focus_events, false);
-        set_mode_request->Mode = 0x0008;
+        set_mode_request->Mode = corehost::interop::win32::enable_window_input;
         mode_api.handle(set_mode_message);
         if (state.private_mode_enabled(corehost::console::private_mode::focus_events))
         {
@@ -1570,7 +1579,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         state.input_mode = 0;
         state.input_private_mode = 0;
         set_mode_message.descriptor.Object = 0x55;
-        set_mode_request->Mode = 0x0010;
+        set_mode_request->Mode = corehost::interop::win32::enable_mouse_input;
         tracked_api.handle(set_mode_message);
         if (record.mouse_calls != 1 || !record.mouse_input)
         {
@@ -1587,7 +1596,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
         state.input_mode = 0;
         state.input_private_mode = 0;
-        set_mode_request->Mode = 0x0010 | 0x0040;
+        set_mode_request->Mode =
+            corehost::interop::win32::enable_mouse_input | corehost::interop::win32::enable_quick_edit_mode;
         tracked_api.handle(set_mode_message);
         if (record.mouse_calls != 2)
         {
@@ -1596,10 +1606,10 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         }
 
         (void)state.set_private_mode(corehost::console::private_mode::auto_wrap, true);
-        state.output_mode |= 0x0002;
+        state.output_mode |= corehost::interop::win32::enable_wrap_at_eol_output;
         record.auto_wrap_calls = 0;
         set_mode_message.descriptor.Object = 0x66;
-        set_mode_request->Mode = 0x0001;
+        set_mode_request->Mode = corehost::interop::win32::enable_processed_output;
         tracked_api.handle(set_mode_message);
         if (record.auto_wrap_calls != 1 || record.auto_wrap)
         {
@@ -2347,7 +2357,7 @@ static int run_console_api_vt52_tests(console_api_fixture &fixture)
 {
     auto &buffer = fixture.buffer;
     auto &state = fixture.state;
-    state.output_mode = 0x0004;
+    state.output_mode = corehost::interop::win32::enable_virtual_terminal_processing;
     buffer.set_cursor_position(2, 1);
 
     // DECANM reset switches the local output parser to VT52. ESC A must then

@@ -1178,7 +1178,7 @@ class state_applier
 
     void apply_line_feed(screen::screen_buffer &buffer, console::console_state &state)
     {
-        apply_line_feed_impl(buffer, state, (state.output_mode & 0x0008) == 0);
+        apply_line_feed_impl(buffer, state, !state.disable_newline_auto_return());
     }
 
     void apply_next_line(screen::screen_buffer &buffer, console::console_state &state)

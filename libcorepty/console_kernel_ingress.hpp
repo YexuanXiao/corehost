@@ -276,7 +276,7 @@ class console_kernel_ingress
             if ((key->control_state & 0x0008) != 0 && (key->control_state & 0x0002) == 0)
             {
                 const auto vk = std::to_underlying(key->key);
-                if (vk == 'C' && (state.input_mode & 0x0001) != 0)
+                if (vk == 'C' && state.processed_input())
                 {
                     if (key->key_down)
                     {
@@ -301,7 +301,7 @@ class console_kernel_ingress
             {
                 return; // Alt+Esc
             }
-            if ((state.input_mode & 0x0200) != 0)
+            if (state.virtual_terminal_input())
             {
                 // The outer terminal keeps sending Win32 input even after the
                 // application disables 9001. Re-encode the parsed key event
@@ -416,7 +416,7 @@ class console_kernel_ingress
         // 带 Alt 的按键。字符由 payload 携带，不需要再看 raw_sequence。
         if (result.id == vtparser::vt_message_id::esc_character)
         {
-            if ((state.input_mode & 0x0200) != 0)
+            if (state.virtual_terminal_input())
             {
                 input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
                 return;
@@ -439,7 +439,7 @@ class console_kernel_ingress
         // VT 输入模式下，终端发来的已识别控制序列也必须原样交给应用；只有
         // Win32 Input Mode、焦点事件和响应文本由本端按专用协议处理。conhost
         // 的输入状态机同样在 VT 输入模式下让普通键序列透传。
-        if ((state.input_mode & 0x0200) != 0 && !result.raw_sequence.empty())
+        if (state.virtual_terminal_input() && !result.raw_sequence.empty())
         {
             input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
             return;

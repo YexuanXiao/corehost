@@ -51,7 +51,7 @@ int main()
         corehost::conptyio::test_terminal_sink sink{writer, kernel};
         sink.start();
         if (kernel.screen().write_text_lines(u"AB", kernel.state().measurement, kernel.state().ambiguous_is_wide,
-                                             kernel.state().default_style, (kernel.state().output_mode & 0x0002) != 0,
+                                             kernel.state().default_style, kernel.state().auto_wrap(),
                                              kernel.state().scroll_top(), kernel.state().scroll_bottom(), true,
                                              kernel.state().default_hyperlink) != 2)
         {

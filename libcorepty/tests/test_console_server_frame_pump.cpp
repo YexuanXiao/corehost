@@ -21,7 +21,7 @@ int main()
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 2}, processes, objects, window, payload, input_event.view()};
-    kernel.state().input_mode &= ~0x0002;
+    kernel.state().input_mode &= ~corehost::interop::win32::enable_line_input;
     corehost::console::host_console_kernel_ingress kernel_ingress{kernel.context(), kernel.api()};
     corehost::conpty::console_connection_ingress<corehost::coreio::server_connection> connection{
         win32::handle_view{}, kernel.processes(), objects};

@@ -158,7 +158,7 @@ int main()
         surface.on_console_api_alternate_screen(false);
 
         (void)kernel.screen().write_text_lines(u"ORDER", kernel.state().measurement, kernel.state().ambiguous_is_wide,
-                                               kernel.state().default_style, (kernel.state().output_mode & 0x0002) != 0,
+                                               kernel.state().default_style, kernel.state().auto_wrap(),
                                                kernel.state().scroll_top(), kernel.state().scroll_bottom(), true,
                                                kernel.state().default_hyperlink);
         parser.reset();

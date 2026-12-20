@@ -94,9 +94,22 @@ inline constexpr word lvb_underscore = 0x8000;
 inline constexpr dword console_selection_active = 0x0001;
 inline constexpr dword console_no_selection = 0x0000;
 
+inline constexpr dword enable_processed_input = 0x0001;
+inline constexpr dword enable_line_input = 0x0002;
+inline constexpr dword enable_echo_input = 0x0004;
+inline constexpr dword enable_window_input = 0x0008;
+inline constexpr dword enable_mouse_input = 0x0010;
+inline constexpr dword enable_insert_mode = 0x0020;
+inline constexpr dword enable_quick_edit_mode = 0x0040;
+inline constexpr dword enable_extended_flags = 0x0080;
+inline constexpr dword enable_auto_position = 0x0100;
+inline constexpr dword enable_virtual_terminal_input = 0x0200;
+
 inline constexpr dword enable_processed_output = 0x0001;
 inline constexpr dword enable_wrap_at_eol_output = 0x0002;
 inline constexpr dword enable_virtual_terminal_processing = 0x0004;
+inline constexpr dword disable_newline_auto_return = 0x0008;
+inline constexpr dword enable_lvb_grid_worldwide = 0x0010;
 
 static_assert(sizeof(coord) == 4 && alignof(coord) == 2);
 static_assert(sizeof(small_rect) == 8 && alignof(small_rect) == 2);

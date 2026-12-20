@@ -101,7 +101,7 @@ int main()
     // 焦点序列时，本地状态必须按该模式过滤。
     {
         harness h;
-        h.kernel.state().input_mode |= 0x0200;
+        h.kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
         h.feed(u"\x1b[I");
         input_event events[8]{};
         check(h.read(events, 8) == 0, "VT focus without 1004 must be dropped");
@@ -143,7 +143,7 @@ int main()
     //    text 事件在 read() 边界展开成逐单元的 down/up 对。
     {
         harness h;
-        h.kernel.state().input_mode |= 0x0200;
+        h.kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
         h.feed(u"\x1b"
                u"a");
         input_event events[8]{};
@@ -161,7 +161,7 @@ int main()
     //     Win32 方向键事件。
     {
         harness h;
-        h.kernel.state().input_mode |= 0x0200;
+        h.kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
         h.feed(u"\x1b[A");
         input_event events[8]{};
         const auto count = h.read(events, 8);
@@ -189,20 +189,20 @@ int main()
     //     DECARM 同样作用在重新编码路径上。
     {
         harness h;
-        h.kernel.state().input_mode |= 0x0200;
+        h.kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
         h.feed(u"\x1b[38;72;0;1;0;1_");
         check(h.read_units() == u"\x1b[A", "Win32 Up must encode to normal VT Up");
     }
     {
         harness h;
-        h.kernel.state().input_mode |= 0x0200;
+        h.kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
         (void)h.kernel.state().set_private_mode(corehost::console::private_mode::cursor_keys, true);
         h.feed(u"\x1b[38;72;0;1;0;1_");
         check(h.read_units() == u"\x1bOA", "Win32 Up must honor DECCKM");
     }
     {
         harness h;
-        h.kernel.state().input_mode |= 0x0200;
+        h.kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
         (void)h.kernel.state().set_private_mode(corehost::console::private_mode::auto_repeat, false);
         h.feed(u"\x1b[38;72;0;1;0;1_");
         check(h.read_units() == u"\x1b[A", "first Win32 Up must be delivered");
@@ -211,7 +211,7 @@ int main()
     }
     {
         harness h;
-        h.kernel.state().input_mode |= 0x0200;
+        h.kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
         (void)h.kernel.state().set_private_mode(corehost::console::private_mode::ansi, false);
         h.feed(u"\x1b[38;72;0;1;0;1_");
         check(h.read_units() == u"\x1b"
@@ -220,21 +220,21 @@ int main()
     }
     {
         harness h;
-        h.kernel.state().input_mode |= 0x0200;
+        h.kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
         (void)h.kernel.state().set_private_mode(corehost::console::private_mode::backarrow_application, true);
         h.feed(u"\x1b[8;14;0;1;0;1_");
         check(h.read_units() == u"\x08", "Win32 Backspace must honor DECBKM");
     }
     {
         harness h;
-        h.kernel.state().input_mode |= 0x0200;
+        h.kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
         (void)h.kernel.state().set_private_mode(corehost::console::private_mode::win32_input, true);
         h.feed(u"\x1b[38;72;0;1;0;1_");
         check(h.read_units() == u"\x1b[38;72;0;1;0;1_", "Win32 Up must stay Win32 when 9001 is enabled");
     }
     {
         harness h;
-        h.kernel.state().input_mode |= 0x0200;
+        h.kernel.state().input_mode |= corehost::interop::win32::enable_virtual_terminal_input;
         h.feed(u"\x1b[65;30;97;1;0;1_");
         check(h.read_units() == u"a", "Win32 text must encode to its Unicode character");
     }

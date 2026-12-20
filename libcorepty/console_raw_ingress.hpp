@@ -185,13 +185,13 @@ class console_raw_ingress
         auto &screen = context_.screen();
         auto &state = context_.state();
         (void)screen.write_text_lines(text, state.measurement, state.ambiguous_is_wide, state.default_style,
-                                      (state.output_mode & 0x0002) != 0, state.scroll_top(), state.scroll_bottom(),
+                                      state.auto_wrap(), state.scroll_top(), state.scroll_bottom(),
                                       consoleinput::is_ascii_text(text), state.default_hyperlink);
     }
 
     void redraw_line()
     {
-        if ((context_.state().input_mode & 0x0004) == 0)
+        if (!context_.state().echo_input())
         {
             return;
         }
@@ -236,7 +236,7 @@ class console_raw_ingress
         append_input_text(text);
         push_byte('\r');
         push_byte('\n');
-        if ((context_.state().input_mode & 0x0004) != 0)
+        if (context_.state().echo_input())
         {
             write_echo_text(u"\r\n");
         }
@@ -328,7 +328,7 @@ class console_raw_ingress
                 return;
             }
 
-            const bool line_input = (context_.state().input_mode & 0x0002) != 0;
+            const bool line_input = context_.state().line_input();
             for (std::size_t i = 0; i < count; ++i)
             {
                 if (line_input)

@@ -113,6 +113,15 @@ ConPTY input:
 - LF performs conhost's CRLF conversion according to `DISABLE_NEWLINE_AUTO_RETURN`; NEL uses carriage-return handling
 - All terminal writes share one ordered path
 
+### 2.6 Mode-bit ownership and access
+
+- Win32 console input/output mode bit values are defined in `libinterop/win32_types.hpp`; implementation code does not use raw mode-bit literals.
+- `console_state::output_mode` is the canonical owner of mode 7 and `ENABLE_WRAP_AT_EOL_OUTPUT`. They are the same bit, not duplicate state.
+- Callers read that state through semantic accessors: `auto_wrap()` for mode 7, and `processed_output()`, `virtual_terminal_processing()`, and `disable_newline_auto_return()` for the other output bits.
+- Input mode checks use the corresponding accessors, including `window_input()`, `line_input()`, `echo_input()`, `mouse_input()`, and `virtual_terminal_input()`.
+- The `SetConsoleMode` boundary still validates the raw Win32 mode word, using the named constants in `interop::win32`.
+- `GetConsoleMode` still returns the Win32 mode word; the mode engine synchronizes mode 7 with the wrap bit when that word changes.
+
 ---
 
 ## 3. Per-Mode Status

@@ -107,7 +107,7 @@ int main()
     // 3) 回显：字符写到光标处。
     {
         fixture f;
-        f.state.input_mode = 0x0004; // ENABLE_ECHO_INPUT，无行输入
+        f.state.input_mode = corehost::interop::win32::enable_echo_input; // ENABLE_ECHO_INPUT，无行输入
         f.input.push(consoleinput::input_event{consoleinput::key_event{u'z'}});
 
         const auto out = f.read_console(16);
@@ -119,7 +119,7 @@ int main()
     // 4) 默认行输入模式仍然等待回车。
     {
         fixture f;
-        f.state.input_mode = 0x0002; // ENABLE_LINE_INPUT
+        f.state.input_mode = corehost::interop::win32::enable_line_input; // ENABLE_LINE_INPUT
         f.input.push(consoleinput::input_event{consoleinput::key_event{u'a'}});
 
         const auto pending = f.read_console(16);

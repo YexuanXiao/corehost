@@ -23,7 +23,7 @@ enum class focus_input_delivery : std::uint8_t
 
 [[nodiscard]] inline focus_input_delivery focus_input_delivery_for(const console::console_state &state) noexcept
 {
-    if ((state.input_mode & 0x0200) == 0)
+    if (!state.virtual_terminal_input())
     {
         return focus_input_delivery::focus_event;
     }

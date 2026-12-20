@@ -44,7 +44,7 @@ int wmain()
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{120, 40}, processes, objects, window, payload, input_event.view()};
-    kernel.state().output_mode |= 0x0004;
+    kernel.state().output_mode |= corehost::interop::win32::enable_virtual_terminal_processing;
 
     const auto line = make_dense_line();
     constexpr std::size_t target_chars = 2ull * 1024ull * 1024ull;

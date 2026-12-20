@@ -74,7 +74,9 @@ class real_window_app
           window_{config_, launch, *this}, title_{initial_title.data(), initial_title.size()}, clipboard_{config_},
           renderer_{config_, *this, shared_.damage_event()}
     {
-        context_.state().output_mode = 0x0001 | 0x0002 | 0x0004;
+        context_.state().output_mode = interop::win32::enable_processed_output |
+                                       interop::win32::enable_wrap_at_eol_output |
+                                       interop::win32::enable_virtual_terminal_processing;
         LOG2("app console config::text_measurement=%d ambiguous_is_wide=%d",
              static_cast<int>(config.console.text_measurement), config.console.ambiguous_is_wide ? 1 : 0);
         initializer_.apply(session_.connection(), context_, server_handle_);
@@ -667,7 +669,7 @@ class real_window_app
             pending_clipboard_ = clipboard_action::copy;
             return true;
         }
-        if ((context_.state().input_mode & 0x0001) == 0)
+        if (!context_.state().processed_input())
         {
             return false;
         }
@@ -1119,7 +1121,7 @@ class real_window_app
 
     [[nodiscard]] bool vt_input_active() const noexcept
     {
-        return (context_.state().input_mode & 0x0200) != 0;
+        return context_.state().virtual_terminal_input();
     }
 
     void push_text_input(std::u16string_view text)
@@ -1269,7 +1271,7 @@ class real_window_app
 
     void forward_win32_mouse(const window_input_event &event, dip_point mouse)
     {
-        const bool mouse_input = (context_.state().input_mode & 0x0010) != 0;
+        const bool mouse_input = context_.state().mouse_input();
         if (event.wheel_delta != 0)
         {
             if (!mouse_input)
@@ -1569,8 +1571,7 @@ class real_window_app
     // terminal mouse 路径处理，只有未命中或 Shift/选区退让时才走到这里。
     [[nodiscard]] bool quick_edit_active() const noexcept
     {
-        const auto &state = context_.state();
-        return ((state.input_mode | state.input_private_mode) & 0x0040) != 0;
+        return context_.state().quick_edit_mode();
     }
 
     void deliver_ctrl_event(DWORD event) noexcept
@@ -1596,7 +1597,7 @@ class real_window_app
     // 边界展开成 key records，避免逐字符 push 和重复唤醒。
     void apply_clipboard_text(const std::u16string &text)
     {
-        const bool vt_input = (context_.state().input_mode & 0x0200) != 0;
+        const bool vt_input = context_.state().virtual_terminal_input();
         const bool bracketed =
             vt_input && context_.state().private_mode_enabled(console::private_mode::bracketed_paste);
         selection_.clear(context_, window_.handle());

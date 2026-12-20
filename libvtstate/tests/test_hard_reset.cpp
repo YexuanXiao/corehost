@@ -36,7 +36,7 @@ int main()
 
     // 造历史、进备用屏、拨乱需要复位的状态。
     (void)buffer.write_text_lines(u"hello", state.measurement, state.ambiguous_is_wide, state.default_style,
-                                  (state.output_mode & 0x0001) != 0, state.scroll_top(), state.scroll_bottom(), true,
+                                  state.processed_output(), state.scroll_top(), state.scroll_bottom(), true,
                                   state.default_hyperlink);
     buffer.scroll_up(1);
     check(buffer.history_size() != 0, "history must exist before RIS");

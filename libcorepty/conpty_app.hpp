@@ -47,7 +47,9 @@ class conpty_app
                window_endpoint_,  processes,        payload_,         conpty_console_surface{carrier_}},
           session_{transport_, std::move(connection), connection.server, context_, api_, processes, objects_, *this}
     {
-        context_.state().output_mode = 0x0001 | 0x0002 | 0x0004;
+        context_.state().output_mode = interop::win32::enable_processed_output |
+                                       interop::win32::enable_wrap_at_eol_output |
+                                       interop::win32::enable_virtual_terminal_processing;
         LOG2("conpty handles in=%p out=%p type_in=%u type_out=%u", reinterpret_cast<void *>(vt_in.get()),
              reinterpret_cast<void *>(vt_out.get()), ::GetFileType(vt_in.get()), ::GetFileType(vt_out.get()));
     }

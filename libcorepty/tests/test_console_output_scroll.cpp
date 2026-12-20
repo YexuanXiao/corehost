@@ -53,7 +53,7 @@ namespace
     state.measurement = corehost::config::text_measurement::graphemes;
     state.ambiguous_is_wide = true;
     (void)screen.write_text_lines(u"AB", state.measurement, state.ambiguous_is_wide, state.default_style,
-                                  (state.output_mode & 0x0002) != 0, state.scroll_top(), state.scroll_bottom(), true,
+                                  state.auto_wrap(), state.scroll_top(), state.scroll_bottom(), true,
                                   state.default_hyperlink);
     screen.scroll_up(1);
 
@@ -84,7 +84,7 @@ namespace
     kernel.state().measurement = corehost::config::text_measurement::graphemes;
     kernel.state().ambiguous_is_wide = true;
     (void)kernel.screen().write_text_lines(u"AB", kernel.state().measurement, kernel.state().ambiguous_is_wide,
-                                           kernel.state().default_style, (kernel.state().output_mode & 0x0002) != 0,
+                                           kernel.state().default_style, kernel.state().auto_wrap(),
                                            kernel.state().scroll_top(), kernel.state().scroll_bottom(), true,
                                            kernel.state().default_hyperlink);
     kernel.screen().scroll_up(1);

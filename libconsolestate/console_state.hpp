@@ -8,6 +8,7 @@
 #include "utility/raw_buffer.hpp"
 #include "utility/numeric.hpp"
 #include "libconfig/config.hpp"
+#include "libinterop/win32_types.hpp"
 #include "output_state.hpp"
 #include "private_mode.hpp"
 #include "libscreen/screen_buffer.hpp"
@@ -288,12 +289,77 @@ class console_state
         return private_modes_.tracking_generation();
     }
 
+    [[nodiscard]] bool processed_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_processed_input) != 0;
+    }
+
+    [[nodiscard]] bool line_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_line_input) != 0;
+    }
+
+    [[nodiscard]] bool echo_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_echo_input) != 0;
+    }
+
+    [[nodiscard]] bool window_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_window_input) != 0;
+    }
+
+    [[nodiscard]] bool mouse_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_mouse_input) != 0;
+    }
+
+    [[nodiscard]] bool virtual_terminal_input() const noexcept
+    {
+        return (input_mode & interop::win32::enable_virtual_terminal_input) != 0;
+    }
+
+    [[nodiscard]] bool input_insert_mode() const noexcept
+    {
+        return ((input_mode | input_private_mode) & interop::win32::enable_insert_mode) != 0;
+    }
+
+    [[nodiscard]] bool quick_edit_mode() const noexcept
+    {
+        return ((input_mode | input_private_mode) & interop::win32::enable_quick_edit_mode) != 0;
+    }
+
+    [[nodiscard]] bool input_auto_position_mode() const noexcept
+    {
+        return ((input_mode | input_private_mode) & interop::win32::enable_auto_position) != 0;
+    }
+
+    [[nodiscard]] bool processed_output() const noexcept
+    {
+        return (output_mode & interop::win32::enable_processed_output) != 0;
+    }
+
+    [[nodiscard]] bool auto_wrap() const noexcept
+    {
+        return (output_mode & interop::win32::enable_wrap_at_eol_output) != 0;
+    }
+
+    [[nodiscard]] bool virtual_terminal_processing() const noexcept
+    {
+        return (output_mode & interop::win32::enable_virtual_terminal_processing) != 0;
+    }
+
+    [[nodiscard]] bool disable_newline_auto_return() const noexcept
+    {
+        return (output_mode & interop::win32::disable_newline_auto_return) != 0;
+    }
+
     [[nodiscard]] bool private_mode_enabled(private_mode mode) const noexcept
     {
         switch (mode)
         {
         case private_mode::auto_wrap:
-            return (output_mode & 0x0002) != 0;
+            return auto_wrap();
         case private_mode::cursor_blinking:
             return cursor_.blinking;
         case private_mode::cursor_visible:
@@ -327,7 +393,7 @@ class console_state
         switch (mode)
         {
         case private_mode::auto_wrap: {
-            const auto mask = std::uint32_t{0x0002};
+            const auto mask = interop::win32::enable_wrap_at_eol_output;
             const auto previous = (output_mode & mask) != 0;
             if (previous == enabled)
             {
@@ -567,9 +633,12 @@ inline console_state::console_state(interop::column_count width, interop::row_co
     output_code_page = input_code_page;
     scroll_bottom_ = interop::to_row_count(height - 1);
     reset_horizontal_margins(width);
-    input_mode = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0040;
-    input_private_mode = 0x0020 | 0x0040 | 0x0100;
-    output_mode = 0x0001 | 0x0002;
+    input_mode = interop::win32::enable_processed_input | interop::win32::enable_line_input |
+                 interop::win32::enable_echo_input | interop::win32::enable_mouse_input |
+                 interop::win32::enable_quick_edit_mode;
+    input_private_mode = interop::win32::enable_insert_mode | interop::win32::enable_quick_edit_mode |
+                         interop::win32::enable_auto_position;
+    output_mode = interop::win32::enable_processed_output | interop::win32::enable_wrap_at_eol_output;
     reset_tab_stops(width);
 }
 

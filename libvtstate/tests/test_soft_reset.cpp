@@ -35,7 +35,7 @@ int main()
 
     // 先把状态拨离默认值。
     (void)buffer.write_text_lines(u"hello", state.measurement, state.ambiguous_is_wide, state.default_style,
-                                  (state.output_mode & 0x0001) != 0, state.scroll_top(), state.scroll_bottom(), true,
+                                  state.processed_output(), state.scroll_top(), state.scroll_bottom(), true,
                                   state.default_hyperlink);
     state.insert_mode = true;
     state.set_private_mode(corehost::console::private_mode::origin, true);

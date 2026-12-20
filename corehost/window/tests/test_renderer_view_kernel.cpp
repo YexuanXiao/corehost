@@ -33,8 +33,8 @@ int main()
         corehost::interop::cell_extent{20, 2}, processes, objects, window, payload, input_event.view()};
     auto &state = kernel.state();
     (void)kernel.screen().write_text_lines(u"AB", state.measurement, state.ambiguous_is_wide, state.default_style,
-                                           (state.output_mode & 0x0001) != 0, state.scroll_top(), state.scroll_bottom(),
-                                           true, state.default_hyperlink);
+                                           state.processed_output(), state.scroll_top(), state.scroll_bottom(), true,
+                                           state.default_hyperlink);
     kernel.state().set_selection(0, 0, 1, 0, kernel.screen().width(), kernel.screen().height());
     std::fprintf(stderr, "before capture\n");
     const auto view = capture_renderer_view(kernel.context(), true);

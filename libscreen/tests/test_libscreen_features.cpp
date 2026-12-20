@@ -332,11 +332,17 @@ void test_console_selection()
     check(selected == u"CD", "line selection copy");
     check(state.is_selected(7, 1), "line selection contains full row");
 
-    state.input_mode = 0x0007;
-    state.output_mode = 0x0003;
+    state.input_mode = (corehost::interop::win32::enable_processed_input | corehost::interop::win32::enable_line_input |
+                        corehost::interop::win32::enable_echo_input);
+    state.output_mode =
+        corehost::interop::win32::enable_processed_output | corehost::interop::win32::enable_wrap_at_eol_output;
     state.title = u"corehost";
     state.color_table[1] = 0x123456;
-    check(state.input_mode == 0x0007 && state.title == u"corehost", "console state fields");
+    check(state.input_mode ==
+                  (corehost::interop::win32::enable_processed_input | corehost::interop::win32::enable_line_input |
+                   corehost::interop::win32::enable_echo_input) &&
+              state.title == u"corehost",
+          "console state fields");
 
     buffer.set_cursor_position(std::size_t{2}, std::size_t{1});
     state.save_cursor(buffer);

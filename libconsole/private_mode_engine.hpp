@@ -44,9 +44,9 @@ class private_mode_engine
 
     void set_console_api_output_mode(std::uint32_t mode)
     {
-        const bool previous_wrap = state_.private_mode_enabled(private_mode::auto_wrap);
-        const bool new_wrap = (mode & 0x0002) != 0;
-        state_.output_mode = mode & ~std::uint32_t{0x0002};
+        const bool previous_wrap = state_.auto_wrap();
+        const bool new_wrap = (mode & interop::win32::enable_wrap_at_eol_output) != 0;
+        state_.output_mode = mode & ~interop::win32::enable_wrap_at_eol_output;
         (void)state_.set_private_mode(private_mode::auto_wrap, new_wrap);
         if (previous_wrap != new_wrap)
         {
@@ -71,7 +71,7 @@ class private_mode_engine
         screen_.set_alternate(alternate);
         state_.output.alternate_changed = true;
         surface_.on_console_api_cursor_visibility(state_.cursor().visible);
-        surface_.on_console_api_auto_wrap(state_.private_mode_enabled(private_mode::auto_wrap));
+        surface_.on_console_api_auto_wrap(state_.auto_wrap());
     }
 
   private:

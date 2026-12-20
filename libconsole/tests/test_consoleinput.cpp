@@ -228,7 +228,7 @@ int main()
             return EXIT_FAILURE;
         }
 
-        focus_state.input_mode = 0x0200;
+        focus_state.input_mode = corehost::interop::win32::enable_virtual_terminal_input;
         push_focus_input(focus_queue, focus_state, true, u"\x1b[I");
         input_event no_focus[1]{};
         if (focus_queue.read(no_focus) != 0)
