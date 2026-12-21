@@ -1531,15 +1531,6 @@ class vt_parser
         case u'O':
             _mode = parser_mode::ss3;
             return vt_message_id::continue_;
-        case u'(':
-        case u')':
-        case u'*':
-        case u'+':
-            _intermediate = static_cast<char>(ch);
-            return vt_message_id::continue_; // 等待字符集终态
-        case u'#':
-            _intermediate = '#';
-            return vt_message_id::continue_; // 等待 line rendition
         case u'_':
             _string_id = vt_message_id::apc_sequence;
             _mode = parser_mode::apc;
@@ -1552,6 +1543,17 @@ class vt_parser
             _string_id = vt_message_id::apc_sequence;
             _mode = parser_mode::apc;
             return vt_message_id::continue_;
+        case u'(':
+        case u')':
+        case u'*':
+        case u'+':
+        case u'#':
+            if constexpr (Direction == vt_direction::output)
+            {
+                _intermediate = static_cast<char>(ch);
+                return vt_message_id::continue_; // 等待字符集或行属性终态
+            }
+            [[fallthrough]];
         default:
             _mode = parser_mode::ground;
             if (_intermediate == '(' || _intermediate == ')' || _intermediate == '*' || _intermediate == '+')
@@ -2858,7 +2860,13 @@ class vt_parser
             {
                 short v = _params[i];
                 if (v == 0)
+                {
+                    // SGR parameters are applied left to right. A zero resets
+                    // everything accumulated before it; later parameters still
+                    // apply after the reset.
+                    m.payload.sgr = {};
                     m.payload.sgr.set(vt_sgr_flag::reset);
+                }
                 else if (v == 1)
                     m.payload.sgr.set(vt_sgr_flag::bold);
                 else if (v == 2)

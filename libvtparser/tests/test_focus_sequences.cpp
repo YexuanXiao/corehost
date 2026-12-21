@@ -93,6 +93,15 @@ int main()
               "esc_character must keep the raw sequence");
     }
 
+    // 5b) 输出侧的字符集/行属性前缀在输入侧仍是 ESC + 字符的 Alt 组合。
+    for (const char16_t prefix : {u'(', u')', u'*', u'+', u'#'})
+    {
+        const char16_t input[]{u'\x1b', prefix};
+        const auto r = parse(std::u16string_view{input, 2});
+        check(r.id == vtparser::vt_message_id::esc_character, "ESC prefix must stay esc_character in input");
+        check(r.message.payload.count.value == prefix, "ESC prefix must carry the character");
+    }
+
     // 6) ESC + C0：同样是 esc_character（输入方向 Alt+Ctrl+A）。
     {
         const auto r = parse(u"\x1b\x01");

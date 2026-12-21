@@ -427,6 +427,7 @@ class renderer_view
     LOG2("mirror cursor source=(%d,%d) mirror=(%d,%d) size=%ux%u", next_cursor_position.x, next_cursor_position.y,
          screen_.cursor_x(), screen_.cursor_y(), static_cast<unsigned>(width()), static_cast<unsigned>(height()));
     cursor_appearance_ = source_state.cursor();
+    const bool colors_changed = colors_ != source_state.colors;
     colors_ = source_state.colors;
 
     corehost::console::selection_range next_selection{};
@@ -455,7 +456,8 @@ class renderer_view
     alternate_active_ = source.alternate_active();
 
     return full || history_changed || !dirty_rows_.empty() || dirty_virtual_full_ || !dirty_virtual_rows_.empty() ||
-           cursor_changed || selection_changed || focus_changed || alternate_changed || client_changed || dpi_changed;
+           cursor_changed || colors_changed || selection_changed || focus_changed || alternate_changed ||
+           client_changed || dpi_changed;
 }
 
 } // namespace corehost::window

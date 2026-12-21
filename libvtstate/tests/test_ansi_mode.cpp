@@ -59,6 +59,47 @@ int main()
     check(state.insert_mode, "ANSI IRM set state");
     query(u"\x1b[4$p", u"\x1b[4;1$y", "ANSI IRM enabled query");
 
+    corehost::screen::screen_buffer insert_buffer{interop::cell_extent{10, 2}};
+    corehost::console::console_state insert_state{10, 2};
+    auto insert_result = parse(u"ABC");
+    check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),
+          "insert mode setup text apply");
+    insert_result = parse(u"\x1b[1;1H");
+    check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),
+          "insert mode cursor apply");
+    insert_result = parse(u"\x1b[4h");
+    check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),
+          "insert mode set apply");
+    insert_result = parse(u"X");
+    check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),
+          "insert mode ASCII apply");
+    check(insert_buffer.at(0, 0).primary() == u'X' && insert_buffer.at(1, 0).primary() == u'A' &&
+              insert_buffer.at(2, 0).primary() == u'B' && insert_buffer.at(3, 0).primary() == u'C',
+          "insert mode shifts ASCII text");
+
+    insert_result = parse(u"\x1b[1;1H");
+    check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),
+          "insert mode cursor apply 2");
+    insert_result = parse(u"\u4E2D");
+    check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),
+          "insert mode wide apply");
+    check(insert_buffer.at(0, 0).primary() == u'\u4E2D' && insert_buffer.at(1, 0).is_continuation() &&
+              insert_buffer.at(2, 0).primary() == u'X' && insert_buffer.at(3, 0).primary() == u'A',
+          "insert mode shifts wide text");
+
+    insert_result = parse(u"\x1b[4l");
+    check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),
+          "insert mode reset apply");
+    insert_result = parse(u"\x1b[1;1H");
+    check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),
+          "insert mode cursor apply 3");
+    insert_result = parse(u"Y");
+    check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),
+          "replace mode apply");
+    check(insert_buffer.at(0, 0).primary() == u'Y' && insert_buffer.at(1, 0).is_blank() &&
+              insert_buffer.at(2, 0).primary() == u'X',
+          "replace mode overwrites cells");
+
     result = parse(u"\x1b[4l");
     check(result.id == vtparser::vt_message_id::ansi_mode && !result.message.payload.ansi_mode.enabled,
           "ANSI IRM reset parse");

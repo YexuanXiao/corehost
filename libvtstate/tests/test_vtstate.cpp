@@ -343,6 +343,32 @@ int main()
         return EXIT_FAILURE;
     }
 
+    parser.reset();
+    result = parser.parse(u"\x1b[4:3;53;58;5;3;0m");
+    (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
+    const auto reset_style = buffer.styles().at(state.default_style);
+    if ((reset_style.attributes & screen::text_style_attribute_bit(screen::text_style_attribute::overline)) != 0 ||
+        (reset_style.attributes & screen::text_style_attribute_bit(screen::text_style_attribute::underline)) != 0 ||
+        reset_style.underline_style != screen::underline_style::default_style ||
+        reset_style.underline.kind != screen::color_kind::default_color)
+    {
+        std::fprintf(stderr, "sgr reset after accumulated attributes failed\n");
+        return EXIT_FAILURE;
+    }
+
+    parser.reset();
+    result = parser.parse(u"\x1b[0;53;4:3;58;5;3m");
+    (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
+    const auto after_reset_style = buffer.styles().at(state.default_style);
+    if ((after_reset_style.attributes & screen::text_style_attribute_bit(screen::text_style_attribute::overline)) ==
+            0 ||
+        after_reset_style.underline_style != screen::underline_style::curl ||
+        after_reset_style.underline.kind != screen::color_kind::indexed || after_reset_style.underline.value != 3)
+    {
+        std::fprintf(stderr, "sgr attributes after reset failed\n");
+        return EXIT_FAILURE;
+    }
+
     corehost::screen::screen_buffer wrap_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state wrap_state{4, 2};
     parser.reset();

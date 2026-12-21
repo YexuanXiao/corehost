@@ -61,6 +61,12 @@ int main()
     check(view.buffer().at(0, 0).primary() == u'A', "first sync copies row 0");
     check(view.dirty_full(), "first sync is full");
 
+    // 1a) Terminal colors are part of the synchronization result even when no
+    // row, cursor, or screen state changed.
+    state.set_terminal_palette_entry(0, 0x123456);
+    check(sync(view, screen, state, false), "color-only sync reports change");
+    check(view.terminal_colors().indexed[0] == 0x123456, "color-only sync copies terminal palette");
+
     // 1b) DECSCNM changes force a full content repaint even when no cell data
     // changes, and the renderer flag follows the console state.
     (void)state.set_private_mode(corehost::console::private_mode::screen_reversed, true);

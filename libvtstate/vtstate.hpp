@@ -354,7 +354,7 @@ class state_applier
         assert(!text.empty());
         if (ascii && !line_drawing && !horizontal_margins_set && !vertical_margins_set)
         {
-            const auto run = buffer.write_text_row_ascii(text, style, true, hyperlink, flags);
+            const auto run = buffer.write_text_row_ascii(text, style, true, hyperlink, flags, state.insert_mode);
             consumed = run.consumed;
             if (run.needs_scroll)
             {
@@ -413,6 +413,12 @@ class state_applier
             {
                 cursor.y = static_cast<std::int32_t>(height) - 1;
                 current_line_limit = compute_line_limit();
+            }
+            if (state.insert_mode)
+            {
+                buffer.insert_text_columns(static_cast<std::size_t>(cursor.x), static_cast<std::size_t>(cursor.y),
+                                           static_cast<std::size_t>(columns),
+                                           static_cast<std::size_t>(current_line_limit));
             }
             if (!buffer.write_glyph(cursor, std::u16string_view{cluster.text.data(), cluster.text.size()}, columns,
                                     style, hyperlink, flags))

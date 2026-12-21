@@ -539,9 +539,12 @@ inline config::console_color renderer_grid_painter::decoration_color(const confi
                                                                      config::console_color foreground,
                                                                      config::console_color background) noexcept
 {
-    auto color = style.underline.kind == screen::color_kind::default_color
-                     ? foreground
-                     : resolve_color(style.underline, scheme.palette, true);
+    if (style.underline.kind == screen::color_kind::default_color)
+    {
+        // foreground already includes cell_foreground's faint blend.
+        return foreground;
+    }
+    auto color = resolve_color(style.underline, scheme.palette, true);
     if (quad_utils::has_attribute(style, screen::text_style_attribute::faint) &&
         scheme.palette.faint == config::faint_mode::blend_background)
     {
@@ -632,15 +635,9 @@ inline void renderer_grid_painter::paint_decorations(const config::corehost_conf
 {
     const auto span = width == screen::cell_width::wide ? 2.0f : 1.0f;
     const auto line_color = decoration_color(config, scheme, style, foreground, background);
-    auto overline_color = foreground;
-    if (quad_utils::has_attribute(style, screen::text_style_attribute::faint) &&
-        scheme.palette.faint == config::faint_mode::blend_background)
-    {
-        overline_color = blend_color(overline_color, background, 0.5f);
-    }
     if (quad_utils::has_attribute(style, screen::text_style_attribute::overline))
     {
-        paint_overline(x, y, overline_color, span, alpha);
+        paint_overline(x, y, foreground, span, alpha);
     }
     auto underline_style = style.underline_style;
     if (underline_style == screen::underline_style::default_style)

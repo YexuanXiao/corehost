@@ -378,6 +378,18 @@ void test_screen_buffer()
         check(wrapped_wide.at(1, 0).is_continuation(), "wide reflow keeps first tail");
         check(wrapped_wide.at(2, 0).primary() == u'\u6587', "wide reflow removes source row padding");
     }
+    {
+        screen_buffer protected_wide{corehost::interop::cell_extent{4, 1}};
+        (void)protected_wide.write_scalar(0, 0, u'\u4E2D', style0, cell_width::wide, no_cell_hyperlink,
+                                          cell_flags::protected_cell);
+        protected_wide.resize(corehost::interop::to_cell_extent(2, 1), style0);
+        protected_wide.fill_rect_unprotected(corehost::interop::make_cell_rect(0, 0, 2, 1), cell::blank(style0));
+        check(protected_wide.at(0, 0).primary() == u'\u4E2D' && protected_wide.at(0, 0).is_wide(),
+              "reflow keeps protected wide head");
+        check(protected_wide.at(1, 0).is_continuation() &&
+                  cell_flags_ops::is_protected(protected_wide.at(1, 0).flags()),
+              "reflow keeps protected wide tail");
+    }
 
     screen.clear(style4);
     check(screen.at(0, 0).style() == style4, "clear style");

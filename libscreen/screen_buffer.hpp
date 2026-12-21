@@ -561,7 +561,11 @@ class screen_buffer
     // content is not a plain narrow cell still go through write_cell.
     text_write_result write_text_row_ascii(std::u16string_view text, cell_style style, bool wrap_at_eol = true,
                                            cell_hyperlink hyperlink = no_cell_hyperlink,
-                                           cell_flags flags = cell_flags::none) noexcept;
+                                           cell_flags flags = cell_flags::none, bool insert_mode = false) noexcept;
+
+    // Makes room for text at (x, y) by shifting [x, right) right. The caller
+    // writes the inserted cells immediately afterwards.
+    void insert_text_columns(std::size_t x, std::size_t y, std::size_t count, std::size_t right) noexcept;
     text_write_result write_wcswidth_text_row(std::u16string_view text, std::span<const std::uint8_t> widths,
                                               bool ambiguous_is_wide, cell_style style, bool wrap_at_eol = true,
                                               cell_hyperlink hyperlink = no_cell_hyperlink) noexcept;
@@ -1272,9 +1276,29 @@ inline void screen_buffer::write_ascii_run(std::size_t x, std::size_t y, std::u1
     target.mark_used(y, x + count);
 }
 
+inline void screen_buffer::insert_text_columns(std::size_t x, std::size_t y, std::size_t count,
+                                               std::size_t right) noexcept
+{
+    assert(y < height_);
+    assert(x <= right && right <= width_);
+    if (count == 0 || x >= right)
+    {
+        return;
+    }
+
+    const auto remaining = right - x;
+    const auto shift = std::min(count, remaining);
+    const auto copy_width = remaining - shift;
+    if (copy_width != 0)
+    {
+        copy_rect(interop::make_cell_rect(x, y, copy_width, 1), interop::cell_rect{}, false,
+                  coord{static_cast<std::int32_t>(x + shift), static_cast<std::int32_t>(y)});
+    }
+}
+
 inline screen_buffer::text_write_result screen_buffer::write_text_row_ascii(std::u16string_view text, cell_style style,
                                                                             bool wrap_at_eol, cell_hyperlink hyperlink,
-                                                                            cell_flags flags) noexcept
+                                                                            cell_flags flags, bool insert_mode) noexcept
 {
     assert(!text.empty());
     assert(cursor_.x >= 0 && static_cast<std::size_t>(cursor_.x) < width_);
@@ -1289,6 +1313,10 @@ inline screen_buffer::text_write_result screen_buffer::write_text_row_ascii(std:
         const auto room = static_cast<std::size_t>(width_) - static_cast<std::size_t>(cursor_.x);
         const auto remaining = text.size() - result.consumed;
         const auto run = remaining < room ? remaining : room;
+        if (insert_mode)
+        {
+            insert_text_columns(static_cast<std::size_t>(cursor_.x), static_cast<std::size_t>(cursor_.y), run, width_);
+        }
         write_ascii_run(static_cast<std::size_t>(cursor_.x), static_cast<std::size_t>(cursor_.y),
                         text.substr(result.consumed, run), style, hyperlink, flags);
         cursor_.x += static_cast<std::int32_t>(run);
@@ -2661,7 +2689,7 @@ inline void screen_buffer::reflow_into(std::span<const reflow_source> sources, s
                 current.cells[target_x] = value;
                 if (columns == 2 && target_x + 1 < width)
                 {
-                    current.cells[target_x + 1] = cell::tail(value.style(), value.hyperlink());
+                    current.cells[target_x + 1] = cell::tail(value.style(), value.hyperlink(), value.flags());
                 }
 
                 if (cursor_line && row_index == cursor_source_row && x == cursor_source_column)
