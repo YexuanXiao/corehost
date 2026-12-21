@@ -16,6 +16,8 @@ namespace corehost::vtserializer
 class byte_buffer
 {
   public:
+    using value_type = char8_t;
+
     void reserve(std::size_t capacity)
     {
         bytes_.reserve(capacity);
@@ -57,6 +59,12 @@ class byte_buffer
     }
 
     void append(std::span<const char8_t> value)
+    {
+        bytes_.append_range(value);
+    }
+
+    template <typename Range>
+    void append_range(const Range &value)
     {
         bytes_.append_range(value);
     }

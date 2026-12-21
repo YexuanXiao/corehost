@@ -1352,10 +1352,10 @@ class console_api
         state_.default_attributes = request->Attributes;
         state_.default_style = buffer_.style_for_attributes(request->Attributes);
         state_.popup_attributes = request->PopupAttributes;
-        const auto color_count = state_.color_table.size();
+        const auto color_count = state_.colors.indexed.size();
         for (std::size_t i = 0; i < color_count; ++i)
         {
-            state_.color_table[i] = request->ColorTable[i];
+            state_.set_terminal_palette_entry(i, request->ColorTable[i]);
         }
         const auto origin = buffer_.viewport_origin();
         const auto window = interop::from_console_size(
@@ -2748,10 +2748,10 @@ class console_api
              info->CurrentWindowSize.X, info->CurrentWindowSize.Y, info->ScrollPosition.X, info->ScrollPosition.Y,
              info->CursorPosition.X, info->CursorPosition.Y);
         info->FullscreenSupported = FALSE;
-        const auto color_count = state_.color_table.size();
+        const auto color_count = state_.colors.indexed.size();
         for (std::size_t i = 0; i < color_count; ++i)
         {
-            info->ColorTable[i] = state_.color_table[i];
+            info->ColorTable[i] = state_.colors.indexed[i];
         }
 
         coreio::prepare_completion<CONSOLE_SCREENBUFFERINFO_MSG>(message, 0);

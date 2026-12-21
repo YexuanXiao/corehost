@@ -113,6 +113,11 @@ class renderer_view
         return cursor_appearance_;
     }
 
+    [[nodiscard]] const corehost::console::terminal_colors &terminal_colors() const noexcept
+    {
+        return colors_;
+    }
+
     [[nodiscard]] const screen::image_pixels *image_pixels(std::uint32_t image_id) const noexcept
     {
         return screen_.images().pixels(image_id);
@@ -231,6 +236,7 @@ class renderer_view
   private:
     screen::screen_buffer screen_;
     corehost::console::cursor_state cursor_appearance_;
+    corehost::console::terminal_colors colors_;
     corehost::console::selection_range selection_copy_;
     std::vector<interop::row_count> dirty_rows_;
     bool dirty_full_{true};
@@ -421,6 +427,7 @@ class renderer_view
     LOG2("mirror cursor source=(%d,%d) mirror=(%d,%d) size=%ux%u", next_cursor_position.x, next_cursor_position.y,
          screen_.cursor_x(), screen_.cursor_y(), static_cast<unsigned>(width()), static_cast<unsigned>(height()));
     cursor_appearance_ = source_state.cursor();
+    colors_ = source_state.colors;
 
     corehost::console::selection_range next_selection{};
     if (input.selection_override != nullptr && input.selection_override->active)

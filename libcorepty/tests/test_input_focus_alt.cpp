@@ -1,4 +1,4 @@
-// 输入方向的方向相关序列：解析器给出 focus_in / focus_out / esc_character 后，
+// 输入方向的方向相关序列：解析器给出 focus / focus / esc_character 后，
 // ingress 直接按 id 转成焦点事件或 Alt+键，不再比较 raw_sequence 的字节。
 //   CSI I   → FOCUS_EVENT(focused=true)
 //   CSI O   → FOCUS_EVENT(focused=false)

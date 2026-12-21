@@ -37,7 +37,7 @@ int main()
 
     {
         corehost::utility::raw_u16buffer raw;
-        vtparser::vt_parser parser{raw};
+        vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
         screen::screen_buffer buffer{corehost::interop::cell_extent{4, 3}};
         corehost::console::console_state state{4, 3};
         corehost::vtstate::state_applier applier;
@@ -66,7 +66,7 @@ int main()
 
     {
         corehost::utility::raw_u16buffer raw;
-        vtparser::vt_parser parser{raw};
+        vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
         screen::screen_buffer buffer{corehost::interop::cell_extent{4, 3}};
         corehost::console::console_state state{4, 3};
         corehost::vtstate::state_applier applier;
@@ -96,7 +96,7 @@ int main()
 
     {
         corehost::utility::raw_u16buffer raw;
-        vtparser::vt_parser parser{raw};
+        vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
         screen::screen_buffer buffer{corehost::interop::cell_extent{4, 3}};
         corehost::console::console_state state{4, 3};
         corehost::vtstate::state_applier applier;

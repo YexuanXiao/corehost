@@ -25,7 +25,7 @@ void check(bool condition, const char *what)
 struct fixture
 {
     corehost::utility::raw_u16buffer raw;
-    corehost::vtparser::vt_parser parser{raw};
+    corehost::vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
     corehost::screen::screen_buffer buffer{corehost::interop::cell_extent{40, 2}};
     corehost::console::console_state state{40, 2};
     corehost::vtstate::state_applier applier;

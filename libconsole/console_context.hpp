@@ -14,16 +14,14 @@ namespace corehost::console
 {
 
 // 控制台状态本体：屏幕、终端状态（含输出增量）、输入缓冲区与输入通道。
-// 生产装配直接持有它 + console_shared_state + console_api（C1 第 4/5 步）；
-// 测试装配在 libconsole/testing/console_kernel.hpp（仅测试使用），生产代码不再有 kernel 类型。
+// 生产装配直接持有它 + console_shared_state + console_api。
 class console_context
 {
   public:
-    console_context(interop::cell_extent size, win32::handle_view input_event,
-                    config::text_measurement measurement = config::default_text_measurement,
-                    bool ambiguous_is_wide = false, win32::handle_view space_event = {},
-                    std::size_t scrollback_lines = 3000)
-        : screen_{size, scrollback_lines}, state_{size.columns, size.rows}, input_state_{},
+    console_context(interop::cell_extent size, win32::handle_view input_event, win32::handle_view space_event,
+                    config::text_measurement measurement, bool ambiguous_is_wide, std::uint32_t output_mode,
+                    std::size_t scrollback_lines)
+        : screen_{size, scrollback_lines}, state_{size.columns, size.rows, output_mode}, input_state_{},
           input_{input_state_, input_event, space_event}
     {
         state_.measurement = measurement;
@@ -69,6 +67,7 @@ class console_context
         output.damage = screen_.has_damage();
         output.cursor_changed = state_.output.take_cursor_changed();
         output.title_changed = state_.output.take_title_changed();
+        output.cwd_changed = state_.output.take_cwd_changed();
         output.scrollback_cleared = state_.output.take_scrollback_cleared();
         output.window_visibility_changed = state_.output.take_window_visibility_changed();
         return output;

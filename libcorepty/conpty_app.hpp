@@ -34,22 +34,25 @@ class conpty_app
                win32::handle_view input_event, interop::cell_extent size, config::text_measurement text_measurement,
                bool ambiguous_is_wide, bool inherit_cursor = false)
         : transport_{transport}, processes_{processes}, payload_{connection.server}, objects_{}, window_endpoint_{},
-          shared_{}, context_{size, input_event, text_measurement, ambiguous_is_wide}, window_{connection.server},
-          input_{vt_in, *this}, signal_{signal, *this}, render_event_{win32::create_tag, false, false},
-          stop_event_{win32::create_tag, true, false}, carrier_{vt_out,
-                                                                inherit_cursor,
-                                                                context_,
-                                                                shared_,
-                                                                render_event_.view(),
-                                                                window_.visibility_event(),
-                                                                window_.visible_state()},
+          shared_{},
+          // ConPTY starts with the screen buffer height equal to the viewport;
+          // the terminal owns scrollback, so conhost keeps no extra rows.
+          context_{
+              size, input_event, {}, text_measurement, ambiguous_is_wide, console::console_state::terminal_output_mode,
+              0},
+          window_{connection.server}, input_{vt_in, *this}, signal_{signal, *this},
+          render_event_{win32::create_tag, false, false}, stop_event_{win32::create_tag, true, false},
+          carrier_{vt_out,
+                   inherit_cursor,
+                   context_,
+                   shared_,
+                   render_event_.view(),
+                   window_.visibility_event(),
+                   window_.visible_state()},
           api_{context_.screen(), context_.state(), context_.input(), objects_,
                window_endpoint_,  processes,        payload_,         conpty_console_surface{carrier_}},
           session_{transport_, std::move(connection), connection.server, context_, api_, processes, objects_, *this}
     {
-        context_.state().output_mode = interop::win32::enable_processed_output |
-                                       interop::win32::enable_wrap_at_eol_output |
-                                       interop::win32::enable_virtual_terminal_processing;
         LOG2("conpty handles in=%p out=%p type_in=%u type_out=%u", reinterpret_cast<void *>(vt_in.get()),
              reinterpret_cast<void *>(vt_out.get()), ::GetFileType(vt_in.get()), ::GetFileType(vt_out.get()));
     }

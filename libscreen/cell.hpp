@@ -250,10 +250,12 @@ struct cell
     }
 
     [[nodiscard]] static constexpr cell tail(cell_style style = default_cell_style,
-                                             cell_hyperlink hyperlink = no_cell_hyperlink) noexcept
+                                             cell_hyperlink hyperlink = no_cell_hyperlink,
+                                             cell_flags flags = cell_flags::none) noexcept
     {
         auto result = blank(style, hyperlink);
         result.width_ = cell_width::tail;
+        result.flags_ = flags;
         return result;
     }
 

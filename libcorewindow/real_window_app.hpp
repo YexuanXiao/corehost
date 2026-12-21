@@ -7,6 +7,7 @@
 #include "libcoreio/console_ctrl.hpp"
 #include "libcoreio/process_registry.hpp"
 #include "libconsole/console_context.hpp"
+#include "libvtstate/control.hpp"
 #include "libconsole/console_shared_state.hpp"
 #include "libconsole/input_focus.hpp"
 #include "libconsole/key_input.hpp"
@@ -27,6 +28,7 @@
 #include "libscrollbar/scrollbar.hpp"
 #include "window_clipboard.hpp"
 #include "uia_provider.hpp"
+#include "utility/notification.hpp"
 
 #include "win32/event.hpp"
 #include "win32/handle.hpp"
@@ -64,8 +66,12 @@ class real_window_app
         : transport_{transport}, processes_{processes}, payload_{server},
           context_{interop::cell_extent{interop::to_column_count(static_cast<std::size_t>(width)),
                                         interop::to_row_count(static_cast<std::size_t>(height))},
-                   input_event, config.console.text_measurement, config.console.ambiguous_is_wide,
-                   input_space_event_.view()},
+                   input_event,
+                   input_space_event_.view(),
+                   config.console.text_measurement,
+                   config.console.ambiguous_is_wide,
+                   console::console_state::terminal_output_mode,
+                   static_cast<std::size_t>(std::max<int>(config.scrollback.lines, 0))},
           api_{context_.screen(), context_.state(), context_.input(), objects_,
                window_endpoint_,  processes,        payload_,         console::host_console_surface{}},
           session_{transport_, coreio::server_connection{server}, server, context_, api_, processes, objects_, *this},
@@ -73,11 +79,9 @@ class real_window_app
           window_{config_, launch, *this}, title_{initial_title.data(), initial_title.size()}, clipboard_{config_},
           renderer_{config_, *this, shared_.damage_event()}
     {
-        context_.state().output_mode = interop::win32::enable_processed_output |
-                                       interop::win32::enable_wrap_at_eol_output |
-                                       interop::win32::enable_virtual_terminal_processing;
         LOG2("app console config::text_measurement=%d ambiguous_is_wide=%d",
              static_cast<int>(config.console.text_measurement), config.console.ambiguous_is_wide ? 1 : 0);
+        context_.state().set_terminal_identity(config_.term.name, config_.term.program, config_.term.program_version);
         initializer_.apply(session_.connection(), context_, server_handle_);
     }
 
@@ -269,6 +273,8 @@ class real_window_app
         }
 
         const auto dark = window_app_calculations::resolved_dark(config_, window_.app_theme());
+        const auto &scheme = select_color_scheme(config_, dark);
+        context_.state().initialize_terminal_colors(console::terminal_colors_from_scheme(scheme));
         render_model_.set_dark(dark);
         const bool backdrop_applied = window_app_calculations::apply_window_appearance(window_.handle(), dark, config_);
         apply_transparency(backdrop_applied);
@@ -597,18 +603,86 @@ class real_window_app
     // damage_event，bump_damage 已经置位了它，重绘不需要额外动作。
     [[nodiscard]] bool handle(coreio::io_msg &message, win32::handle_view completion)
     {
-        std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-        session_.handle_frame(message, completion);
-        if (!context_.input().empty())
+        std::optional<utility::raw_u16string> clipboard_write;
+        bool clipboard_read = false;
+        std::optional<utility::raw_u16string> notification_title;
+        std::optional<utility::raw_u16string> notification_body;
+        bool focused = false;
         {
-            session_.complete_pending();
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            session_.handle_frame(message, completion);
+            if (!context_.input().empty())
+            {
+                session_.complete_pending();
+            }
+            if (context_.state().output.take_window_visibility_changed())
+            {
+                window_.request_window_visibility(context_.state().window_visible);
+            }
+            if (context_.state().output.take_clipboard_write())
+            {
+                clipboard_write = std::move(context_.state().clipboard_text);
+                context_.state().clipboard_text.clear();
+            }
+            clipboard_read = context_.state().output.take_clipboard_read();
+            if (context_.state().output.take_notification_changed())
+            {
+                notification_title = std::move(context_.state().notification_title);
+                notification_body = std::move(context_.state().notification_body);
+                context_.state().notification_title.clear();
+                context_.state().notification_body.clear();
+            }
+            focused = focused_;
+            sync_scroll_content(false);
+            shared_.bump_damage();
         }
-        if (context_.state().output.take_window_visibility_changed())
+
+        // 剪贴板 API 可能阻塞，必须在 console lock 外执行。选择由用户配置的
+        // clipboard policy 决定是否允许读写。
+        if (notification_title && config_.notification.enable &&
+            config_.notification.policy == config::clipboard_policy::allow &&
+            (!config_.notification.only_when_unfocused || !focused))
         {
-            window_.request_window_visibility(context_.state().window_visible);
+            const std::u16string_view title =
+                notification_title->empty()
+                    ? std::u16string_view{u"CoreHost"}
+                    : std::u16string_view{notification_title->data(), notification_title->size()};
+            const std::u16string_view body =
+                notification_body && !notification_body->empty()
+                    ? std::u16string_view{notification_body->data(), notification_body->size()}
+                    : std::u16string_view{u""};
+            const win32::u16cstring_view body_view =
+                body.empty() ? win32::u16cstring_view{u""} : win32::u16cstring_view{body.data(), body.size()};
+            notification::send(win32::u16cstring_view{title.data(), title.size()}, body_view, {},
+                               config_.notification.sound);
+            LOG2("desktop notification title=%zu body=%zu", title.size(), body.size());
         }
-        sync_scroll_content(false);
-        shared_.bump_damage();
+        if (clipboard_write)
+        {
+            if (clipboard_write->empty())
+            {
+                (void)clipboard_.clear_text(window_.handle());
+            }
+            else
+            {
+                (void)clipboard_.copy_text(window_.handle(),
+                                           std::u16string_view{clipboard_write->data(), clipboard_write->size()});
+            }
+            LOG2("OSC 52 clipboard write length=%zu", clipboard_write->size());
+        }
+        if (clipboard_read)
+        {
+            std::u16string clipboard_text;
+            if (auto value = clipboard_.read_text_for_clipboard_query(window_.handle()))
+            {
+                clipboard_text = std::move(*value);
+            }
+            utility::raw_u16string response;
+            vtserializer::append_osc52_clipboard_response(response, clipboard_text);
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            context_.input().push(consoleinput::input_event{std::move(response)});
+            LOG2("OSC 52 clipboard read length=%zu", clipboard_text.size());
+        }
         return true;
     }
 
@@ -636,6 +710,8 @@ class real_window_app
     {
         const bool dark = window_app_calculations::resolved_dark(config_, theme);
         LOG2("app theme changed dark=%d", dark ? 1 : 0);
+        const auto &scheme = select_color_scheme(config_, dark);
+        context_.state().apply_terminal_theme(console::terminal_colors_from_scheme(scheme));
         render_model_.set_dark(dark);
         renderer_.wake();
         const bool backdrop_applied = window_app_calculations::apply_window_appearance(window_.handle(), dark, config_);
@@ -1742,6 +1818,14 @@ class real_window_app
         return sync_renderer_view(view, composition);
     }
 
+    // Renderer thread publishes geometry only when it changes. The provider
+    // takes the console lock, so no atomic transport is needed.
+    void provide_terminal_metrics(const console::terminal_metrics &metrics)
+    {
+        std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+        context_.state().set_terminal_metrics(metrics);
+    }
+
     [[nodiscard]] window_scroll_snapshot provide_scroll_snapshot() noexcept
     {
         return render_model_.renderer_scroll_snapshot();
@@ -1802,6 +1886,10 @@ class real_window_app
                 LOG2("window title applied length=%zu", state.title.size());
                 window_.set_title(state.title);
             }
+        }
+        if (context_.state().output.take_cwd_changed())
+        {
+            LOG2("cwd notification applied length=%zu", context_.state().cwd.size());
         }
 
         const bool alternate = context_.screen().alternate_active();

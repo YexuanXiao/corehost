@@ -22,6 +22,8 @@ struct console_output
     bool cursor_changed : 1 {};
     // 控制台标题变化。VT 载体用 OSC 0 通知宿主；窗口载体直接改窗口标题。
     bool title_changed : 1 {};
+    // OSC 7 cwd 通知；host 载体从 state.cwd 读取值。
+    bool cwd_changed : 1 {};
     // 滚动历史被清空。VT 载体发 CSI 3 J，窗口载体直接刷新列表。
     bool scrollback_cleared : 1 {};
     // 应用通过 XTWINOPS CSI 1 t / CSI 2 t 请求显示/隐藏终端窗口。
@@ -40,7 +42,7 @@ static_assert(sizeof(console_output) == 32, "console_output flags must stay pack
 [[nodiscard]] inline bool output_changed(const console_output &output) noexcept
 {
     return output.scroll_lines != 0 || output.alternate_changed || output.viewport_changed || output.damage ||
-           output.cursor_changed || output.title_changed || output.scrollback_cleared ||
+           output.cursor_changed || output.title_changed || output.cwd_changed || output.scrollback_cleared ||
            output.window_visibility_changed;
 }
 

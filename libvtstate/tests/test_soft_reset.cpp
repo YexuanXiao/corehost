@@ -28,7 +28,7 @@ int main()
     namespace screen = corehost::screen;
 
     corehost::utility::raw_u16buffer raw;
-    vtparser::vt_parser parser{raw};
+    vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
     screen::screen_buffer buffer{corehost::interop::cell_extent{10, 5}};
     corehost::console::console_state state{10, 5};
     corehost::vtstate::state_applier applier;
@@ -50,7 +50,9 @@ int main()
     state.cursor().default_shape = false;
 
     const auto result = parser.parse(u"\x1b[!p");
-    check(result.id == vtparser::vt_message_id::soft_reset, "CSI ! p must parse as soft reset");
+    check(result.id == vtparser::vt_message_id::reset &&
+              result.message.payload.reset.kind == vtparser::vt_reset_payload::scope::soft,
+          "CSI ! p must parse as soft reset");
     check(corehost::vtstate::apply(result.id, result.message, buffer, state, applier), "soft reset must be applied");
 
     check(state.insert_mode == false, "insert mode must be reset");

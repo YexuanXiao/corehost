@@ -9,155 +9,131 @@ namespace corehost::consoleinput
 inline std::optional<key_event> key_from_message(vtparser::vt_message_id id,
                                                  const vtparser::vt_message &message) noexcept
 {
-    if (id == vtparser::vt_message_id::win32_input_key)
+    if (id != vtparser::vt_message_id::key)
     {
-        auto character = message.payload.win32_key.uc;
+        return std::nullopt;
+    }
+
+    const auto &payload = message.payload.key;
+    if (payload.win32)
+    {
+        auto character = payload.character;
         // Win32 input mode reports Backspace as VK_BACK with 0x08, 0x7F or 0
         // in Uc. VT editors distinguish Backspace from Ctrl+H by 0x7F, so
         // normalize every Backspace spelling to DEL/0x7F.
-        if (static_cast<std::uint16_t>(message.payload.win32_key.vk) == 0x08 &&
-            (character == 0x08 || character == 0x7F || character == 0))
+        if (payload.virtual_key == 0x08 && (character == 0x08 || character == 0x7F || character == 0))
         {
             character = 0x7F;
         }
         return key_event{
             character,
-            static_cast<virtual_key>(message.payload.win32_key.vk),
-            static_cast<std::uint32_t>(message.payload.win32_key.control_state),
-            static_cast<std::uint16_t>(message.payload.win32_key.sc),
-            static_cast<std::uint16_t>(message.payload.win32_key.repeat_count),
-            message.payload.win32_key.key_down,
+            static_cast<virtual_key>(payload.virtual_key),
+            payload.control_state,
+            payload.scan_code,
+            payload.repeat_count,
+            payload.key_down,
         };
     }
 
     key_event event;
-    switch (id)
+    switch (payload.code)
     {
-    case vtparser::vt_message_id::key_ctrl_up:
-        event.key = virtual_key::up;
-        event.control_state = 0x0008;
-        break;
-    case vtparser::vt_message_id::key_ctrl_down:
-        event.key = virtual_key::down;
-        event.control_state = 0x0008;
-        break;
-    case vtparser::vt_message_id::key_ctrl_left:
-        event.key = virtual_key::left;
-        event.control_state = 0x0008;
-        break;
-    case vtparser::vt_message_id::key_ctrl_right:
-        event.key = virtual_key::right;
-        event.control_state = 0x0008;
-        break;
-    case vtparser::vt_message_id::key_up:
+    case vtparser::vt_key_code::up:
         event.key = virtual_key::up;
         break;
-    case vtparser::vt_message_id::key_down:
+    case vtparser::vt_key_code::down:
         event.key = virtual_key::down;
         break;
-    case vtparser::vt_message_id::key_left:
+    case vtparser::vt_key_code::left:
         event.key = virtual_key::left;
         break;
-    case vtparser::vt_message_id::key_right:
+    case vtparser::vt_key_code::right:
         event.key = virtual_key::right;
         break;
-    case vtparser::vt_message_id::key_home:
+    case vtparser::vt_key_code::home:
         event.key = virtual_key::home;
         break;
-    case vtparser::vt_message_id::key_end:
+    case vtparser::vt_key_code::end:
         event.key = virtual_key::end;
         break;
-    case vtparser::vt_message_id::key_insert:
+    case vtparser::vt_key_code::insert:
         event.key = virtual_key::insert;
         break;
-    case vtparser::vt_message_id::key_delete:
+    case vtparser::vt_key_code::delete_:
         event.key = virtual_key::del;
         break;
-    case vtparser::vt_message_id::key_page_up:
+    case vtparser::vt_key_code::page_up:
         event.key = virtual_key::page_up;
         break;
-    case vtparser::vt_message_id::key_page_down:
+    case vtparser::vt_key_code::page_down:
         event.key = virtual_key::page_down;
         break;
-    case vtparser::vt_message_id::key_f1:
+    case vtparser::vt_key_code::f1:
         event.key = virtual_key::f1;
         break;
-    case vtparser::vt_message_id::key_f2:
+    case vtparser::vt_key_code::f2:
         event.key = virtual_key::f2;
         break;
-    case vtparser::vt_message_id::key_f3:
+    case vtparser::vt_key_code::f3:
         event.key = virtual_key::f3;
         break;
-    case vtparser::vt_message_id::key_f4:
+    case vtparser::vt_key_code::f4:
         event.key = virtual_key::f4;
         break;
-    case vtparser::vt_message_id::key_f5:
+    case vtparser::vt_key_code::f5:
         event.key = virtual_key::f5;
         break;
-    case vtparser::vt_message_id::key_f6:
+    case vtparser::vt_key_code::f6:
         event.key = virtual_key::f6;
         break;
-    case vtparser::vt_message_id::key_f7:
+    case vtparser::vt_key_code::f7:
         event.key = virtual_key::f7;
         break;
-    case vtparser::vt_message_id::key_f8:
+    case vtparser::vt_key_code::f8:
         event.key = virtual_key::f8;
         break;
-    case vtparser::vt_message_id::key_f9:
+    case vtparser::vt_key_code::f9:
         event.key = virtual_key::f9;
         break;
-    case vtparser::vt_message_id::key_f10:
+    case vtparser::vt_key_code::f10:
         event.key = virtual_key::f10;
         break;
-    case vtparser::vt_message_id::key_f11:
+    case vtparser::vt_key_code::f11:
         event.key = virtual_key::f11;
         break;
-    case vtparser::vt_message_id::key_f12:
+    case vtparser::vt_key_code::f12:
         event.key = virtual_key::f12;
         break;
-    default:
+    case vtparser::vt_key_code::tab:
+        event.key = static_cast<virtual_key>(0x09);
+        break;
+    case vtparser::vt_key_code::invalid:
         return std::nullopt;
     }
 
-    // dwControlKeyState 由序列的修饰键参数算出。ENHANCED_KEY 标记键盘左侧的键簇：
-    // `~` 序列产生的按键要置，SS3 产生的不置。两种写法共用 key_* 这些 id，
-    // 因此 `~` 的处理把编号写进 count.value，只有它们带这个标志。
-    if (id != vtparser::vt_message_id::key_ctrl_up && id != vtparser::vt_message_id::key_ctrl_down &&
-        id != vtparser::vt_message_id::key_ctrl_left && id != vtparser::vt_message_id::key_ctrl_right)
+    const int vt_modifiers = payload.modifiers > 0 ? payload.modifiers - 1 : 0;
+    std::uint32_t state = 0;
+    if ((vt_modifiers & 1) != 0)
     {
-        const int vt_modifiers = message.payload.count.modifier > 0 ? message.payload.count.modifier - 1 : 0;
-        std::uint32_t state = 0;
-        if ((vt_modifiers & 1) != 0)
-        {
-            state |= 0x0010u; // SHIFT_PRESSED
-        }
-        if ((vt_modifiers & 2) != 0)
-        {
-            state |= 0x0002u; // LEFT_ALT_PRESSED
-        }
-        if ((vt_modifiers & 4) != 0)
-        {
-            state |= 0x0008u; // LEFT_CTRL_PRESSED
-        }
-        switch (id)
-        {
-        case vtparser::vt_message_id::key_home:
-        case vtparser::vt_message_id::key_end:
-        case vtparser::vt_message_id::key_insert:
-        case vtparser::vt_message_id::key_delete:
-        case vtparser::vt_message_id::key_page_up:
-        case vtparser::vt_message_id::key_page_down:
-            // `~` 序列会把编号写进 count.value；SS3 不写，此时不加 ENHANCED_KEY。
-            if (message.payload.count.value != 0)
-            {
-                state |= 0x0100u; // ENHANCED_KEY
-            }
-            break;
-        default:
-            break;
-        }
-        event.control_state = state;
+        state |= 0x0010u; // SHIFT_PRESSED
     }
+    if ((vt_modifiers & 2) != 0)
+    {
+        state |= 0x0002u; // LEFT_ALT_PRESSED
+    }
+    if ((vt_modifiers & 4) != 0)
+    {
+        state |= 0x0008u; // LEFT_CTRL_PRESSED
+    }
+    if (payload.enhanced)
+    {
+        state |= 0x0100u; // ENHANCED_KEY
+    }
+    event.control_state = state;
+    event.character = payload.character;
+    event.scan_code = payload.scan_code;
+    event.repeat_count = payload.repeat_count;
+    event.key_down = payload.key_down;
     return event;
 }
 

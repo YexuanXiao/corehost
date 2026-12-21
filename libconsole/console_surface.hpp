@@ -58,8 +58,7 @@ struct host_console_surface
 // delivered locally or dropped because the terminal owns the answer.
 template <typename Surface, typename InputChannel>
 [[nodiscard]] bool handle_terminal_query(Surface &surface, const vtparser::vt_parse_result &result,
-                                         const console_state &state, const screen::screen_buffer &screen,
-                                         InputChannel &input)
+                                         console_state &state, const screen::screen_buffer &screen, InputChannel &input)
 {
     if (!vtstate::is_terminal_query(result.id, result.message))
     {
@@ -67,11 +66,18 @@ template <typename Surface, typename InputChannel>
     }
     if constexpr (Surface::owns_terminal_queries)
     {
+        if (result.id == vtparser::vt_message_id::clipboard &&
+            result.message.payload.clipboard.kind == vtparser::vt_clipboard_payload::action::read)
+        {
+            state.output.clipboard_read = true;
+            return true;
+        }
         utility::raw_u16string response;
         const bool appended = vtstate::append_terminal_response(result.id, result.message, state, screen, response);
-        assert(appended);
-        (void)appended;
-        surface.deliver_terminal_query(std::move(response), input);
+        if (appended)
+        {
+            surface.deliver_terminal_query(std::move(response), input);
+        }
     }
     return true;
 }

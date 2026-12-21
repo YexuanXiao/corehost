@@ -29,7 +29,7 @@ int main()
     namespace interop = corehost::interop;
 
     corehost::utility::raw_u16buffer raw;
-    vtparser::vt_parser parser{raw};
+    vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
     screen::screen_buffer buffer{interop::cell_extent{10, 5}};
     corehost::console::console_state state{10, 5};
     corehost::vtstate::state_applier applier;
@@ -61,7 +61,9 @@ int main()
 
     const auto result = parser.parse(u"\x1b"
                                      u"c");
-    check(result.id == vtparser::vt_message_id::full_reset, "ESC c must parse as hard reset");
+    check(result.id == vtparser::vt_message_id::reset &&
+              result.message.payload.reset.kind == vtparser::vt_reset_payload::scope::full,
+          "ESC c must parse as hard reset");
     check(corehost::vtstate::apply(result.id, result.message, buffer, state, applier), "hard reset must be applied");
 
     check(!buffer.alternate_active(), "alternate buffer must be left");

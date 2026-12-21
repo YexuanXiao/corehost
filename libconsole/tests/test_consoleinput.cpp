@@ -13,7 +13,7 @@ int main()
     using namespace corehost::vtparser;
 
     corehost::utility::raw_u16buffer raw;
-    vt_parser parser{raw};
+    vt_parser<corehost::vtparser::vt_direction::input> parser{raw};
     auto result = parser.parse(u"\x1bOA");
     auto key = key_from_message(result.id, result.message);
     if (!key.has_value() || key->key != virtual_key::up)

@@ -84,9 +84,10 @@ class state_applier
         return value;
     }
 
-    void apply_charset(bool line_drawing, console::console_state &state) noexcept
+    void apply_charset(bool line_drawing, console::console_state &state, std::uint8_t slot = 0) noexcept
     {
-        state.line_drawing_charset = line_drawing;
+        state.designate_charset(slot,
+                                line_drawing ? console::charset_kind::dec_line_drawing : console::charset_kind::ascii);
     }
     bool apply_image(std::u16string_view raw_sequence, screen::screen_buffer &buffer, console::console_state &state)
     {
@@ -211,21 +212,20 @@ class state_applier
         }
         return true;
     }
-    void apply_text(const vtparser::vt_message &message, screen::screen_buffer &buffer, console::console_state &state,
-                    vtparser::vt_message_id id = vtparser::vt_message_id::continue_text)
+    void apply_text(const vtparser::vt_message &message, screen::screen_buffer &buffer, console::console_state &state)
     {
         if (state.ambiguous_is_wide)
         {
             switch (state.measurement)
             {
             case config::text_measurement::console:
-                apply_text_impl<config::text_measurement::console, true>(message, buffer, state, id);
+                apply_text_impl<config::text_measurement::console, true>(message, buffer, state);
                 break;
             case config::text_measurement::wcswidth:
-                apply_text_impl<config::text_measurement::wcswidth, true>(message, buffer, state, id);
+                apply_text_impl<config::text_measurement::wcswidth, true>(message, buffer, state);
                 break;
             default:
-                apply_text_impl<config::text_measurement::graphemes, true>(message, buffer, state, id);
+                apply_text_impl<config::text_measurement::graphemes, true>(message, buffer, state);
                 break;
             }
         }
@@ -234,13 +234,13 @@ class state_applier
             switch (state.measurement)
             {
             case config::text_measurement::console:
-                apply_text_impl<config::text_measurement::console, false>(message, buffer, state, id);
+                apply_text_impl<config::text_measurement::console, false>(message, buffer, state);
                 break;
             case config::text_measurement::wcswidth:
-                apply_text_impl<config::text_measurement::wcswidth, false>(message, buffer, state, id);
+                apply_text_impl<config::text_measurement::wcswidth, false>(message, buffer, state);
                 break;
             default:
-                apply_text_impl<config::text_measurement::graphemes, false>(message, buffer, state, id);
+                apply_text_impl<config::text_measurement::graphemes, false>(message, buffer, state);
                 break;
             }
         }
@@ -253,11 +253,70 @@ class state_applier
         scroll_margin_up(buffer, state, style);
     }
 
+    [[nodiscard]] static char32_t last_codepoint(std::u16string_view text) noexcept
+    {
+        assert(!text.empty());
+        const auto last = text.back();
+        if (last < 0xDC00 || last > 0xDFFF || text.size() < 2)
+        {
+            return last;
+        }
+        const auto high = text[text.size() - 2];
+        if (high < 0xD800 || high > 0xDBFF)
+        {
+            return last;
+        }
+        return 0x10000 + ((static_cast<char32_t>(high) - 0xD800) << 10) + (static_cast<char32_t>(last) - 0xDC00);
+    }
+
+    void apply_repeat_character(const vtparser::vt_message &message, screen::screen_buffer &buffer,
+                                console::console_state &state)
+    {
+        if (!state.has_previous_character)
+        {
+            return;
+        }
+        const auto count = message.payload.count.value;
+        assert(count > 0);
+        const auto codepoint = state.previous_character;
+
+        std::array<char16_t, 2> units{};
+        std::size_t unit_count = 1;
+        if (codepoint <= 0xFFFF)
+        {
+            units[0] = static_cast<char16_t>(codepoint);
+        }
+        else
+        {
+            const auto value = codepoint - 0x10000;
+            units[0] = static_cast<char16_t>(0xD800 + (value >> 10));
+            units[1] = static_cast<char16_t>(0xDC00 + (value & 0x3FF));
+            unit_count = 2;
+        }
+
+        utility::raw_u16string repeated;
+        repeated.resize(static_cast<std::size_t>(count) * unit_count);
+        for (std::size_t index = 0; index < static_cast<std::size_t>(count); ++index)
+        {
+            repeated[index * unit_count] = units[0];
+            if (unit_count == 2)
+            {
+                repeated[index * unit_count + 1] = units[1];
+            }
+        }
+
+        vtparser::vt_message repeated_message{};
+        repeated_message.payload.text_run =
+            vtparser::vt_text_payload{std::u16string_view{repeated.data(), repeated.size()}, false};
+        apply_text(repeated_message, buffer, state);
+    }
+
     template <config::text_measurement Mode, bool Ambiguous>
     void apply_text_impl(const vtparser::vt_message &message, screen::screen_buffer &buffer,
-                         console::console_state &state, vtparser::vt_message_id id)
+                         console::console_state &state)
     {
-        auto text = message.payload.text;
+        auto text = message.payload.text_run.text;
+        const bool ascii = message.payload.text_run.ascii;
         if (state.line_drawing_charset)
         {
             text_.assign(text);
@@ -278,6 +337,7 @@ class state_applier
         const auto height = buffer.height();
         const auto style = state.default_style;
         const auto hyperlink = state.default_hyperlink;
+        const auto flags = state.character_protected ? screen::cell_flags::protected_cell : screen::cell_flags::none;
         const bool line_drawing = state.line_drawing_charset;
         const auto margin_top = static_cast<std::int32_t>(state.scroll_top());
         const auto margin_bottom = static_cast<std::int32_t>(state.scroll_bottom());
@@ -288,14 +348,13 @@ class state_applier
         assert(cursor.x >= 0 && cursor.y >= 0);
 
         std::size_t consumed = 0;
-        // A text_ascii block is the scanner's pure ASCII run. It can use the
+        // An ASCII text run can use the row fast path only when the DEC
         // row fast path only when the DEC graphics charset did not translate
         // the run into non-ASCII line-drawing codepoints first.
         assert(!text.empty());
-        if (id == vtparser::vt_message_id::text_ascii && !line_drawing && !horizontal_margins_set &&
-            !vertical_margins_set)
+        if (ascii && !line_drawing && !horizontal_margins_set && !vertical_margins_set)
         {
-            const auto run = buffer.write_text_row_ascii(text, style, true, hyperlink);
+            const auto run = buffer.write_text_row_ascii(text, style, true, hyperlink, flags);
             consumed = run.consumed;
             if (run.needs_scroll)
             {
@@ -308,6 +367,11 @@ class state_applier
             else
             {
                 cursor = buffer.cursor_position();
+            }
+            if (consumed != 0)
+            {
+                state.previous_character = text[consumed - 1];
+                state.has_previous_character = true;
             }
         }
         auto compute_line_limit = [&]() -> std::int32_t {
@@ -351,10 +415,12 @@ class state_applier
                 current_line_limit = compute_line_limit();
             }
             if (!buffer.write_glyph(cursor, std::u16string_view{cluster.text.data(), cluster.text.size()}, columns,
-                                    style, hyperlink))
+                                    style, hyperlink, flags))
             {
                 break;
             }
+            state.previous_character = last_codepoint(std::u16string_view{cluster.text.data(), cluster.text.size()});
+            state.has_previous_character = true;
             cursor.x += static_cast<std::int32_t>(columns);
             consumed += cluster.text.size();
         }
@@ -495,11 +561,12 @@ class state_applier
     }
 
     void apply_cursor_relative(const vtparser::vt_message &message, screen::screen_buffer &buffer,
-                               console::console_state &state, std::ptrdiff_t dx, std::ptrdiff_t dy) noexcept
+                               console::console_state &state) noexcept
     {
-        const auto count = std::max<int>(message.payload.count.value, 1);
-        move_cursor(buffer, state, detail::cursor_relative(static_cast<int>(dy * count)),
-                    detail::cursor_relative(static_cast<int>(dx * count)), true);
+        const auto &cursor = message.payload.cursor_relative;
+        const auto count = std::max<int>(cursor.count, 1);
+        move_cursor(buffer, state, detail::cursor_relative(static_cast<int>(cursor.row_delta * count)),
+                    detail::cursor_relative(static_cast<int>(cursor.col_delta * count)), true);
     }
 
     void apply_cursor_line_relative(const vtparser::vt_message &message, screen::screen_buffer &buffer,
@@ -510,17 +577,18 @@ class state_applier
                     true);
     }
 
-    void apply_tab_stop(int operation, screen::screen_buffer &buffer, console::console_state &state) noexcept
+    void apply_tab_stop(vtparser::vt_tab_stop_action action, screen::screen_buffer &buffer,
+                        console::console_state &state) noexcept
     {
-        switch (operation)
+        switch (action)
         {
-        case 0:
+        case vtparser::vt_tab_stop_action::set:
             state.tabs().set(buffer.cursor_x(), true);
             break;
-        case 1:
+        case vtparser::vt_tab_stop_action::clear_current:
             state.tabs().set(buffer.cursor_x(), false);
             break;
-        default:
+        case vtparser::vt_tab_stop_action::clear_all:
             state.tabs().clear();
             break;
         }
@@ -707,7 +775,10 @@ class state_applier
         // 光标形状回到终端 profile 的默认值、数字键盘。其余 DECSTR 不改变
         // 的模式由目录中的 reset_on_decstr 决定，不在载体里另列一份。
         state.insert_mode = false;
-        state.line_drawing_charset = false;
+        state.reset_charsets();
+        state.reset_kitty_keyboard();
+        state.character_protected = false;
+        state.has_previous_character = false;
         state.reset_private_modes(false);
         state.cursor().default_shape = true;
 
@@ -746,7 +817,10 @@ class state_applier
             buffer.set_cursor_position(std::size_t{0}, std::size_t{0});
         }
         state.insert_mode = false;
-        state.line_drawing_charset = false;
+        state.reset_charsets();
+        state.reset_kitty_keyboard();
+        state.character_protected = false;
+        state.has_previous_character = false;
         state.reset_scroll_region(buffer.height());
         state.reset_horizontal_margins(buffer.width());
         reset_line_rendition_range(buffer, 0, buffer.height() - 1);
@@ -768,14 +842,14 @@ class state_applier
 
     void apply_palette_color(const vtparser::vt_message &message, console::console_state &state)
     {
-        const auto index = message.payload.palette.index;
-        if (index < 0 || index >= 16)
+        const auto &color = message.payload.color;
+        if (color.index < 0 || color.index >= 16)
         {
             return;
         }
-        state.color_table[static_cast<std::size_t>(index)] =
-            (static_cast<std::uint32_t>(message.payload.palette.r) << 16) |
-            (static_cast<std::uint32_t>(message.payload.palette.g) << 8) | message.payload.palette.b;
+        state.set_terminal_palette_entry(static_cast<std::size_t>(color.index),
+                                         (static_cast<std::uint32_t>(color.color.value) << 16) |
+                                             (static_cast<std::uint32_t>(color.color.g) << 8) | color.color.b);
     }
 
     void apply_left_right_margin(const vtparser::vt_message &message, screen::screen_buffer &buffer,
@@ -825,19 +899,22 @@ class state_applier
                                       std::max<int>(message.payload.scroll_region.bottom - 1, 0)));
         state.set_scroll_region(top, std::min(bottom, static_cast<interop::row_count>(buffer.height() - 1)),
                                 buffer.height());
+        // DECSTBM homes the cursor to the margin origin in origin mode, or to
+        // the absolute page origin otherwise.
+        move_cursor(buffer, state, detail::cursor_absolute(0), detail::cursor_absolute(0), false);
     }
 
-    void apply_scroll(const vtparser::vt_message &message, screen::screen_buffer &buffer, console::console_state &state,
-                      bool up)
+    void apply_scroll(const vtparser::vt_message &message, screen::screen_buffer &buffer, console::console_state &state)
     {
-        const auto count = static_cast<std::size_t>(std::max<int>(message.payload.count.value, 1));
+        const auto &scroll = message.payload.scroll;
+        const auto count = static_cast<std::size_t>(std::max<int>(scroll.count, 1));
         const auto top = state.scroll_top();
         const auto bottom = state.scroll_bottom();
         const auto left = static_cast<std::size_t>(state.scroll_left());
         const auto right = static_cast<std::size_t>(state.scroll_right());
         const interop::cell_rect area = interop::make_cell_rect(left, top, right - left + 1, bottom - top + 1);
         const auto fill_style = erase_style(buffer, state);
-        if (up)
+        if (scroll.up)
         {
             buffer.scroll_region_up(area, count, fill_style);
         }
@@ -954,6 +1031,58 @@ class state_applier
         buffer.fill_rect(interop::make_cell_rect(area_right + 1 - removed, y, removed, 1), erase_cell(buffer, state));
     }
 
+    void apply_insert_columns(const vtparser::vt_message &message, screen::screen_buffer &buffer,
+                              console::console_state &state)
+    {
+        const auto count = static_cast<std::size_t>(std::max<int>(message.payload.count.value, 0));
+        const auto x = static_cast<std::size_t>(buffer.cursor_x());
+        const auto y = static_cast<std::size_t>(buffer.cursor_y());
+        const auto top = static_cast<std::size_t>(state.scroll_top());
+        const auto bottom = static_cast<std::size_t>(state.scroll_bottom());
+        const auto left = static_cast<std::size_t>(state.scroll_left());
+        const auto right = static_cast<std::size_t>(state.scroll_right());
+        if (count == 0 || y < top || y > bottom || x < left || x > right)
+        {
+            return;
+        }
+        const auto remaining = right - x + 1;
+        const auto shift = std::min(count, remaining);
+        const auto copy_width = remaining - shift;
+        if (copy_width != 0)
+        {
+            buffer.copy_rect(interop::make_cell_rect(x, top, copy_width, bottom - top + 1), interop::cell_rect{}, false,
+                             screen::coord{static_cast<std::int32_t>(x + shift), static_cast<std::int32_t>(top)});
+        }
+        buffer.fill_rect(interop::make_cell_rect(x, top, shift, bottom - top + 1), erase_cell(buffer, state));
+    }
+
+    void apply_delete_columns(const vtparser::vt_message &message, screen::screen_buffer &buffer,
+                              console::console_state &state)
+    {
+        const auto count = static_cast<std::size_t>(std::max<int>(message.payload.count.value, 0));
+        const auto x = static_cast<std::size_t>(buffer.cursor_x());
+        const auto y = static_cast<std::size_t>(buffer.cursor_y());
+        const auto top = static_cast<std::size_t>(state.scroll_top());
+        const auto bottom = static_cast<std::size_t>(state.scroll_bottom());
+        const auto left = static_cast<std::size_t>(state.scroll_left());
+        const auto right = static_cast<std::size_t>(state.scroll_right());
+        if (count == 0 || y < top || y > bottom || x < left || x > right)
+        {
+            return;
+        }
+        const auto remaining = right - x + 1;
+        const auto removed = std::min(count, remaining);
+        const auto copy_width = remaining - removed;
+        if (copy_width != 0)
+        {
+            buffer.copy_rect(interop::make_cell_rect(x + removed, top, copy_width, bottom - top + 1),
+                             interop::cell_rect{}, false,
+                             screen::coord{static_cast<std::int32_t>(x), static_cast<std::int32_t>(top)});
+        }
+        buffer.fill_rect(interop::make_cell_rect(right + 1 - removed, top, removed, bottom - top + 1),
+                         erase_cell(buffer, state));
+    }
+
     void apply_sgr(const vtparser::vt_message &message, screen::screen_buffer &buffer, console::console_state &state)
     {
         const auto &payload = message.payload.sgr;
@@ -985,7 +1114,7 @@ class state_applier
             screen::text_style_attribute attribute;
             std::uint16_t legacy_bit;
         };
-        static constexpr std::array<sgr_attribute_mapping, 9> attribute_mappings{{
+        static constexpr std::array<sgr_attribute_mapping, 10> attribute_mappings{{
             {},
             {screen::text_style_attribute::bold, 0x0008},
             {screen::text_style_attribute::faint, 0},
@@ -995,6 +1124,7 @@ class state_applier
             {screen::text_style_attribute::negative, 0x4000},
             {screen::text_style_attribute::conceal, 0},
             {screen::text_style_attribute::strikethrough, 0},
+            {screen::text_style_attribute::overline, 0},
         }};
 
         auto changed_flags = static_cast<std::uint16_t>(payload.set_flags | payload.clear_flags);
@@ -1013,6 +1143,33 @@ class state_applier
                 state.default_attributes =
                     enabled ? static_cast<std::uint16_t>(state.default_attributes | mapping.legacy_bit)
                             : static_cast<std::uint16_t>(state.default_attributes & ~mapping.legacy_bit);
+            }
+        }
+        if (payload.has(vtparser::vt_sgr_flag::underline) || payload.clears(vtparser::vt_sgr_flag::underline))
+        {
+            switch (payload.underline_style)
+            {
+            case vtparser::vt_underline_style::single:
+                style.underline_style = screen::underline_style::single;
+                break;
+            case vtparser::vt_underline_style::double_underline:
+                style.underline_style = screen::underline_style::double_underline;
+                break;
+            case vtparser::vt_underline_style::curl:
+                style.underline_style = screen::underline_style::curl;
+                break;
+            case vtparser::vt_underline_style::dotted:
+                style.underline_style = screen::underline_style::dotted;
+                break;
+            case vtparser::vt_underline_style::dashed:
+                style.underline_style = screen::underline_style::dashed;
+                break;
+            case vtparser::vt_underline_style::none:
+                style.underline_style = screen::underline_style::none;
+                break;
+            case vtparser::vt_underline_style::unspecified:
+                style.underline_style = screen::underline_style::default_style;
+                break;
             }
         }
         if (payload.fg.kind != vtparser::vt_sgr_color_kind::none)
@@ -1055,6 +1212,24 @@ class state_applier
                                                      (static_cast<std::uint32_t>(payload.bg.g) << 8) | payload.bg.b};
             }
         }
+        if (payload.underline.kind != vtparser::vt_sgr_color_kind::none)
+        {
+            if (payload.underline.is_default())
+            {
+                style.underline = screen::color{};
+            }
+            else if (payload.underline.is_indexed())
+            {
+                style.underline = screen::color{screen::color_kind::indexed, payload.underline.value};
+            }
+            else
+            {
+                style.underline =
+                    screen::color{screen::color_kind::rgb, (static_cast<std::uint32_t>(payload.underline.value) << 16) |
+                                                               (static_cast<std::uint32_t>(payload.underline.g) << 8) |
+                                                               payload.underline.b};
+            }
+        }
         style.legacy_attributes = state.default_attributes;
         state.default_style = buffer.styles().intern(style);
         sgr_cache_ = sgr_cache_entry{
@@ -1077,6 +1252,16 @@ class state_applier
             buffer.add_flags(y, screen::line_flag::prompt_end);
             return;
         }
+        if (message.payload.semantic.kind == u'B')
+        {
+            buffer.add_flags(y, screen::line_flag::command_start);
+            return;
+        }
+        if (message.payload.semantic.kind == u'C')
+        {
+            buffer.add_flags(y, screen::line_flag::command_executed);
+            return;
+        }
         if (message.payload.semantic.kind != u'D')
         {
             return;
@@ -1095,6 +1280,19 @@ class state_applier
         buffer.set_command_exit_code(y, exit_code);
     }
 
+    static void erase_rect(screen::screen_buffer &buffer, interop::cell_rect area, const screen::cell &blank,
+                           bool selective) noexcept
+    {
+        if (selective)
+        {
+            buffer.fill_rect_unprotected(area, blank);
+        }
+        else
+        {
+            buffer.fill_rect(area, blank);
+        }
+    }
+
     void apply_erase_in_display(const vtparser::vt_message &message, screen::screen_buffer &buffer,
                                 console::console_state &state)
     {
@@ -1103,30 +1301,31 @@ class state_applier
         const auto width = buffer.width();
         const auto height = buffer.height();
         const auto blank = erase_cell(buffer, state);
-        switch (message.payload.erase_mode)
+        const auto selective = message.payload.erase.selective;
+        switch (message.payload.erase.mode)
         {
         case 0:
-            buffer.fill_rect(interop::make_cell_rect(x, y, width - x, 1), blank);
+            erase_rect(buffer, interop::make_cell_rect(x, y, width - x, 1), blank, selective);
             if (y + 1 < height)
             {
-                buffer.fill_rect(interop::make_cell_rect(0, y + 1, width, height - y - 1), blank);
+                erase_rect(buffer, interop::make_cell_rect(0, y + 1, width, height - y - 1), blank, selective);
             }
             break;
         case 1:
             if (y != 0)
             {
-                buffer.fill_rect(interop::make_cell_rect(0, 0, width, y), blank);
+                erase_rect(buffer, interop::make_cell_rect(0, 0, width, y), blank, selective);
             }
-            buffer.fill_rect(interop::make_cell_rect(0, y, x + 1, 1), blank);
+            erase_rect(buffer, interop::make_cell_rect(0, y, x + 1, 1), blank, selective);
             break;
         case 2:
-            buffer.fill_rect(interop::make_cell_rect(0, 0, width, height), blank);
+            erase_rect(buffer, interop::make_cell_rect(0, 0, width, height), blank, selective);
             break;
         case 3:
             // ED 3 = 清屏并丢弃滚动历史（xterm 扩展）。历史在 clear_history
             // 里真正释放；scrollback_cleared 让输出侧通知宿主终端清掉它自己的
             // 历史（ConPTY 下历史在宿主那边翻页）。
-            buffer.fill_rect(interop::make_cell_rect(0, 0, width, height), blank);
+            erase_rect(buffer, interop::make_cell_rect(0, 0, width, height), blank, selective);
             buffer.clear_history();
             state.output.scrollback_cleared = true;
             break;
@@ -1143,7 +1342,7 @@ class state_applier
         const auto width = buffer.width();
         std::size_t first = 0;
         std::size_t count = width;
-        switch (message.payload.erase_mode)
+        switch (message.payload.erase.mode)
         {
         case 0:
             first = x;
@@ -1157,7 +1356,8 @@ class state_applier
         default:
             return;
         }
-        buffer.fill_rect(interop::make_cell_rect(first, y, count, 1), erase_cell(buffer, state));
+        erase_rect(buffer, interop::make_cell_rect(first, y, count, 1), erase_cell(buffer, state),
+                   message.payload.erase.selective);
     }
 
     void apply_hyperlink(const vtparser::vt_message &message, screen::screen_buffer &buffer,
@@ -1178,7 +1378,7 @@ class state_applier
 
     void apply_line_feed(screen::screen_buffer &buffer, console::console_state &state)
     {
-        apply_line_feed_impl(buffer, state, !state.disable_newline_auto_return());
+        apply_line_feed_impl(buffer, state, state.line_feed_new_line());
     }
 
     void apply_next_line(screen::screen_buffer &buffer, console::console_state &state)
@@ -1220,8 +1420,19 @@ class state_applier
     void apply_cursor_position(const vtparser::vt_message &message, screen::screen_buffer &buffer,
                                console::console_state &state)
     {
-        move_cursor(buffer, state, detail::cursor_absolute(std::max<int>(message.payload.position.row - 1, 0)),
-                    detail::cursor_absolute(std::max<int>(message.payload.position.col - 1, 0)), false);
+        const auto &position = message.payload.position;
+        if (position.row == 0)
+        {
+            apply_cursor_horizontal_absolute(message, buffer, state);
+            return;
+        }
+        if (position.col == 0)
+        {
+            apply_cursor_vertical_absolute(message, buffer, state);
+            return;
+        }
+        move_cursor(buffer, state, detail::cursor_absolute(std::max<int>(position.row - 1, 0)),
+                    detail::cursor_absolute(std::max<int>(position.col - 1, 0)), false);
     }
 
     void reset_line_rendition_range(screen::screen_buffer &buffer, std::size_t top, std::size_t bottom) noexcept
@@ -1263,6 +1474,25 @@ class state_applier
             break;
         }
         buffer.set_flags(y, flags);
+    }
+
+    // DECALN (ESC # 8): fill the active page with E using standard erase
+    // attributes, clear line rendition, reset margins/origin, and home the
+    // cursor.
+    void apply_screen_alignment_pattern(screen::screen_buffer &buffer, console::console_state &state)
+    {
+        const auto fill_style = erase_style(buffer, state);
+        const auto fill_attributes = buffer.styles().at(fill_style).legacy_attributes;
+        buffer.clear(fill_style);
+        buffer.fill_chars(interop::make_cell_rect(0, 0, buffer.width(), buffer.height()), u'E');
+        reset_line_rendition_range(buffer, 0, buffer.height() - 1);
+        state.default_style = fill_style;
+        state.default_attributes = fill_attributes;
+        state.set_private_mode(console::private_mode::origin, false);
+        state.set_private_mode(console::private_mode::allow_declrmm, false);
+        state.reset_scroll_region(buffer.height());
+        state.reset_horizontal_margins(buffer.width());
+        buffer.set_cursor_position(0, 0);
     }
 
     [[nodiscard]] std::size_t last_consumed() const noexcept

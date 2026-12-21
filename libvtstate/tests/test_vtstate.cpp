@@ -10,7 +10,7 @@ int main()
     namespace screen = corehost::screen;
 
     corehost::utility::raw_u16buffer raw;
-    vtparser::vt_parser parser{raw};
+    vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
     screen::screen_buffer buffer{corehost::interop::cell_extent{10, 5}};
     corehost::console::console_state state{10, 5};
     corehost::vtstate::state_applier applier;
@@ -24,12 +24,12 @@ int main()
     {
         const auto result = parser.parse(text.substr(offset));
         offset += result.consumed;
-        if (result.id != vtparser::vt_message_id::continue_text && result.id != vtparser::vt_message_id::text_ascii)
+        if (result.id != vtparser::vt_message_id::text)
         {
             break;
         }
         saw_text = true;
-        applier.apply_text(result.message, buffer, state, result.id);
+        applier.apply_text(result.message, buffer, state);
         parser.reset();
     }
     if (!saw_text)
@@ -170,6 +170,24 @@ int main()
     }
 
     parser.reset();
+    result = parser.parse(u"\x1b]133;B\x07");
+    (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
+    if (!buffer.has_flag(buffer.cursor_y(), screen::line_flag::command_start))
+    {
+        std::fprintf(stderr, "command start mark failed\n");
+        return EXIT_FAILURE;
+    }
+
+    parser.reset();
+    result = parser.parse(u"\x1b]133;C\x07");
+    (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
+    if (!buffer.has_flag(buffer.cursor_y(), screen::line_flag::command_executed))
+    {
+        std::fprintf(stderr, "command executed mark failed\n");
+        return EXIT_FAILURE;
+    }
+
+    parser.reset();
     result = parser.parse(u"\x1b]133;D;7\x07");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
     if (!buffer.has_flag(buffer.cursor_y(), screen::line_flag::command_end) ||
@@ -272,6 +290,59 @@ int main()
         return EXIT_FAILURE;
     }
 
+    parser.reset();
+    result = parser.parse(u"\x1b[53;58;5;3m");
+    (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
+    const auto decorated_style = buffer.styles().at(state.default_style);
+    if ((decorated_style.attributes & screen::text_style_attribute_bit(screen::text_style_attribute::overline)) == 0 ||
+        decorated_style.underline.kind != screen::color_kind::indexed || decorated_style.underline.value != 3)
+    {
+        std::fprintf(stderr, "sgr overline/underline color failed\n");
+        return EXIT_FAILURE;
+    }
+    parser.reset();
+    result = parser.parse(u"\x1b[55;59m");
+    (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
+    const auto cleared_style = buffer.styles().at(state.default_style);
+    if ((cleared_style.attributes & screen::text_style_attribute_bit(screen::text_style_attribute::overline)) != 0 ||
+        cleared_style.underline.kind != screen::color_kind::default_color)
+    {
+        std::fprintf(stderr, "sgr overline/underline color clear failed\n");
+        return EXIT_FAILURE;
+    }
+    parser.reset();
+    result = parser.parse(u"\x1b[4:3m");
+    (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
+    const auto curl_style = buffer.styles().at(state.default_style);
+    if ((curl_style.attributes & screen::text_style_attribute_bit(screen::text_style_attribute::underline)) == 0 ||
+        curl_style.underline_style != screen::underline_style::curl)
+    {
+        std::fprintf(stderr, "sgr underline style failed\n");
+        return EXIT_FAILURE;
+    }
+    parser.reset();
+    result = parser.parse(u"\x1b[4:0m");
+    (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
+    const auto no_underline_style = buffer.styles().at(state.default_style);
+    if ((no_underline_style.attributes & screen::text_style_attribute_bit(screen::text_style_attribute::underline)) !=
+            0 ||
+        no_underline_style.underline_style != screen::underline_style::none)
+    {
+        std::fprintf(stderr, "sgr underline style clear failed\n");
+        return EXIT_FAILURE;
+    }
+    parser.reset();
+    result = parser.parse(u"\x1b[4m");
+    (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
+    const auto config_underline_style = buffer.styles().at(state.default_style);
+    if ((config_underline_style.attributes &
+         screen::text_style_attribute_bit(screen::text_style_attribute::underline)) == 0 ||
+        config_underline_style.underline_style != screen::underline_style::default_style)
+    {
+        std::fprintf(stderr, "sgr plain underline style failed\n");
+        return EXIT_FAILURE;
+    }
+
     corehost::screen::screen_buffer wrap_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state wrap_state{4, 2};
     parser.reset();
@@ -314,7 +385,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b]4;1;rgb:ff/00/00\x07");
     (void)corehost::vtstate::apply(result.id, result.message, buffer, state, applier);
-    if (state.color_table[1] != 0xFF0000)
+    if (state.colors.indexed[1] != 0xFF0000)
     {
         std::fprintf(stderr, "palette color failed\n");
         return EXIT_FAILURE;

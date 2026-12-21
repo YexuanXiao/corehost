@@ -46,7 +46,13 @@ void click(window_selection &selection, corehost::console::console_context &cont
 int main()
 {
     win32::event input_event{win32::create_tag, true, false};
-    corehost::console::console_context context{corehost::interop::cell_extent{20, 5}, input_event.view()};
+    corehost::console::console_context context{corehost::interop::cell_extent{20, 5},
+                                               input_event.view(),
+                                               {},
+                                               corehost::config::default_text_measurement,
+                                               false,
+                                               corehost::console::console_state::default_output_mode,
+                                               corehost::config::default_scrollback_lines};
     for (std::size_t x = 0; x < 3; ++x)
     {
         (void)context.screen().write_scalar(x, 0, static_cast<char16_t>(u'A' + x));

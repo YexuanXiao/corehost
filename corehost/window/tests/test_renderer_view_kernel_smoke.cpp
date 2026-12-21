@@ -50,6 +50,10 @@ struct kernel_view_provider
         return false;
     }
 
+    void provide_terminal_metrics(const corehost::console::terminal_metrics &) noexcept
+    {
+    }
+
     void report_renderer_failure() noexcept
     {
     }

@@ -43,7 +43,7 @@ int main()
             visibility_event.view(),        visible};
         corehost::conpty::conpty_console_surface surface{carrier};
         corehost::utility::raw_u16buffer raw;
-        corehost::vtparser::vt_parser parser{raw};
+        corehost::vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
         std::unique_lock<win32::srwlock> console_lock{kernel.shared_state().lock()};
 
         const auto commit = [&](const corehost::vtparser::vt_parse_result &result) {
@@ -176,7 +176,8 @@ int main()
         parser.reset();
         const auto reset = parser.parse(u"\x1b"
                                         u"c");
-        if (reset.id != corehost::vtparser::vt_message_id::full_reset)
+        if (reset.id != corehost::vtparser::vt_message_id::reset ||
+            reset.message.payload.reset.kind != corehost::vtparser::vt_reset_payload::scope::full)
         {
             std::fprintf(stderr, "RIS did not parse\n");
             ::CloseHandle(write_pipe);

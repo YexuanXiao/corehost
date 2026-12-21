@@ -33,7 +33,13 @@ class console_kernel
                    config::text_measurement measurement = config::default_text_measurement,
                    bool ambiguous_is_wide = false, win32::handle_view space_event = {},
                    std::size_t scrollback_lines = 3000)
-        : shared_{}, context_{size, input_event, measurement, ambiguous_is_wide, space_event, scrollback_lines},
+        : shared_{}, context_{size,
+                              input_event,
+                              space_event,
+                              measurement,
+                              ambiguous_is_wide,
+                              console_state::default_output_mode,
+                              scrollback_lines},
           processes_{processes}, api_{context_.screen(), context_.state(), context_.input(),      objects, window,
                                       processes_,        payload,          host_console_surface{}}
     {

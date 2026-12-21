@@ -33,9 +33,11 @@ class conpty_console_surface
     void commit_application_vt(const vtparser::vt_parse_result &result, bool understood)
     {
         assert(!result.raw_output.empty());
-        const bool reset_shadow = result.id == vtparser::vt_message_id::full_reset && understood;
+        const bool full_reset = result.id == vtparser::vt_message_id::reset &&
+                                result.message.payload.reset.kind == vtparser::vt_reset_payload::scope::full;
+        const bool reset_shadow = full_reset && understood;
         carrier_.append_application_vt(result.raw_output, understood, reset_shadow);
-        if (result.id == vtparser::vt_message_id::full_reset)
+        if (full_reset)
         {
             reassert_host_modes();
         }

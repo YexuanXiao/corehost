@@ -100,13 +100,206 @@ inline void append_csi_key(utility::raw_u16string &output, unsigned code, char16
     output.push_back(final);
 }
 
+inline void append_kitty_key(utility::raw_u16string &output, unsigned codepoint, unsigned modifiers)
+{
+    output.push_back(u'\x1b');
+    output.push_back(u'[');
+    utility::append_integer(output, codepoint);
+    if (modifiers != 1)
+    {
+        output.push_back(u';');
+        utility::append_integer(output, modifiers);
+    }
+    output.push_back(u'u');
+}
+
+[[nodiscard]] inline unsigned kitty_modifiers(const key_input_event &key, bool functional) noexcept
+{
+    unsigned modifiers = 1 + (key_shift(key.control_state) ? 1u : 0u) + (key_alt(key.control_state) ? 2u : 0u) +
+                         (key_control(key.control_state) ? 4u : 0u);
+    if (functional)
+    {
+        if ((key.control_state & CAPSLOCK_ON) != 0)
+        {
+            modifiers |= 64;
+        }
+        if ((key.control_state & NUMLOCK_ON) != 0)
+        {
+            modifiers |= 128;
+        }
+    }
+    return modifiers;
+}
+
+[[nodiscard]] inline bool kitty_text_key(const key_input_event &key, unsigned &codepoint) noexcept
+{
+    const auto vk = key.virtual_key;
+    if (vk >= 'A' && vk <= 'Z')
+    {
+        codepoint = static_cast<unsigned>(u'a' + (vk - 'A'));
+        return true;
+    }
+    if (vk >= '0' && vk <= '9')
+    {
+        codepoint = static_cast<unsigned>(u'0' + (vk - '0'));
+        return true;
+    }
+    if (vk == VK_SPACE)
+    {
+        codepoint = static_cast<unsigned>(u' ');
+        return true;
+    }
+    switch (vk)
+    {
+    case VK_OEM_1:
+        codepoint = static_cast<unsigned>(u';');
+        return true;
+    case VK_OEM_PLUS:
+        codepoint = static_cast<unsigned>(u'=');
+        return true;
+    case VK_OEM_COMMA:
+        codepoint = static_cast<unsigned>(u',');
+        return true;
+    case VK_OEM_MINUS:
+        codepoint = static_cast<unsigned>(u'-');
+        return true;
+    case VK_OEM_PERIOD:
+        codepoint = static_cast<unsigned>(u'.');
+        return true;
+    case VK_OEM_2:
+        codepoint = static_cast<unsigned>(u'/');
+        return true;
+    case VK_OEM_3:
+        codepoint = static_cast<unsigned>(u'`');
+        return true;
+    case VK_OEM_4:
+        codepoint = static_cast<unsigned>(u'[');
+        return true;
+    case VK_OEM_5:
+        codepoint = static_cast<unsigned>(u'\\');
+        return true;
+    case VK_OEM_6:
+        codepoint = static_cast<unsigned>(u']');
+        return true;
+    case VK_OEM_7:
+        codepoint = static_cast<unsigned>(u'\'');
+        return true;
+    default:
+        return false;
+    }
+}
+
+[[nodiscard]] inline bool kitty_disambiguate_key(const key_input_event &key, utility::raw_u16string &output)
+{
+    const auto vk = key.virtual_key;
+    const bool shift = key_shift(key.control_state);
+    const bool alt = key_alt(key.control_state);
+    const bool control = key_control(key.control_state);
+    const unsigned modifiers = 1 + (shift ? 1u : 0u) + (alt ? 2u : 0u) + (control ? 4u : 0u);
+    const unsigned functional_modifiers = kitty_modifiers(key, true);
+
+    if (vk == VK_ESCAPE || (vk == 0 && key.character == u'\x1b'))
+    {
+        append_kitty_key(output, 27, functional_modifiers);
+        return true;
+    }
+
+    if (vk == VK_BACK || vk == VK_TAB || (vk == VK_RETURN && (key.control_state & ENHANCED_KEY) == 0))
+    {
+        if (modifiers > 1)
+        {
+            const auto codepoint = vk == VK_BACK ? 127u : vk == VK_TAB ? 9u : 13u;
+            append_kitty_key(output, codepoint, kitty_modifiers(key, false));
+            return true;
+        }
+    }
+
+    if (vk >= VK_F1 && vk <= VK_F4)
+    {
+        const auto final = static_cast<char16_t>(u'P' + (vk - VK_F1));
+        if (vk == VK_F3)
+        {
+            if (functional_modifiers == 1)
+            {
+                output.append(u"\x1b[13~");
+            }
+            else
+            {
+                append_csi_key(output, 1, u'R', functional_modifiers);
+            }
+            return true;
+        }
+        if (functional_modifiers == 1)
+        {
+            output.push_back(u'\x1b');
+            output.push_back(u'[');
+            output.push_back(final);
+        }
+        else
+        {
+            append_csi_key(output, 1, final, functional_modifiers);
+        }
+        return true;
+    }
+
+    unsigned numpad = 0;
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9)
+    {
+        numpad = 57399u + (vk - VK_NUMPAD0);
+    }
+    else
+    {
+        switch (vk)
+        {
+        case VK_RETURN:
+            if ((key.control_state & ENHANCED_KEY) != 0)
+            {
+                numpad = 57414;
+            }
+            break;
+        case VK_DECIMAL:
+            numpad = 57409;
+            break;
+        case VK_DIVIDE:
+            numpad = 57410;
+            break;
+        case VK_MULTIPLY:
+            numpad = 57411;
+            break;
+        case VK_SUBTRACT:
+            numpad = 57412;
+            break;
+        case VK_ADD:
+            numpad = 57413;
+            break;
+        default:
+            break;
+        }
+    }
+    if (numpad != 0)
+    {
+        append_kitty_key(output, numpad, kitty_modifiers(key, true));
+        return true;
+    }
+
+    unsigned codepoint = 0;
+    if (kitty_text_key(key, codepoint) && (alt || control) &&
+        !(alt && control && key.character > 0x1F && key.character != 0x7F))
+    {
+        append_kitty_key(output, codepoint, kitty_modifiers(key, false));
+        return true;
+    }
+    return false;
+}
+
 // Returns true when the key event is fully handled by host VT input,
 // including events intentionally dropped for this mode set. It returns false
 // for ordinary text that the caller should pass through its normal text path.
 [[nodiscard]] inline bool try_encode_host_key(const console_state &state, const key_input_event &key,
                                               utility::raw_u16string &output)
 {
-    if (state.private_mode_enabled(private_mode::win32_input))
+    const bool kitty = state.kitty_keyboard_flags() != 0;
+    if (state.private_mode_enabled(private_mode::win32_input) && !kitty)
     {
         append_win32_key_sequence(output, key);
         return true;
@@ -131,6 +324,11 @@ inline void append_csi_key(utility::raw_u16string &output, unsigned code, char16
     const bool control = key_control(key.control_state);
     const unsigned modifiers = 1 + (shift ? 1u : 0u) + (alt ? 2u : 0u) + (control ? 4u : 0u);
     const auto vk = key.virtual_key;
+
+    if (kitty && kitty_disambiguate_key(key, output))
+    {
+        return true;
+    }
 
     // Backspace: DECBKM set sends BS, reset sends DEL, Ctrl inverts. This
     // matches TerminalInput and its unit tests.

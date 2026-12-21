@@ -52,7 +52,7 @@ class console_kernel_ingress
             // blocks are merged into one text event. The merged run is contiguous
             // in the current feed_input input, so keep only its offset/length and
             // copy the characters once when the event is emitted.
-            if (result.id == vtparser::vt_message_id::continue_text || result.id == vtparser::vt_message_id::text_ascii)
+            if (result.id == vtparser::vt_message_id::input_text)
             {
                 if (pending_text_size_ == 0)
                 {
@@ -135,8 +135,8 @@ class console_kernel_ingress
 
   private:
     // Pushes the accumulated text blocks as one input event. feed_input merges
-    // consecutive continue_text / text_ascii messages here so the parser's block
-    // split never reaches the console input queue as extra event boundaries.
+    // consecutive input_text messages here so the parser's block split never
+    // reaches the console input queue as extra event boundaries.
     void flush_pending_text(std::u16string_view original)
     {
         if (pending_text_size_ == 0)
@@ -203,57 +203,9 @@ class console_kernel_ingress
         }
     }
 
-    [[nodiscard]] static bool is_terminal_response(vtparser::vt_message_id id) noexcept
-    {
-        switch (id)
-        {
-        case vtparser::vt_message_id::device_attributes:
-        case vtparser::vt_message_id::cpr_response:
-        case vtparser::vt_message_id::set_palette_color:
-        case vtparser::vt_message_id::set_window_title:
-            return true;
-        default:
-            return false;
-        }
-    }
-
     void push_key(consoleinput::key_event key)
     {
         context_.input().push(consoleinput::input_event{key});
-    }
-
-    // The modifier parameter lives in count.modifier for relative cursor moves and
-    // in position.modifier for the Home/End spellings; pick whichever the message
-    // carries.
-    [[nodiscard]] static short modifier_of(const vtparser::vt_parse_result &result) noexcept
-    {
-        if (result.id == vtparser::vt_message_id::cursor_position)
-        {
-            return result.message.payload.position.modifier;
-        }
-        return result.message.payload.count.modifier;
-    }
-
-    // 从序列的修饰键参数算出 dwControlKeyState：参数值是 1 + (SHIFT | ALT | CTRL)，
-    // 减 1 后按位取修饰键。键簇（方向键、Home/End、INS/DEL/PGUP/PGDN）额外置
-    // ENHANCED_KEY；没有写修饰键参数的序列按 0 处理。
-    [[nodiscard]] static std::uint32_t arrow_control_state(short modifier, bool enhanced) noexcept
-    {
-        const int vt_modifiers = modifier > 0 ? modifier - 1 : 0;
-        std::uint32_t state = enhanced ? 0x0100u : 0u;
-        if ((vt_modifiers & 1) != 0)
-        {
-            state |= 0x0010u; // SHIFT_PRESSED
-        }
-        if ((vt_modifiers & 2) != 0)
-        {
-            state |= 0x0002u; // LEFT_ALT_PRESSED
-        }
-        if ((vt_modifiers & 4) != 0)
-        {
-            state |= 0x0008u; // LEFT_CTRL_PRESSED
-        }
-        return state;
     }
 
     void consume(const vtparser::vt_parse_result &result)
@@ -265,9 +217,9 @@ class console_kernel_ingress
         // Key messages are converted at most once per parse result.
         const auto key = consoleinput::key_from_message(result.id, result.message);
 
-        if (result.id == vtparser::vt_message_id::win32_input_key)
+        if (result.id == vtparser::vt_message_id::key && result.message.payload.key.win32)
         {
-            // key_from_message always builds a key for win32_input_key, so the
+            // key_from_message always builds a key for a Win32 payload, so the
             // optional is a precondition rather than a runtime case.
             assert(key.has_value());
             // 按 Ctrl 且未按 Alt 时：Ctrl+C 在 ENABLE_PROCESSED_INPUT 下发 CTRL_C_EVENT，
@@ -391,24 +343,15 @@ class console_kernel_ingress
             return;
         }
 
-        if (is_terminal_response(result.id))
+        if (result.id == vtparser::vt_message_id::terminal_response)
         {
             input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
             return;
         }
 
-        // 解析器已经把 `CSI I` / `CSI O` 识别成焦点序列（无参数形式）；
-        // 输出方向对同一个 id 另有含义（CHT / 无动作），由 apply 处理。
-        // 焦点输入和主机窗口焦点必须共用同一投递规则。
-        if (result.id == vtparser::vt_message_id::focus_in)
+        if (result.id == vtparser::vt_message_id::focus)
         {
-            consoleinput::push_focus_input(input, state, true, result.raw_sequence);
-            return;
-        }
-
-        if (result.id == vtparser::vt_message_id::focus_out)
-        {
-            consoleinput::push_focus_input(input, state, false, result.raw_sequence);
+            consoleinput::push_focus_input(input, state, result.message.payload.focus.focused, result.raw_sequence);
             return;
         }
 
@@ -433,8 +376,8 @@ class console_kernel_ingress
         }
 
         // 输入方向处理不了的序列原样交回应用，且不受 ENABLE_VIRTUAL_TERMINAL_INPUT
-        // 影响。解析器把未识别序列报成 unknown_sequence；cursor_next_line 和
-        // cursor_horiz_absolute 只有输出方向有含义，输入方向同样交回。
+        // 影响。解析器把未识别序列报成 unknown_sequence，输入 parser 不会产生
+        // 仅属于输出方向的操作 id。
         //
         // VT 输入模式下，终端发来的已识别控制序列也必须原样交给应用；只有
         // Win32 Input Mode、焦点事件和响应文本由本端按专用协议处理。conhost
@@ -448,9 +391,7 @@ class console_kernel_ingress
         // 整段作为一个 text 事件入队：read() 在队列边界把它展开成逐单元的 down/up 对，
         // 消费方看到的记录与逐字符入队完全一致，而队列只存一个事件、只唤醒一次。
         // 原样入队也意味着不经过键盘映射重新编码。
-        if (result.id == vtparser::vt_message_id::unknown_sequence ||
-            result.id == vtparser::vt_message_id::cursor_next_line ||
-            result.id == vtparser::vt_message_id::cursor_horiz_absolute)
+        if (result.id == vtparser::vt_message_id::unknown_sequence)
         {
             assert(!result.raw_sequence.empty());
             input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
@@ -470,139 +411,26 @@ class console_kernel_ingress
             return;
         }
 
-        // 同一个序列在两个方向含义不同，由消费方决定它在当前方向上的语义。
-        // 这里是输入消费方，按输入方向读这些 id；apply() 保留输出方向的含义。
-        //
-        // dwControlKeyState 由序列的修饰键参数算出；键簇（方向键、Home/End、
-        // INS/DEL/PGUP/PGDN）额外置 ENHANCED_KEY，F1-F12 不置。
-        consoleinput::virtual_key arrow_key{};
-        bool has_arrow = false;
-        bool enhanced = false;
-        switch (result.id)
-        {
-        case vtparser::vt_message_id::cursor_up:
-            arrow_key = consoleinput::virtual_key::up;
-            has_arrow = true;
-            enhanced = true;
-            break;
-        case vtparser::vt_message_id::cursor_down:
-            arrow_key = consoleinput::virtual_key::down;
-            has_arrow = true;
-            enhanced = true;
-            break;
-        case vtparser::vt_message_id::cursor_backward:
-            arrow_key = consoleinput::virtual_key::left;
-            has_arrow = true;
-            enhanced = true;
-            break;
-        case vtparser::vt_message_id::cursor_forward:
-            arrow_key = consoleinput::virtual_key::right;
-            has_arrow = true;
-            enhanced = true;
-            break;
-        case vtparser::vt_message_id::cursor_position:
-            // `CSI 1;1H` is Home and `CSI 1;NH` is Home with a modifier; on the
-            // output side the same messages are CUP and apply() keeps that meaning.
-            if (result.message.payload.position.row == 1)
-            {
-                arrow_key = consoleinput::virtual_key::home;
-                has_arrow = true;
-                enhanced = true;
-            }
-            break;
-        case vtparser::vt_message_id::cursor_prev_line:
-            arrow_key = consoleinput::virtual_key::end;
-            has_arrow = true;
-            enhanced = true;
-            break;
-        // CSI P and CSI S are the only sequences the parser cannot hand over as a
-        // key id: their ids are the output-side DCH and scroll-up actions, so the
-        // input consumer reinterprets them here.
-        case vtparser::vt_message_id::delete_characters:
-            arrow_key = consoleinput::virtual_key::f1;
-            has_arrow = true;
-            break;
-        case vtparser::vt_message_id::scroll_up:
-            arrow_key = consoleinput::virtual_key::f4;
-            has_arrow = true;
-            break;
-        // CSI Z is back tab on the input side, CBT on the output side.
-        case vtparser::vt_message_id::cursor_backward_tab:
-            push_key(
-                consoleinput::key_event{.key = static_cast<consoleinput::virtual_key>(0x09), .control_state = 0x0010});
-            return;
-        default:
-            break;
-        }
-        if (has_arrow)
-        {
-            const auto control_state = arrow_control_state(modifier_of(result), enhanced);
-            push_key(consoleinput::key_event{.key = arrow_key, .control_state = control_state});
-            return;
-        }
-
-        // A key message is fully handled here. Falling through would let the
-        // pass-through catch-all at the end replay the raw sequence on top of it.
+        // Key, control, text, focus and terminal response messages from the
+        // direction-specific input parser already name their input-side
+        // operations; this consumer no longer reinterprets output ids.
         if (key.has_value())
         {
             input.push(consoleinput::input_event{*key});
             return;
         }
 
-        char16_t control = 0;
-        bool has_control = false;
-        switch (result.id)
+        if (result.id == vtparser::vt_message_id::input_control)
         {
-        case vtparser::vt_message_id::char_control:
-        case vtparser::vt_message_id::char_sub:
-        case vtparser::vt_message_id::char_nul:
-            control = static_cast<char16_t>(result.message.payload.count.value);
-            has_control = true;
-            break;
-        case vtparser::vt_message_id::char_esc:
-            control = 0x1B;
-            has_control = true;
-            break;
-        case vtparser::vt_message_id::carriage_return:
-        case vtparser::vt_message_id::line_feed:
-            control = 0x0D;
-            has_control = true;
-            break;
-        case vtparser::vt_message_id::cursor_forward_tab:
-            control = 0x09;
-            has_control = true;
-            break;
-        case vtparser::vt_message_id::char_backspace:
-            control = 0x08;
-            has_control = true;
-            break;
-        case vtparser::vt_message_id::char_del:
-            control = 0x7F;
-            has_control = true;
-            break;
-        default:
-            break;
-        }
-        if (has_control)
-        {
+            const auto control = result.message.payload.control.character;
             push_key(consoleinput::key_from_character(control, true));
             push_key(consoleinput::key_from_character(control, false));
             return;
         }
 
-        // feed_input merges consecutive text blocks before calling consume, so a
-        // text message reaching here is a complete run on its own.
-        if (result.id == vtparser::vt_message_id::continue_text || result.id == vtparser::vt_message_id::text_ascii)
+        if (result.id == vtparser::vt_message_id::input_text)
         {
             input.push(consoleinput::input_event{utility::raw_u16string{result.message.payload.text}});
-            return;
-        }
-
-        // 输入方向不改屏幕：到达 vt_in 的图像序列和别的未被请求的序列一样交回应用。
-        // 输出方向（write_raw）才调用 apply_image 为它们占位。
-        if (result.id == vtparser::vt_message_id::apc_sequence || result.id == vtparser::vt_message_id::dcs_sequence)
-        {
-            input.push(consoleinput::input_event{utility::raw_u16string{result.raw_sequence}});
             return;
         }
 
@@ -615,7 +443,10 @@ class console_kernel_ingress
             return;
         }
 
-        (void)vtstate::apply(result.id, result.message, screen, state, api_.output_processor().applier());
+        // Every remaining parser message is either an input message handled
+        // above or an output-only sequence mapped to unknown_sequence by the
+        // input parser.
+        assert(false);
     }
 
     console_context &context_;
@@ -623,7 +454,7 @@ class console_kernel_ingress
     // 终端输入固定按 ANSI 解析（ConPTY 传输始终使用 Win32 输入序列）；
     // 应用输出由 api_ 的共享 vt_output_processor 统一处理。
     utility::raw_u16buffer input_raw_;
-    vtparser::vt_parser input_parser_;
+    vtparser::vt_parser<vtparser::vt_direction::input> input_parser_;
     utility::raw_u16string text_;
     std::size_t pending_text_offset_{};
     std::size_t pending_text_size_{};

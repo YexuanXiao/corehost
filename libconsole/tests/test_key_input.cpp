@@ -106,6 +106,27 @@ int main()
     check(state, key_input_event{.virtual_key = 0, .character = u'a', .key_down = true}, u"\x1b[0;0;97;1;0;1_",
           "Win32 text event");
 
+    // Kitty flag 1 takes priority over Win32 input mode while active.
+    state.reset_private_modes(true);
+    (void)state.set_private_mode(private_mode::win32_input, true);
+    state.set_kitty_keyboard_flags(1, 1);
+    check(state, key_input_event{.virtual_key = VK_ESCAPE}, u"\x1b[27u", "Kitty Escape");
+    check(state, key_input_event{.virtual_key = 'A', .character = 0, .control_state = LEFT_CTRL_PRESSED}, u"\x1b[97;5u",
+          "Kitty Ctrl+A");
+    check(state,
+          key_input_event{.virtual_key = 'A', .character = u'A', .control_state = SHIFT_PRESSED | LEFT_ALT_PRESSED},
+          u"\x1b[97;4u", "Kitty Shift+Alt+A");
+    check(state, key_input_event{.virtual_key = VK_F1}, u"\x1b[P", "Kitty F1");
+    check(state, key_input_event{.virtual_key = VK_F1, .control_state = SHIFT_PRESSED}, u"\x1b[1;2P", "Kitty Shift+F1");
+    check(state, key_input_event{.virtual_key = VK_NUMPAD0}, u"\x1b[57399u", "Kitty Numpad0");
+    check(state, key_input_event{.virtual_key = VK_TAB, .control_state = SHIFT_PRESSED}, u"\x1b[9;2u",
+          "Kitty Shift+Tab");
+    check(state, key_input_event{.virtual_key = VK_RETURN, .control_state = LEFT_CTRL_PRESSED}, u"\x1b[13;5u",
+          "Kitty Ctrl+Enter");
+    check(state, key_input_event{.virtual_key = VK_ESCAPE, .key_down = false}, u"", "Kitty key release ignored");
+    state.set_kitty_keyboard_flags(0, 1);
+    check(state, key_input_event{.virtual_key = VK_ESCAPE}, u"\x1b[27;0;0;1;0;1_", "Win32 regains priority");
+
     if (failures != 0)
     {
         std::fprintf(stderr, "key input codec test failed: %d\n", failures);

@@ -38,7 +38,8 @@ void append_text(winrt_xml::XmlDocument const &xml, winrt_xml::XmlElement const 
     binding.AppendChild(text_element);
 }
 
-void send(win32::u16cstring_view title, win32::u16cstring_view body, std::span<const action> action_buttons) noexcept
+void send(win32::u16cstring_view title, win32::u16cstring_view body, std::span<const action> action_buttons,
+          bool sound) noexcept
 {
     try
     {
@@ -74,6 +75,12 @@ void send(win32::u16cstring_view title, win32::u16cstring_view body, std::span<c
                 action.SetAttribute(L"activationType"sv, L"protocol"sv);
                 actions.AppendChild(action);
             }
+        }
+        if (!sound)
+        {
+            auto audio = xml.CreateElement(L"audio"sv);
+            audio.SetAttribute(L"silent"sv, L"true"sv);
+            toast.AppendChild(audio);
         }
 
         winrt_toast::ToastNotification toast_notification{xml};
