@@ -34,6 +34,33 @@ class window_clipboard
         return board.write_text(text);
     }
 
+    [[nodiscard]] bool clear_text(HWND owner) const
+    {
+        if (!clipboard_write_allowed(config_))
+        {
+            return false;
+        }
+
+        clipboard board{owner};
+        return board.opened() && ::EmptyClipboard() != FALSE;
+    }
+
+    [[nodiscard]] std::optional<std::u16string> read_text_for_clipboard_query(HWND owner) const
+    {
+        if (!clipboard_read_allowed(config_))
+        {
+            return std::nullopt;
+        }
+
+        clipboard board{owner};
+        auto data = board.read_text();
+        if (!data || !data->valid())
+        {
+            return std::nullopt;
+        }
+        return std::u16string{data->view()};
+    }
+
     [[nodiscard]] std::optional<std::u16string> read_text(HWND owner, std::size_t cells) const
     {
         if (!clipboard_read_allowed(config_))

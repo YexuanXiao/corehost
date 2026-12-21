@@ -11,47 +11,47 @@
 namespace corehost::vtserializer
 {
 
-inline char *append_color(char *first, char *last, const screen::color &value, unsigned base_code) noexcept
+template <typename String, std::size_t N>
+inline void append_ascii(String &output, const std::array<typename String::value_type, N> &value) noexcept
 {
+    output.append_range(value);
+}
+
+template <typename String>
+inline void append_sgr_color(String &output, const screen::color &value, unsigned base_code) noexcept
+{
+    using value_type = typename String::value_type;
     if (value.kind == screen::color_kind::rgb)
     {
-        *first++ = ';';
-        first = utility::write_integer(first, last, base_code);
-        *first++ = ';';
-        *first++ = '2';
-        for (unsigned shift = 16; shift != 0; shift -= 8)
-        {
-            *first++ = ';';
-            first = utility::write_integer(first, last, (value.value >> shift) & 0xFFu);
-        }
-        *first++ = ';';
-        return utility::write_integer(first, last, value.value & 0xFFu);
+        output.push_back(static_cast<value_type>(';'));
+        utility::append_integer(output, base_code);
+        append_ascii(output, std::array<value_type, 3>{';', '2', ';'});
+        utility::append_integer(output, (value.value >> 16) & 0xFFu);
+        output.push_back(static_cast<value_type>(';'));
+        utility::append_integer(output, (value.value >> 8) & 0xFFu);
+        output.push_back(static_cast<value_type>(';'));
+        utility::append_integer(output, value.value & 0xFFu);
+        return;
     }
     if (value.kind == screen::color_kind::indexed)
     {
-        *first++ = ';';
-        first = utility::write_integer(first, last, base_code);
-        *first++ = ';';
-        *first++ = '5';
-        *first++ = ';';
-        return utility::write_integer(first, last, value.value);
+        output.push_back(static_cast<value_type>(';'));
+        utility::append_integer(output, base_code);
+        append_ascii(output, std::array<value_type, 3>{';', '5', ';'});
+        utility::append_integer(output, value.value);
     }
-    return first;
 }
 
-inline void append_sgr_style(byte_buffer &output, const screen::text_style &style)
+template <typename String>
+inline void append_sgr_parameters(String &output, const screen::text_style &style)
 {
-    char sequence[96];
-    auto *first = sequence;
-    *first++ = static_cast<char>(0x1B);
-    *first++ = '[';
-    *first++ = '0';
+    using value_type = typename String::value_type;
+    output.push_back(static_cast<value_type>('0'));
 
-    constexpr std::array<std::pair<std::uint16_t, char>, 8> attribute_codes{{
+    constexpr std::array<std::pair<std::uint16_t, char>, 7> attribute_codes{{
         {screen::text_style_attribute_bit(screen::text_style_attribute::bold), '1'},
         {screen::text_style_attribute_bit(screen::text_style_attribute::faint), '2'},
         {screen::text_style_attribute_bit(screen::text_style_attribute::italic), '3'},
-        {screen::text_style_attribute_bit(screen::text_style_attribute::underline), '4'},
         {screen::text_style_attribute_bit(screen::text_style_attribute::blink), '5'},
         {screen::text_style_attribute_bit(screen::text_style_attribute::negative), '7'},
         {screen::text_style_attribute_bit(screen::text_style_attribute::conceal), '8'},
@@ -61,18 +61,41 @@ inline void append_sgr_style(byte_buffer &output, const screen::text_style &styl
     {
         if ((style.attributes & bit) != 0)
         {
-            *first++ = ';';
-            *first++ = code;
+            append_ascii(output, std::array<value_type, 2>{';', static_cast<value_type>(code)});
         }
     }
+    if ((style.attributes & screen::text_style_attribute_bit(screen::text_style_attribute::underline)) != 0)
+    {
+        if (style.underline_style == screen::underline_style::default_style ||
+            style.underline_style == screen::underline_style::single)
+        {
+            append_ascii(output, std::array<value_type, 2>{';', '4'});
+        }
+        else
+        {
+            const auto sub = style.underline_style == screen::underline_style::double_underline ? '2'
+                             : style.underline_style == screen::underline_style::curl           ? '3'
+                             : style.underline_style == screen::underline_style::dotted         ? '4'
+                             : style.underline_style == screen::underline_style::dashed         ? '5'
+                                                                                                : '0';
+            append_ascii(output, std::array<value_type, 4>{';', '4', ':', static_cast<value_type>(sub)});
+        }
+    }
+    if ((style.attributes & screen::text_style_attribute_bit(screen::text_style_attribute::overline)) != 0)
+    {
+        append_ascii(output, std::array<value_type, 3>{';', '5', '3'});
+    }
 
-    first = append_color(first, sequence + sizeof(sequence), style.foreground, 38);
-    first = append_color(first, sequence + sizeof(sequence), style.background, 48);
-    first = append_color(first, sequence + sizeof(sequence), style.underline, 58);
+    append_sgr_color(output, style.foreground, 38);
+    append_sgr_color(output, style.background, 48);
+    append_sgr_color(output, style.underline, 58);
+    output.push_back(static_cast<value_type>('m'));
+}
 
-    *first++ = 'm';
-    output.append(std::span<const char8_t>{reinterpret_cast<const char8_t *>(sequence),
-                                           static_cast<std::size_t>(first - sequence)});
+inline void append_sgr_style(byte_buffer &output, const screen::text_style &style)
+{
+    output.append_text(u8"\x1b[");
+    append_sgr_parameters(output, style);
 }
 
 } // namespace corehost::vtserializer

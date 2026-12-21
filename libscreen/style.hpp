@@ -40,6 +40,18 @@ enum class text_style_attribute : std::uint16_t
     negative = 1 << 5,
     conceal = 1 << 6,
     strikethrough = 1 << 7,
+    overline = 1 << 8,
+};
+
+enum class underline_style : std::uint8_t
+{
+    default_style = 0,
+    none,
+    single,
+    double_underline,
+    curl,
+    dotted,
+    dashed,
 };
 
 [[nodiscard]] constexpr std::uint16_t text_style_attribute_bit(text_style_attribute attribute) noexcept
@@ -54,6 +66,7 @@ struct text_style
     color foreground{};
     color background{};
     color underline{};
+    underline_style underline_style{underline_style::default_style};
     std::uint16_t attributes{};
     std::uint16_t legacy_attributes{};
 

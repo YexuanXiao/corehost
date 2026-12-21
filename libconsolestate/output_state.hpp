@@ -17,6 +17,10 @@ class output_state
     // 活动屏切换（SetConsoleActiveScreenBuffer / 备用屏）。载体需要整帧重绘。
     bool alternate_changed : 1 {};
     bool title_changed : 1 {};
+    bool cwd_changed : 1 {};
+    bool clipboard_write : 1 {};
+    bool clipboard_read : 1 {};
+    bool notification_changed : 1 {};
     bool scrollback_cleared : 1 {};
     bool window_visibility_changed : 1 {};
     bool cursor_changed : 1 {};
@@ -56,8 +60,36 @@ class output_state
         title_changed = false;
         return changed;
     }
+
+    [[nodiscard]] bool take_cwd_changed() noexcept
+    {
+        const auto changed = cwd_changed;
+        cwd_changed = false;
+        return changed;
+    }
+
+    [[nodiscard]] bool take_clipboard_write() noexcept
+    {
+        const auto pending = clipboard_write;
+        clipboard_write = false;
+        return pending;
+    }
+
+    [[nodiscard]] bool take_clipboard_read() noexcept
+    {
+        const auto pending = clipboard_read;
+        clipboard_read = false;
+        return pending;
+    }
+
+    [[nodiscard]] bool take_notification_changed() noexcept
+    {
+        const auto pending = notification_changed;
+        notification_changed = false;
+        return pending;
+    }
 };
 
-static_assert(sizeof(output_state) == 1, "output_state flags must stay packed");
+static_assert(sizeof(output_state) == 2, "output_state flags must stay packed");
 
 } // namespace corehost::console

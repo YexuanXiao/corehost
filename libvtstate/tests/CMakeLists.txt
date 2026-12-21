@@ -50,6 +50,13 @@ target_link_libraries(test_private_mode_query PRIVATE libvtstate)
 add_test(NAME VtState.PrivateModeQuery COMMAND test_private_mode_query)
 set_tests_properties(VtState.PrivateModeQuery PROPERTIES LABELS "vtstate" TIMEOUT 30)
 
+add_executable(test_terminal_query
+    test_terminal_query.cpp
+)
+target_link_libraries(test_terminal_query PRIVATE libvtstate)
+add_test(NAME VtState.TerminalQuery COMMAND test_terminal_query)
+set_tests_properties(VtState.TerminalQuery PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
 add_executable(test_alternate_screen_modes
     test_alternate_screen_modes.cpp
 )
@@ -77,3 +84,66 @@ add_executable(test_horizontal_margins
 target_link_libraries(test_horizontal_margins PRIVATE libvtstate)
 add_test(NAME VtState.HorizontalMargins COMMAND test_horizontal_margins)
 set_tests_properties(VtState.HorizontalMargins PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_decaln
+    test_decaln.cpp
+)
+target_link_libraries(test_decaln PRIVATE libvtstate)
+add_test(NAME VtState.Decaln COMMAND test_decaln)
+set_tests_properties(VtState.Decaln PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_columns
+    test_columns.cpp
+)
+target_link_libraries(test_columns PRIVATE libvtstate)
+add_test(NAME VtState.Columns COMMAND test_columns)
+set_tests_properties(VtState.Columns PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_terminal_colors
+    test_terminal_colors.cpp
+)
+target_link_libraries(test_terminal_colors PRIVATE libvtstate)
+add_test(NAME VtState.TerminalColors COMMAND test_terminal_colors)
+set_tests_properties(VtState.TerminalColors PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_osc_colors
+    test_osc_colors.cpp
+)
+target_link_libraries(test_osc_colors PRIVATE libvtstate)
+add_test(NAME VtState.OscColors COMMAND test_osc_colors)
+set_tests_properties(VtState.OscColors PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_rep
+    test_rep.cpp
+)
+target_link_libraries(test_rep PRIVATE libvtstate)
+add_test(NAME VtState.Rep COMMAND test_rep)
+set_tests_properties(VtState.Rep PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_ansi_mode
+    test_ansi_mode.cpp
+)
+target_link_libraries(test_ansi_mode PRIVATE libvtstate)
+add_test(NAME VtState.AnsiMode COMMAND test_ansi_mode)
+set_tests_properties(VtState.AnsiMode PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_charset
+    test_charset.cpp
+)
+target_link_libraries(test_charset PRIVATE libvtstate)
+add_test(NAME VtState.Charset COMMAND test_charset)
+set_tests_properties(VtState.Charset PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_kitty_keyboard
+    test_kitty_keyboard.cpp
+)
+target_link_libraries(test_kitty_keyboard PRIVATE libvtstate)
+add_test(NAME VtState.KittyKeyboard COMMAND test_kitty_keyboard)
+set_tests_properties(VtState.KittyKeyboard PROPERTIES LABELS "vtstate" TIMEOUT 30)
+
+add_executable(test_protected
+    test_protected.cpp
+)
+target_link_libraries(test_protected PRIVATE libvtstate)
+add_test(NAME VtState.Protected COMMAND test_protected)
+set_tests_properties(VtState.Protected PROPERTIES LABELS "vtstate" TIMEOUT 30)

@@ -28,6 +28,7 @@ class vt_output_processor
         : surface_{surface}, screen_{screen}, state_{state}, input_{input},
           mode_engine_{surface_, screen_, state_, input_, applier_}, parser_{raw_}
     {
+        parser_.set_charset_shifts(true);
     }
 
     vt_output_processor(const vt_output_processor &) = delete;
@@ -78,6 +79,13 @@ class vt_output_processor
             {
                 understood = mode_engine_.apply_application(result);
             }
+            else if (!Surface::owns_terminal_queries &&
+                     (result.id == vtparser::vt_message_id::kitty_keyboard ||
+                      result.id == vtparser::vt_message_id::show_desktop_notification))
+            {
+                // ConPTY forwards the sequence to the outer terminal, which owns
+                // the keyboard negotiation and notification policy.
+            }
             else if (!handle_terminal_query(surface_, result, state_, screen_, input_))
             {
                 if ((result.id == vtparser::vt_message_id::apc_sequence ||
@@ -93,7 +101,17 @@ class vt_output_processor
             }
             assert(!result.raw_output.empty());
             surface_.commit_application_vt(result, understood);
-            parser_.reset();
+            if (parser_.sequence_pending())
+            {
+                // A C0 control was executed while the surrounding sequence is
+                // still open. Keep the parser state and raw bytes for the
+                // remaining sequence characters.
+                parser_.clear_message();
+            }
+            else
+            {
+                parser_.reset();
+            }
         }
         if (batch_started)
         {
@@ -110,7 +128,7 @@ class vt_output_processor
     vtstate::state_applier applier_;
     private_mode_engine<Surface> mode_engine_;
     utility::raw_u16buffer raw_;
-    vtparser::vt_parser parser_;
+    vtparser::vt_parser<vtparser::vt_direction::output> parser_;
 };
 
 } // namespace corehost::console

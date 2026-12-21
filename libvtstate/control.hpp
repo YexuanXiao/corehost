@@ -6,8 +6,13 @@
 #include "libconfig/config.hpp"
 #include "libconsolestate/private_mode.hpp"
 
+#include <array>
 #include <cstdint>
+#include <iterator>
+#include <string>
 #include <string_view>
+
+#include <libunicode/convert.h>
 
 namespace corehost::vtserializer
 {
@@ -173,6 +178,183 @@ inline void append_window_title(byte_buffer &output, std::u16string_view title)
     output.push_back(static_cast<char8_t>(0x07));
 }
 template <typename String>
+inline void append_hex4(String &output, unsigned value) noexcept
+{
+    using value_type = typename String::value_type;
+    constexpr std::array<char, 16> digits{'0', '1', '2', '3', '4', '5', '6', '7',
+                                          '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+    const std::array<value_type, 4> text{
+        static_cast<value_type>(digits[(value >> 12) & 0xFu]),
+        static_cast<value_type>(digits[(value >> 8) & 0xFu]),
+        static_cast<value_type>(digits[(value >> 4) & 0xFu]),
+        static_cast<value_type>(digits[value & 0xFu]),
+    };
+    output.append_range(text);
+}
+
+template <typename String>
+inline void append_xtwinops_size_response(String &output, unsigned report_type, unsigned height, unsigned width)
+{
+    output.append(u"\x1b[");
+    utility::append_integer(output, report_type);
+    output.push_back(static_cast<typename String::value_type>(u';'));
+    utility::append_integer(output, height);
+    output.push_back(static_cast<typename String::value_type>(u';'));
+    utility::append_integer(output, width);
+    output.push_back(static_cast<typename String::value_type>(u't'));
+}
+
+template <typename String>
+inline void append_osc52_clipboard_response(String &output, std::u16string_view text)
+{
+    std::string utf8;
+    unicode::encoder<char> encoder;
+    for (auto cursor = text.begin(); cursor != text.end();)
+    {
+        const auto first = static_cast<char32_t>(*cursor);
+        char32_t codepoint = 0xFFFDu;
+        if (first >= 0xD800 && first <= 0xDBFF)
+        {
+            ++cursor;
+            if (cursor != text.end() && *cursor >= 0xDC00 && *cursor <= 0xDFFF)
+            {
+                codepoint = 0x10000 + ((first - 0xD800) << 10) + (static_cast<char32_t>(*cursor) - 0xDC00);
+                ++cursor;
+            }
+        }
+        else
+        {
+            if (first < 0xDC00 || first > 0xDFFF)
+            {
+                codepoint = first;
+            }
+            ++cursor;
+        }
+        encoder(codepoint, std::back_inserter(utf8));
+    }
+
+    constexpr std::array<char, 64> alphabet{
+        'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V',
+        'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r',
+        's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '/',
+    };
+    using value_type = typename String::value_type;
+    output.append(u"\x1b]52;c;");
+    for (std::size_t index = 0; index < utf8.size(); index += 3)
+    {
+        const auto first = static_cast<std::uint8_t>(utf8[index]);
+        const auto second = index + 1 < utf8.size() ? static_cast<std::uint8_t>(utf8[index + 1]) : 0u;
+        const auto third = index + 2 < utf8.size() ? static_cast<std::uint8_t>(utf8[index + 2]) : 0u;
+        const std::array<value_type, 4> encoded{
+            static_cast<value_type>(alphabet[first >> 2]),
+            static_cast<value_type>(alphabet[((first & 0x03u) << 4) | (second >> 4)]),
+            index + 1 < utf8.size() ? static_cast<value_type>(alphabet[((second & 0x0Fu) << 2) | (third >> 6)])
+                                    : static_cast<value_type>(u'='),
+            index + 2 < utf8.size() ? static_cast<value_type>(alphabet[third & 0x3Fu]) : static_cast<value_type>(u'='),
+        };
+        output.append_range(encoded);
+    }
+    output.append(u"\x1b\\");
+}
+
+template <typename String>
+inline void append_hex_byte(String &output, std::uint8_t value) noexcept
+{
+    using value_type = typename String::value_type;
+    constexpr std::array<char, 16> digits{'0', '1', '2', '3', '4', '5', '6', '7',
+                                          '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'};
+    const std::array<value_type, 2> text{
+        static_cast<value_type>(digits[value >> 4]),
+        static_cast<value_type>(digits[value & 0x0Fu]),
+    };
+    output.append_range(text);
+}
+
+template <typename String>
+inline void append_hex_utf8(String &output, std::u16string_view text)
+{
+    std::string utf8;
+    unicode::encoder<char> encoder;
+    for (auto cursor = text.begin(); cursor != text.end();)
+    {
+        const auto first = static_cast<char32_t>(*cursor);
+        char32_t codepoint = 0xFFFDu;
+        if (first >= 0xD800 && first <= 0xDBFF)
+        {
+            ++cursor;
+            if (cursor != text.end() && *cursor >= 0xDC00 && *cursor <= 0xDFFF)
+            {
+                codepoint = 0x10000 + ((first - 0xD800) << 10) + (static_cast<char32_t>(*cursor) - 0xDC00);
+                ++cursor;
+            }
+        }
+        else
+        {
+            if (first < 0xDC00 || first > 0xDFFF)
+            {
+                codepoint = first;
+            }
+            ++cursor;
+        }
+        encoder(codepoint, std::back_inserter(utf8));
+    }
+    for (const auto byte : utf8)
+    {
+        append_hex_byte(output, static_cast<std::uint8_t>(byte));
+    }
+}
+
+template <typename String>
+inline void append_xtgettcap_response(String &output, std::u8string_view key, std::u16string_view value, bool found)
+{
+    output.append(found ? u"\x1bP1+r" : u"\x1bP0+r");
+    for (const auto byte : key)
+    {
+        append_hex_byte(output, static_cast<std::uint8_t>(byte));
+    }
+    if (found && !value.empty())
+    {
+        output.push_back(static_cast<typename String::value_type>(u'='));
+        append_hex_utf8(output, value);
+    }
+    output.append(u"\x1b\\");
+}
+
+template <typename String>
+inline void append_xtversion_response(String &output, std::u16string_view program, std::u16string_view version)
+{
+    const auto name = program.empty() ? std::u16string_view{u"corehost"} : program;
+    output.append(u"\x1bP>|");
+    output.append(name);
+    if (!version.empty())
+    {
+        output.push_back(static_cast<typename String::value_type>(u'('));
+        output.append(version);
+        output.push_back(static_cast<typename String::value_type>(u')'));
+    }
+    output.append(u"\x1b\\");
+}
+
+template <typename String>
+inline void append_osc_color_response(String &output, unsigned resource, std::uint32_t rgb, int selector = -1)
+{
+    output.append(u"\x1b]");
+    utility::append_integer(output, resource);
+    if (selector >= 0)
+    {
+        output.push_back(static_cast<typename String::value_type>(u';'));
+        utility::append_integer(output, selector);
+    }
+    output.append(u";rgb:");
+    append_hex4(output, ((rgb >> 16) & 0xFFu) * 0x0101u);
+    output.push_back(static_cast<typename String::value_type>(u'/'));
+    append_hex4(output, ((rgb >> 8) & 0xFFu) * 0x0101u);
+    output.push_back(static_cast<typename String::value_type>(u'/'));
+    append_hex4(output, (rgb & 0xFFu) * 0x0101u);
+    output.append(u"\x1b\\");
+}
+
+template <typename String>
 inline void append_mouse_sgr(String &output, int button, int x, int y, bool release)
 {
     output.append(u"\x1b[<");
@@ -194,9 +376,39 @@ inline void append_cursor_position_response(String &output, unsigned row, unsign
 }
 
 template <typename String>
+inline void append_extended_cursor_position_response(String &output, unsigned row, unsigned column, unsigned page)
+{
+    output.append(u"\x1b[?");
+    utility::append_integer(output, row + 1);
+    output.push_back(u';');
+    utility::append_integer(output, column + 1);
+    output.push_back(u';');
+    utility::append_integer(output, page);
+    output.push_back(u'R');
+}
+
+template <typename String>
+inline void append_operating_status_response(String &output)
+{
+    output.append(u"\x1b[0n");
+}
+
+template <typename String>
 inline void append_device_attributes_response(String &output)
 {
     output.append(u"\x1b[?1;2c");
+}
+
+template <typename String>
+inline void append_secondary_device_attributes_response(String &output)
+{
+    output.append(u"\x1b[>0;10;1c");
+}
+
+template <typename String>
+inline void append_tertiary_device_attributes_response(String &output)
+{
+    output.append(u"\x1bP!|00000000\x1b\\");
 }
 
 template <typename String>
@@ -206,9 +418,27 @@ inline void append_vt52_device_attributes_response(String &output)
 }
 
 template <typename String>
+inline void append_kitty_keyboard_response(String &output, unsigned flags)
+{
+    output.append(u"\x1b[?");
+    utility::append_integer(output, static_cast<int>(flags));
+    output.append(u"u");
+}
+
+template <typename String>
 inline void append_private_mode_response(String &output, unsigned mode, unsigned status)
 {
     output.append(u"\x1b[?");
+    utility::append_integer(output, static_cast<int>(mode));
+    output.push_back(u';');
+    utility::append_integer(output, static_cast<int>(status));
+    output.append(u"$y");
+}
+
+template <typename String>
+inline void append_ansi_mode_response(String &output, unsigned mode, unsigned status)
+{
+    output.append(u"\x1b[");
     utility::append_integer(output, static_cast<int>(mode));
     output.push_back(u';');
     utility::append_integer(output, static_cast<int>(status));

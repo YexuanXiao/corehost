@@ -32,7 +32,7 @@ void check(bool condition, const char *what)
 struct harness
 {
     corehost::utility::raw_u16buffer raw;
-    corehost::vtparser::vt_parser parser{raw};
+    corehost::vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
     corehost::screen::screen_buffer buffer;
     corehost::console::console_state state;
     corehost::vtstate::state_applier applier;

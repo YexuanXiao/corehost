@@ -135,24 +135,24 @@ void test_line_flags_and_images()
 {
     screen_buffer screen{corehost::interop::cell_extent{4, 3}, 4};
     screen.add_flags(0, line_flag::wrapped);
-    screen.add_flags(0, line_flag::marked);
+    screen.add_flags(0, line_flag::prompt_end);
     check(screen.has_flag(0, line_flag::wrapped), "wrapped flag");
-    check(screen.has_flag(0, line_flag::marked), "marked flag");
-    check(screen.has_flag(0, line_flag::user_mark) == false, "unset flag");
+    check(screen.has_flag(0, line_flag::prompt_end), "prompt-end flag");
+    check(screen.has_flag(0, line_flag::command_start) == false, "unset flag");
 
-    screen.remove_flags(0, line_flag::marked);
-    check(!screen.has_flag(0, line_flag::marked), "remove flag");
+    screen.remove_flags(0, line_flag::prompt_end);
+    check(!screen.has_flag(0, line_flag::prompt_end), "remove flag");
     screen.set_flags(0, line_flag_ops::raw(line_flag::double_width));
     check(screen.is_double_width(0), "line rendition flag");
-    screen.set_flags(
-        0, line_flag_ops::combine(line_flag_ops::raw(line_flag::marked), line_flag_ops::raw(line_flag::output_start)));
-    check(screen.has_flag(0, line_flag::output_start), "output start flag");
+    screen.set_flags(0, line_flag_ops::combine(line_flag_ops::raw(line_flag::wrapped),
+                                               line_flag_ops::raw(line_flag::command_start)));
+    check(screen.has_flag(0, line_flag::command_start), "command-start flag");
     screen.set_command_exit_code(0, 7);
     check(screen.command_exit_code(0).value_or(-1) == 7, "command exit code");
 
     screen.scroll_up(1);
-    check(screen.history_flags(0) == line_flag_ops::combine(line_flag_ops::raw(line_flag::marked),
-                                                            line_flag_ops::raw(line_flag::output_start)),
+    check(screen.history_flags(0) == line_flag_ops::combine(line_flag_ops::raw(line_flag::wrapped),
+                                                            line_flag_ops::raw(line_flag::command_start)),
           "history keeps line flags");
     check(screen.history_command_exit_code(0).value_or(-1) == 7, "history keeps command exit code");
 
@@ -377,6 +377,18 @@ void test_screen_buffer()
         check(wrapped_wide.at(0, 0).primary() == u'\u4E2D', "wide reflow keeps first character");
         check(wrapped_wide.at(1, 0).is_continuation(), "wide reflow keeps first tail");
         check(wrapped_wide.at(2, 0).primary() == u'\u6587', "wide reflow removes source row padding");
+    }
+    {
+        screen_buffer protected_wide{corehost::interop::cell_extent{4, 1}};
+        (void)protected_wide.write_scalar(0, 0, u'\u4E2D', style0, cell_width::wide, no_cell_hyperlink,
+                                          cell_flags::protected_cell);
+        protected_wide.resize(corehost::interop::to_cell_extent(2, 1), style0);
+        protected_wide.fill_rect_unprotected(corehost::interop::make_cell_rect(0, 0, 2, 1), cell::blank(style0));
+        check(protected_wide.at(0, 0).primary() == u'\u4E2D' && protected_wide.at(0, 0).is_wide(),
+              "reflow keeps protected wide head");
+        check(protected_wide.at(1, 0).is_continuation() &&
+                  cell_flags_ops::is_protected(protected_wide.at(1, 0).flags()),
+              "reflow keeps protected wide tail");
     }
 
     screen.clear(style4);

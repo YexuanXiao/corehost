@@ -87,7 +87,7 @@ Host mode:
 - Mode 67: backspace BS/DEL, Ctrl inversion, Alt prefix
 - Mode 9001: complete Win32 input sequence encoding (press/release, repeat, VK, scan code, Unicode, control state)
 - Modes 1000/1002/1003: mutually exclusive mouse tracking filtering; supports press/release/wheel, 1002/1003 motion filtering, and 1002/1003 deduplication
-- Mode 1006: host window VT mouse output encoding (SGR); 1005 and default X10 mouse encoding are not implemented
+- Mode 1006: host window VT mouse output encoding (SGR); X10, UTF-8 (1005), and URXVT mouse encodings are intentionally not implemented
 - Mode 1007: alternate-screen wheel converted to cursor keys, subject to mode priority and DECCKM/VT52
 - Mode 1004: focus events and VT focus sequences are distinguished by input mode
 - Mode 2004: bracketed wrapping for window paste; enabled only when VT input, mode 2004, and configuration all satisfy; ESC is skipped; under VT input, LF→CR and CRLF filtering are handled
@@ -98,7 +98,7 @@ ConPTY input:
 - Under VT input, ordinary terminal key sequences are passed through verbatim
 - Win32 input sequences are re-encoded according to local modes: when 9001 is on, generate canonical Win32 sequences; when off, generate ordinary VT input text, applying modes 1/2/8/67
 - Non-VT input is still converted to Win32 `KEY_EVENT`
-- Terminal mouse input currently parses only SGR; default X10 and UTF-8 are not parsed locally (a limitation determined by conhost's current input transport behavior)
+- Terminal mouse input intentionally supports only SGR 1006; X10, UTF-8 (1005), and URXVT (1015) are not parsed locally
 - Mouse input adaptation does not depend on private mouse tracking state and does not change delivery method due to the alternate screen
 
 ### 2.5 Output and Terminal Capabilities
@@ -157,7 +157,7 @@ ConPTY behavior follows the general conventions in 1.1; the table below lists on
 |---:|---|---|---|
 | 64 | DECPCCM | State and DECRQM query | Does not implement additional pages, active/visible page separation, or multi-page switching; retains one active page and one visible page |
 | 66 | DECNKM | State and DECRQM query | Does not implement application-keypad numeric keypad encoding |
-| 1005 | UTF-8 mouse encoding | State and DECRQM query | Does not implement UTF-8 mouse |
+| 1005 | UTF-8 mouse encoding | State and DECRQM query | Intentionally does not implement UTF-8 mouse; SGR 1006 is the only mouse encoding |
 | 2026 | Synchronized Output | State and DECRQM query | Does not implement local synchronized waiting, deferred commit, or timeout clearing; host rendering does not merge frames per this mode |
 
 ### 3.3 Modes Not Locally Implemented by corehost
@@ -172,3 +172,6 @@ ConPTY behavior follows the general conventions in 1.1; the table below lists on
 |---|---|
 | Not implemented | 1005, 64, 66, 2026 |
 | Implemented | 47, 1047, 1048 |
+
+Mode 1005 retains state/query only. Mouse encoding is intentionally SGR-only:
+X10, UTF-8 (1005), and URXVT (1015) are not implementation targets.

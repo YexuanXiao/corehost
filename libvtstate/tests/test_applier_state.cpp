@@ -17,19 +17,19 @@ bool feed_text(corehost::vtstate::state_applier &applier, screen::screen_buffer 
                corehost::console::console_state &state, std::u16string_view text)
 {
     corehost::utility::raw_u16buffer raw;
-    vtparser::vt_parser parser{raw};
+    vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
     std::size_t offset = 0;
     bool saw_text = false;
     while (offset < text.size())
     {
         const auto result = parser.parse(text.substr(offset));
         offset += result.consumed;
-        if (result.id != vtparser::vt_message_id::continue_text && result.id != vtparser::vt_message_id::text_ascii)
+        if (result.id != vtparser::vt_message_id::text)
         {
             break;
         }
         saw_text = true;
-        applier.apply_text(result.message, buffer, state, result.id);
+        applier.apply_text(result.message, buffer, state);
         parser.reset();
     }
     return saw_text;

@@ -337,7 +337,7 @@ void test_console_selection()
     state.output_mode =
         corehost::interop::win32::enable_processed_output | corehost::interop::win32::enable_wrap_at_eol_output;
     state.title = u"corehost";
-    state.color_table[1] = 0x123456;
+    state.colors.indexed[1] = 0x123456;
     check(state.input_mode ==
                   (corehost::interop::win32::enable_processed_input | corehost::interop::win32::enable_line_input |
                    corehost::interop::win32::enable_echo_input) &&
@@ -370,10 +370,10 @@ void test_alt_history()
     buffer.set_alternate(false);
     check(buffer.at(0, 0).primary() == u'M', "main preserved");
 
-    buffer.set_flags(0, line_flag_ops::raw(line_flag::marked));
+    buffer.set_flags(0, line_flag_ops::raw(line_flag::prompt_end));
     buffer.scroll_up(1);
     check(buffer.history_size() == 1, "history size");
-    check(buffer.history_flags(0) == line_flag_ops::raw(line_flag::marked), "history flags");
+    check(buffer.history_flags(0) == line_flag_ops::raw(line_flag::prompt_end), "history flags");
 }
 
 void test_alt_resize_clears()

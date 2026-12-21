@@ -11,6 +11,8 @@
 #include "libinterop/win32_types.hpp"
 #include "output_state.hpp"
 #include "private_mode.hpp"
+#include "terminal_colors.hpp"
+#include "terminal_metrics.hpp"
 #include "libscreen/screen_buffer.hpp"
 
 #include <Windows.h>
@@ -98,6 +100,12 @@ enum class selection_mode : std::uint8_t
     text = 2,
 };
 
+enum class charset_kind : std::uint8_t
+{
+    ascii = 0,
+    dec_line_drawing = 1,
+};
+
 struct selection_range
 {
     bool active{};
@@ -120,7 +128,13 @@ static_assert(sizeof(selection_range) == 16);
 class console_state
 {
   public:
-    console_state(interop::column_count width, interop::row_count height);
+    static constexpr std::uint32_t default_output_mode =
+        interop::win32::enable_processed_output | interop::win32::enable_wrap_at_eol_output;
+    static constexpr std::uint32_t terminal_output_mode =
+        default_output_mode | interop::win32::enable_virtual_terminal_processing;
+
+    console_state(interop::column_count width, interop::row_count height,
+                  std::uint32_t initial_output_mode = default_output_mode);
 
     void resize(interop::column_count width, interop::row_count height);
 
@@ -132,6 +146,114 @@ class console_state
     [[nodiscard]] const cursor_state &cursor() const noexcept
     {
         return cursor_;
+    }
+
+    void initialize_terminal_colors(const terminal_colors &defaults) noexcept
+    {
+        default_colors = defaults;
+        colors = defaults;
+        color_overrides = 0;
+    }
+
+    // Theme changes update only entries that OSC/Console API did not override.
+    void apply_terminal_theme(const terminal_colors &defaults) noexcept
+    {
+        default_colors = defaults;
+        for (std::size_t index = 0; index < colors.indexed.size(); ++index)
+        {
+            const auto bit = std::uint32_t{1} << index;
+            if ((color_overrides & bit) == 0)
+            {
+                colors.indexed[index] = defaults.indexed[index];
+            }
+        }
+        if ((color_overrides & foreground_override) == 0)
+        {
+            colors.foreground = defaults.foreground;
+        }
+        if ((color_overrides & background_override) == 0)
+        {
+            colors.background = defaults.background;
+        }
+        if ((color_overrides & cursor_override) == 0)
+        {
+            colors.cursor = defaults.cursor;
+        }
+    }
+
+    void set_terminal_palette_entry(std::size_t index, std::uint32_t value) noexcept
+    {
+        if (index >= colors.indexed.size())
+        {
+            return;
+        }
+        colors.indexed[index] = value;
+        color_overrides |= std::uint32_t{1} << index;
+    }
+
+    void set_terminal_foreground(std::uint32_t value) noexcept
+    {
+        colors.foreground = value;
+        color_overrides |= foreground_override;
+    }
+
+    void set_terminal_background(std::uint32_t value) noexcept
+    {
+        colors.background = value;
+        color_overrides |= background_override;
+    }
+
+    void set_terminal_cursor(std::uint32_t value) noexcept
+    {
+        colors.cursor = value;
+        color_overrides |= cursor_override;
+    }
+
+    void set_terminal_metrics(const terminal_metrics &value) noexcept
+    {
+        metrics = value;
+    }
+
+    void set_terminal_identity(std::u16string_view name, std::u16string_view program,
+                               std::u16string_view program_version)
+    {
+        terminal_name.assign(name);
+        terminal_program.assign(program);
+        terminal_program_version.assign(program_version);
+    }
+
+    void reset_terminal_palette() noexcept
+    {
+        colors.indexed = default_colors.indexed;
+        color_overrides &= ~std::uint32_t{0xFFFF};
+    }
+
+    void reset_terminal_palette_entry(std::size_t index) noexcept
+    {
+        if (index >= colors.indexed.size())
+        {
+            return;
+        }
+        colors.indexed[index] = default_colors.indexed[index];
+        color_overrides &= ~(std::uint32_t{1} << index);
+    }
+
+    void reset_terminal_foreground() noexcept
+    {
+        colors.foreground = default_colors.foreground;
+        color_overrides &= ~foreground_override;
+    }
+
+    void reset_terminal_background() noexcept
+    {
+        colors.background = default_colors.background;
+        color_overrides &= ~background_override;
+    }
+
+    void reset_terminal_cursor() noexcept
+    {
+        colors.cursor = default_colors.cursor;
+        color_overrides &= ~cursor_override;
     }
 
     // DECSC/DECRC 需要同时保存光标位置与外观；位置由 screen_buffer 持有，
@@ -146,12 +268,15 @@ class console_state
     screen::cell_style default_style{screen::default_cell_style};
     screen::cell_style plain_style{screen::default_cell_style};
     screen::cell_hyperlink default_hyperlink{screen::no_cell_hyperlink};
+    // Last printed Unicode scalar for REP (CSI Ps b).
+    char32_t previous_character{};
+    bool has_previous_character{};
     std::uint16_t default_attributes{0x07};
     std::uint16_t popup_attributes{0x07};
 
     // Console-mode state kept platform-neutral; libinterop converts to WORD/DWORD.
     std::uint32_t input_mode{};
-    std::uint32_t output_mode{};
+    std::uint32_t output_mode{default_output_mode};
     std::uint32_t input_private_mode{};
     std::uint32_t input_code_page{};
     std::uint16_t language_id{0x0409};
@@ -171,6 +296,14 @@ class console_state
     std::size_t command_history_limit{50};
     std::uint32_t display_mode{};
     bool line_drawing_charset{};
+    bool character_protected{};
+    std::array<charset_kind, 4> charset_banks{charset_kind::ascii, charset_kind::ascii, charset_kind::ascii,
+                                              charset_kind::ascii};
+    std::uint8_t gl_charset{};
+    static constexpr std::uint8_t kitty_flag_disambiguate = 1u;
+    static constexpr std::size_t kitty_stack_capacity = 8;
+    std::array<std::uint8_t, kitty_stack_capacity> kitty_stack{};
+    std::uint8_t kitty_stack_length{};
     // 输出侧一次性增量（光标/标题/历史/私有模式…），由当前载体一帧一次取走。
     output_state output;
     bool has_read_input{};
@@ -181,13 +314,27 @@ class console_state
     std::uint32_t output_code_page{};
     std::uint32_t font_index{};
     interop::font_extent font_size{8, 12};
+    terminal_metrics metrics{};
     std::uint32_t font_family{};
     std::uint32_t font_weight{400};
     utility::raw_u16string face_name{u"Consolas"};
-    std::array<std::uint32_t, 16> color_table{};
+    terminal_colors colors{default_terminal_colors()};
+    terminal_colors default_colors{colors};
+    // Bits 0..15 are indexed colors; 16/17/18 are foreground/background/cursor.
+    std::uint32_t color_overrides{};
+    static constexpr std::uint32_t foreground_override = 1u << 16;
+    static constexpr std::uint32_t background_override = 1u << 17;
+    static constexpr std::uint32_t cursor_override = 1u << 18;
     std::uint64_t bell_count{};
     utility::raw_u16string title;
     utility::raw_u16string original_title;
+    utility::raw_u16string cwd;
+    utility::raw_u16string clipboard_text;
+    utility::raw_u16string notification_title;
+    utility::raw_u16string notification_body;
+    std::u16string terminal_name{u"corehost"};
+    std::u16string terminal_program{u"corehost"};
+    std::u16string terminal_program_version{};
     bool window_visible{true};
     utility::raw_u16string selected_text_scratch_;
     utility::raw_u16string selected_text_line_;
@@ -354,6 +501,109 @@ class console_state
         return (output_mode & interop::win32::disable_newline_auto_return) != 0;
     }
 
+    [[nodiscard]] bool line_feed_new_line() const noexcept
+    {
+        return !disable_newline_auto_return();
+    }
+
+    void set_line_feed_new_line(bool enabled) noexcept
+    {
+        if (enabled)
+        {
+            output_mode &= ~interop::win32::disable_newline_auto_return;
+        }
+        else
+        {
+            output_mode |= interop::win32::disable_newline_auto_return;
+        }
+    }
+
+    void designate_charset(std::uint8_t slot, charset_kind kind) noexcept
+    {
+        assert(slot < charset_banks.size());
+        charset_banks[slot] = kind;
+        if (slot == gl_charset)
+        {
+            line_drawing_charset = kind == charset_kind::dec_line_drawing;
+        }
+    }
+
+    void set_gl_charset(std::uint8_t slot) noexcept
+    {
+        assert(slot < charset_banks.size());
+        gl_charset = slot;
+        line_drawing_charset = charset_banks[slot] == charset_kind::dec_line_drawing;
+    }
+
+    void reset_charsets() noexcept
+    {
+        charset_banks.fill(charset_kind::ascii);
+        gl_charset = 0;
+        line_drawing_charset = false;
+    }
+
+    void reset_g0_charset() noexcept
+    {
+        charset_banks[0] = charset_kind::ascii;
+        if (gl_charset == 0)
+        {
+            line_drawing_charset = false;
+        }
+    }
+
+    [[nodiscard]] std::uint8_t kitty_keyboard_flags() const noexcept
+    {
+        return kitty_stack_length == 0 ? std::uint8_t{} : kitty_stack[kitty_stack_length - 1];
+    }
+
+    void set_kitty_keyboard_flags(std::uint16_t flags, std::uint16_t mode) noexcept
+    {
+        const auto supported = static_cast<std::uint8_t>(flags & kitty_flag_disambiguate);
+        if (kitty_stack_length == 0)
+        {
+            kitty_stack[0] = 0;
+            kitty_stack_length = 1;
+        }
+        auto &current = kitty_stack[kitty_stack_length - 1];
+        switch (mode)
+        {
+        case 1:
+            current = supported;
+            break;
+        case 2:
+            current = static_cast<std::uint8_t>(current | supported);
+            break;
+        case 3:
+            current = static_cast<std::uint8_t>(current & ~supported);
+            break;
+        default:
+            break;
+        }
+    }
+
+    void push_kitty_keyboard_flags(std::uint16_t flags) noexcept
+    {
+        const auto supported = static_cast<std::uint8_t>(flags & kitty_flag_disambiguate);
+        assert(kitty_stack_length <= kitty_stack.size());
+        if (kitty_stack_length == kitty_stack.size())
+        {
+            std::copy(kitty_stack.begin() + 1, kitty_stack.end(), kitty_stack.begin());
+            --kitty_stack_length;
+        }
+        kitty_stack[kitty_stack_length++] = supported;
+    }
+
+    void pop_kitty_keyboard_flags(std::uint16_t count) noexcept
+    {
+        const auto removed = std::min<std::size_t>(count, kitty_stack_length);
+        kitty_stack_length = static_cast<std::uint8_t>(kitty_stack_length - removed);
+    }
+
+    void reset_kitty_keyboard() noexcept
+    {
+        kitty_stack_length = 0;
+    }
+
     [[nodiscard]] bool private_mode_enabled(private_mode mode) const noexcept
     {
         switch (mode)
@@ -432,7 +682,7 @@ class console_state
         case private_mode::ansi:
             // DECANM always soft-resets the G0 charset selection, even when
             // ANSI/VT52 mode itself does not change.
-            line_drawing_charset = false;
+            reset_g0_charset();
             return private_modes_.set(mode, enabled);
         case private_mode::invalid:
             return false;
@@ -625,7 +875,9 @@ inline bool selection_range::contains(interop::column_count x, interop::virtual_
     return x >= left && x <= right && y >= top && y <= bottom;
 }
 
-inline console_state::console_state(interop::column_count width, interop::row_count height)
+inline console_state::console_state(interop::column_count width, interop::row_count height,
+                                    std::uint32_t initial_output_mode)
+    : output_mode{initial_output_mode}
 {
     assert(width != 0 && height != 0);
 
@@ -638,7 +890,6 @@ inline console_state::console_state(interop::column_count width, interop::row_co
                  interop::win32::enable_quick_edit_mode;
     input_private_mode = interop::win32::enable_insert_mode | interop::win32::enable_quick_edit_mode |
                          interop::win32::enable_auto_position;
-    output_mode = interop::win32::enable_processed_output | interop::win32::enable_wrap_at_eol_output;
     reset_tab_stops(width);
 }
 

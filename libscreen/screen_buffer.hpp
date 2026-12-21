@@ -27,23 +27,22 @@
 namespace corehost::screen
 {
 
-// Row-level line flags. These are shared by Windows Terminal and Contour and
-// cannot be represented correctly as per-cell flags.
+// Row-level attributes that cannot be represented per cell. Flags occupy
+// contiguous bits; unused high bits remain available for future row attributes.
 enum class line_flag : std::uint16_t
 {
     none = 0,
-    wrappable = 1u << 0,
-    wrapped = 1u << 1,
-    marked = 1u << 2,
-    output_start = 1u << 3,
-    double_width = 1u << 4,
-    double_height_top = 1u << 5,
-    double_height_bottom = 1u << 6,
-    command_end = 1u << 7,
-    prompt_end = 1u << 8,
-    user_mark = 1u << 9,
-    wrap = 1u << 10,
-    dirty = 1u << 15,
+    wrapped = 1u << 0,
+    wrap = 1u << 1,
+    double_width = 1u << 2,
+    double_height_top = 1u << 3,
+    double_height_bottom = 1u << 4,
+    command_end = 1u << 5,
+    prompt_end = 1u << 6,
+    command_start = 1u << 7,
+    command_executed = 1u << 8,
+    // Transient page damage, not a VT line attribute; stripped on history copy.
+    dirty = 1u << 9,
 };
 
 using line_flags = std::uint16_t;
@@ -101,7 +100,8 @@ struct row_block
     grapheme_store graphemes;
     // Monotonic source-row revision. It is copied into renderer mirrors so a
     // read-only pull can detect every row change without consuming damage
-    // flags.
+    // flags. This is independent of row_state.flags.dirty: the renderer never
+    // consumes source damage, and clear_damage() does not advance revision.
     std::uint64_t revision{};
 
     // Row-owned text view for the cell at x: cluster cells resolve through the
@@ -435,11 +435,11 @@ class screen_buffer
                                     cell_style style = default_cell_style, cell_width width = cell_width::narrow,
                                     cell_hyperlink hyperlink = no_cell_hyperlink, cell_flags flags = cell_flags::none);
     [[nodiscard]] bool write_wide_scalar(std::size_t x, std::size_t y, char16_t primary, cell_style style,
-                                         cell_hyperlink hyperlink);
+                                         cell_hyperlink hyperlink, cell_flags flags = cell_flags::none);
     // Writes printable ASCII cells without re-selecting the page or checking
     // bounds per cell. Stops at the end of the row.
     std::size_t write_ascii(std::size_t x, std::size_t y, std::u16string_view text, cell_style style,
-                            cell_hyperlink hyperlink);
+                            cell_hyperlink hyperlink, cell_flags flags = cell_flags::none);
 
     // Writes a complete UTF-16 cluster, including its primary. The stored cell
     // primary is U+FFFD and offset/length point into graphemes().
@@ -493,9 +493,12 @@ class screen_buffer
     // not already a plain narrow cell still goes through write_cell so wide
     // overrides keep the scalar path semantics.
     void write_ascii_run(std::size_t x, std::size_t y, std::u16string_view text, cell_style style,
-                         cell_hyperlink hyperlink);
+                         cell_hyperlink hyperlink, cell_flags flags = cell_flags::none);
 
     void fill_rect(interop::cell_rect area, cell value);
+    // Erases only cells without protected_cell; protected cells and their
+    // neighbors are left intact.
+    void fill_rect_unprotected(interop::cell_rect area, cell value);
     void clear(cell_style style = default_cell_style);
 
     // Console/CHAR_INFO boundary APIs. They clamp to the buffer and return the
@@ -557,12 +560,18 @@ class screen_buffer
     // and damage bookkeeping follow write_text_row exactly; cells whose current
     // content is not a plain narrow cell still go through write_cell.
     text_write_result write_text_row_ascii(std::u16string_view text, cell_style style, bool wrap_at_eol = true,
-                                           cell_hyperlink hyperlink = no_cell_hyperlink) noexcept;
+                                           cell_hyperlink hyperlink = no_cell_hyperlink,
+                                           cell_flags flags = cell_flags::none, bool insert_mode = false) noexcept;
+
+    // Makes room for text at (x, y) by shifting [x, right) right. The caller
+    // writes the inserted cells immediately afterwards.
+    void insert_text_columns(std::size_t x, std::size_t y, std::size_t count, std::size_t right) noexcept;
     text_write_result write_wcswidth_text_row(std::u16string_view text, std::span<const std::uint8_t> widths,
                                               bool ambiguous_is_wide, cell_style style, bool wrap_at_eol = true,
                                               cell_hyperlink hyperlink = no_cell_hyperlink) noexcept;
     [[nodiscard]] bool write_glyph(coord position, std::u16string_view glyph, interop::column_count columns,
-                                   cell_style style, cell_hyperlink hyperlink = no_cell_hyperlink) noexcept;
+                                   cell_style style, cell_hyperlink hyperlink = no_cell_hyperlink,
+                                   cell_flags flags = cell_flags::none) noexcept;
 
     void copy_rect(interop::cell_rect source, interop::cell_rect clip, bool use_clip, coord destination) noexcept;
     void copy_rect_rows(std::int32_t copy_left, std::int32_t copy_top, std::int32_t copy_right,
@@ -1078,7 +1087,7 @@ inline void screen_buffer::write_cell(std::size_t x, std::size_t y, cell value)
     target.at(x, y) = value;
     if (wide)
     {
-        target.at(x + 1, y) = cell::tail(value.style(), value.hyperlink());
+        target.at(x + 1, y) = cell::tail(value.style(), value.hyperlink(), value.flags());
     }
     target.mark_dirty(y);
     target.mark_used(y, x + (wide ? 2 : 1));
@@ -1121,7 +1130,7 @@ inline bool screen_buffer::write_scalar(std::size_t x, std::size_t y, char16_t p
     }
     if (width == cell_width::tail)
     {
-        write_cell(x, y, cell::tail(style, hyperlink));
+        write_cell(x, y, cell::tail(style, hyperlink, flags));
         return true;
     }
     if (width == cell_width::wide && flags == cell_flags::none)
@@ -1134,7 +1143,7 @@ inline bool screen_buffer::write_scalar(std::size_t x, std::size_t y, char16_t p
 }
 
 inline bool screen_buffer::write_wide_scalar(std::size_t x, std::size_t y, char16_t primary, cell_style style,
-                                             cell_hyperlink hyperlink)
+                                             cell_hyperlink hyperlink, cell_flags flags)
 {
     assert(x + 1 < width_);
     auto &target = active_page();
@@ -1151,15 +1160,15 @@ inline bool screen_buffer::write_wide_scalar(std::size_t x, std::size_t y, char1
         cells[x + 2] = cell::blank(cells[x + 2].style(), cells[x + 2].hyperlink());
     }
 
-    cells[x] = cell::scalar(primary, style, cell_width::wide, hyperlink);
-    cells[x + 1] = cell::tail(style, hyperlink);
+    cells[x] = cell::scalar(primary, style, cell_width::wide, hyperlink, flags);
+    cells[x + 1] = cell::tail(style, hyperlink, flags);
     target.mark_dirty(y);
     target.mark_used(y, x + 2);
     return true;
 }
 
 inline std::size_t screen_buffer::write_ascii(std::size_t x, std::size_t y, std::u16string_view text, cell_style style,
-                                              cell_hyperlink hyperlink)
+                                              cell_hyperlink hyperlink, cell_flags flags)
 {
     if (x >= width_ || y >= height_ || text.empty())
     {
@@ -1168,7 +1177,7 @@ inline std::size_t screen_buffer::write_ascii(std::size_t x, std::size_t y, std:
 
     const auto count = std::min(text.size(), width_ - x);
     const auto start = x;
-    const auto prototype = cell::scalar(u'\0', style, cell_width::narrow, hyperlink);
+    const auto prototype = cell::scalar(u'\0', style, cell_width::narrow, hyperlink, flags);
     auto &target = active_page();
     auto cells = target.row_cells(y);
 
@@ -1223,7 +1232,7 @@ inline std::size_t screen_buffer::write_ascii(std::size_t x, std::size_t y, std:
 }
 
 inline void screen_buffer::write_ascii_run(std::size_t x, std::size_t y, std::u16string_view text, cell_style style,
-                                           cell_hyperlink hyperlink)
+                                           cell_hyperlink hyperlink, cell_flags flags)
 {
     assert(!text.empty());
     assert(x < width_);
@@ -1236,7 +1245,7 @@ inline void screen_buffer::write_ascii_run(std::size_t x, std::size_t y, std::u1
     // 整段 ASCII 只有字符不同；复制同一原型并改写 primary，避免逐 cell 重新
     // 计算 type/width/flags/style/hyperlink 这些恒定 bitfield。窄 cell 是绝对
     // 主体，因此把宽度检查留在同一个循环里，不再先扫一遍再写一遍。
-    const auto prototype = cell::scalar(u' ', style, cell_width::narrow, hyperlink);
+    const auto prototype = cell::scalar(u' ', style, cell_width::narrow, hyperlink, flags);
     if (target.row(y).used_columns == 0)
     {
         // 尚未使用过的行（新滚出的空行）没有任何宽字符配对需要检查，
@@ -1256,7 +1265,7 @@ inline void screen_buffer::write_ascii_run(std::size_t x, std::size_t y, std::u1
     {
         if (cells[x + index].width() != cell_width::narrow)
         {
-            write_cell(x + index, y, cell::scalar(text[index], style, cell_width::narrow, hyperlink));
+            write_cell(x + index, y, cell::scalar(text[index], style, cell_width::narrow, hyperlink, flags));
             continue;
         }
         auto value = prototype;
@@ -1267,9 +1276,32 @@ inline void screen_buffer::write_ascii_run(std::size_t x, std::size_t y, std::u1
     target.mark_used(y, x + count);
 }
 
+inline void screen_buffer::insert_text_columns(std::size_t x, std::size_t y, std::size_t count,
+                                               std::size_t right) noexcept
+{
+    assert(y < height_);
+    assert(x <= right && right <= width_);
+    if (count == 0 || x >= right)
+    {
+        return;
+    }
+
+    auto &target = active_page();
+    const auto used = static_cast<std::size_t>(target.row(y).used_columns);
+    const auto remaining = right - x;
+    const auto shift = std::min(count, remaining);
+    const auto copy_width = remaining - shift;
+    if (copy_width != 0)
+    {
+        copy_rect(interop::make_cell_rect(x, y, copy_width, 1), interop::cell_rect{}, false,
+                  coord{static_cast<std::int32_t>(x + shift), static_cast<std::int32_t>(y)});
+    }
+    target.mark_used(y, std::min(used + shift, right));
+}
+
 inline screen_buffer::text_write_result screen_buffer::write_text_row_ascii(std::u16string_view text, cell_style style,
-                                                                            bool wrap_at_eol,
-                                                                            cell_hyperlink hyperlink) noexcept
+                                                                            bool wrap_at_eol, cell_hyperlink hyperlink,
+                                                                            cell_flags flags, bool insert_mode) noexcept
 {
     assert(!text.empty());
     assert(cursor_.x >= 0 && static_cast<std::size_t>(cursor_.x) < width_);
@@ -1284,8 +1316,12 @@ inline screen_buffer::text_write_result screen_buffer::write_text_row_ascii(std:
         const auto room = static_cast<std::size_t>(width_) - static_cast<std::size_t>(cursor_.x);
         const auto remaining = text.size() - result.consumed;
         const auto run = remaining < room ? remaining : room;
+        if (insert_mode)
+        {
+            insert_text_columns(static_cast<std::size_t>(cursor_.x), static_cast<std::size_t>(cursor_.y), run, width_);
+        }
         write_ascii_run(static_cast<std::size_t>(cursor_.x), static_cast<std::size_t>(cursor_.y),
-                        text.substr(result.consumed, run), style, hyperlink);
+                        text.substr(result.consumed, run), style, hyperlink, flags);
         cursor_.x += static_cast<std::int32_t>(run);
         result.consumed += run;
 
@@ -1574,6 +1610,30 @@ inline void screen_buffer::fill_rect(interop::cell_rect area, cell value)
         }
         target.mark_dirty(static_cast<std::size_t>(y));
         target.mark_used(static_cast<std::size_t>(y), x_end);
+    }
+}
+
+inline void screen_buffer::fill_rect_unprotected(interop::cell_rect area, cell value)
+{
+    const auto x_begin = std::max<std::int32_t>(area.x, 0);
+    const auto y_begin = std::max<std::int32_t>(area.y, 0);
+    const auto x_end = std::min<std::size_t>(width_, static_cast<std::size_t>(area.x) + area.width);
+    const auto y_end = std::min<std::size_t>(height_, static_cast<std::size_t>(area.y) + area.height);
+    if (x_begin >= static_cast<std::int32_t>(x_end) || y_begin >= static_cast<std::int32_t>(y_end))
+    {
+        return;
+    }
+
+    for (auto y = y_begin; y < static_cast<std::int32_t>(y_end); ++y)
+    {
+        for (auto x = x_begin; x < static_cast<std::int32_t>(x_end); ++x)
+        {
+            if (cell_flags_ops::is_protected(at(static_cast<std::size_t>(x), static_cast<std::size_t>(y)).flags()))
+            {
+                continue;
+            }
+            write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y), value);
+        }
     }
 }
 
@@ -2158,7 +2218,7 @@ inline void screen_buffer::append_line(std::u16string_view text, cell_style styl
 }
 
 inline bool screen_buffer::write_glyph(coord position, std::u16string_view glyph, interop::column_count columns,
-                                       cell_style style, cell_hyperlink hyperlink) noexcept
+                                       cell_style style, cell_hyperlink hyperlink, cell_flags flags) noexcept
 {
     assert(!glyph.empty());
     assert(position.x >= 0 && position.y >= 0);
@@ -2175,14 +2235,14 @@ inline bool screen_buffer::write_glyph(coord position, std::u16string_view glyph
         if (width == cell_width::wide)
         {
             return write_wide_scalar(static_cast<std::size_t>(position.x), static_cast<std::size_t>(position.y),
-                                     glyph[0], style, hyperlink);
+                                     glyph[0], style, hyperlink, flags);
         }
         write_cell(static_cast<std::size_t>(position.x), static_cast<std::size_t>(position.y),
-                   cell::scalar(glyph[0], style, cell_width::narrow, hyperlink));
+                   cell::scalar(glyph[0], style, cell_width::narrow, hyperlink, flags));
         return true;
     }
     return write_cluster(static_cast<std::size_t>(position.x), static_cast<std::size_t>(position.y),
-                         std::span<const char16_t>{glyph.data(), glyph.size()}, style, width, hyperlink);
+                         std::span<const char16_t>{glyph.data(), glyph.size()}, style, width, hyperlink, flags);
 }
 
 inline void screen_buffer::copy_rect(interop::cell_rect source, interop::cell_rect clip, bool use_clip,
@@ -2632,7 +2692,7 @@ inline void screen_buffer::reflow_into(std::span<const reflow_source> sources, s
                 current.cells[target_x] = value;
                 if (columns == 2 && target_x + 1 < width)
                 {
-                    current.cells[target_x + 1] = cell::tail(value.style(), value.hyperlink());
+                    current.cells[target_x + 1] = cell::tail(value.style(), value.hyperlink(), value.flags());
                 }
 
                 if (cursor_line && row_index == cursor_source_row && x == cursor_source_column)

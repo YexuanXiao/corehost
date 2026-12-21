@@ -14,7 +14,26 @@ int main()
     namespace consoleinput = corehost::consoleinput;
 
     win32::event input_event{win32::create_tag, true, false};
-    console::console_context context{corehost::interop::cell_extent{20, 5}, input_event.view()};
+    console::console_context context{corehost::interop::cell_extent{20, 5},
+                                     input_event.view(),
+                                     {},
+                                     corehost::config::default_text_measurement,
+                                     false,
+                                     console::console_state::default_output_mode,
+                                     corehost::config::default_scrollback_lines};
+    console::console_context terminal_context{corehost::interop::cell_extent{20, 5},
+                                              input_event.view(),
+                                              {},
+                                              corehost::config::default_text_measurement,
+                                              false,
+                                              console::console_state::terminal_output_mode,
+                                              corehost::config::default_scrollback_lines};
+    if ((terminal_context.state().output_mode & console::console_state::terminal_output_mode) !=
+        console::console_state::terminal_output_mode)
+    {
+        std::fprintf(stderr, "context must initialize the requested output mode\n");
+        return EXIT_FAILURE;
+    }
 
     if (context.screen().width() != 20 || context.screen().height() != 5)
     {

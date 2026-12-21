@@ -34,7 +34,7 @@ int main()
     namespace interop = corehost::interop;
 
     corehost::utility::raw_u16buffer raw;
-    vtparser::vt_parser parser{raw};
+    vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
     screen::screen_buffer buffer{interop::cell_extent{10, 5}};
     corehost::console::console_state state{10, 5};
     corehost::vtstate::state_applier applier;
@@ -176,7 +176,9 @@ int main()
     parser.reset();
     const auto identify = parser.parse(u"\x1b"
                                        "Z");
-    check(identify.id == vtparser::vt_message_id::vt52_identify, "VT52 identify parses");
+    check(identify.id == vtparser::vt_message_id::terminal_query &&
+              identify.message.payload.terminal_query.kind == vtparser::vt_terminal_query_kind::vt52_identify,
+          "VT52 identify parses");
     corehost::utility::raw_u16string identify_response;
     check(corehost::vtstate::append_terminal_response(identify.id, identify.message, state, buffer, identify_response),
           "host must answer VT52 identify");

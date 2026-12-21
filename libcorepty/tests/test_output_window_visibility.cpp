@@ -55,13 +55,15 @@ int main()
     corehost::conptyio::test_terminal_sink sink{writer, kernel};
 
     corehost::utility::raw_u16buffer raw;
-    corehost::vtparser::vt_parser parser{raw};
+    corehost::vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
     corehost::vtstate::state_applier applier;
 
     check(kernel.state().window_visible, "console window starts visible");
 
     auto result = parser.parse(u"\x1b[2t");
-    check(result.id == corehost::vtparser::vt_message_id::window_hide, "CSI 2 t must parse as window_hide");
+    check(result.id == corehost::vtparser::vt_message_id::window_visibility &&
+              !result.message.payload.visibility.visible,
+          "CSI 2 t must parse as hidden window visibility");
     (void)corehost::vtstate::apply(result.id, result.message, kernel.screen(), kernel.state(), applier);
     auto frame = kernel.take_output();
     check(frame.window_visibility_changed, "window hide must mark output visibility changed");
@@ -76,7 +78,9 @@ int main()
 
     parser.reset();
     result = parser.parse(u"\x1b[1t");
-    check(result.id == corehost::vtparser::vt_message_id::window_show, "CSI 1 t must parse as window_show");
+    check(result.id == corehost::vtparser::vt_message_id::window_visibility &&
+              result.message.payload.visibility.visible,
+          "CSI 1 t must parse as visible window visibility");
     (void)corehost::vtstate::apply(result.id, result.message, kernel.screen(), kernel.state(), applier);
     auto shown_frame = kernel.take_output();
     check(shown_frame.window_visibility_changed, "window show must mark output visibility changed");

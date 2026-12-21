@@ -75,7 +75,7 @@ int main()
     check(kernel.screen().history_size() != 0, "history must exist before ED 3");
 
     corehost::utility::raw_u16buffer raw;
-    corehost::vtparser::vt_parser parser{raw};
+    corehost::vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
     const auto result = parser.parse(u"\x1b[3J");
     check(result.id == corehost::vtparser::vt_message_id::erase_in_display, "CSI 3 J must parse as ED");
     corehost::vtstate::state_applier applier;

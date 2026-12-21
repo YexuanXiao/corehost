@@ -805,43 +805,44 @@ How the terminal bell is delivered.
 
 ## enable
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `notification.enable`
 - **Type**: boolean
 - **Allowed values**: true / false
 - **Default**: false
 
-Parsed but no toast notification is raised.
+Enables OSC 9/777 desktop notifications. Delivery also requires
+`notification.policy` to be `allow`.
 
 ## policy
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `notification.policy`
 - **Type**: enumeration (string)
 - **Allowed values**: `deny`, `allow`
 - **Default**: `deny`
 
-Parsed but unused.
+Controls whether OSC 9/777 notifications may be shown.
 
 ## sound
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `notification.sound`
 - **Type**: boolean
 - **Allowed values**: true / false
 - **Default**: false
 
-Parsed but unused.
+Controls whether the toast notification plays the system sound.
 
 ## only_when_unfocused
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `notification.only_when_unfocused`
 - **Type**: boolean
 - **Allowed values**: true / false
 - **Default**: true
 
-Parsed but unused.
+Suppresses OSC 9/777 notifications while the corehost window is focused.
 
 ---
 
@@ -897,13 +898,14 @@ Initial window title for the default shell.
 
 ## term_name
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `term.term_name`
 - **Type**: text
 - **Allowed values**: any string
 - **Default**: `corehost`
 
-Terminal identity reported to applications. Parsed but not exported yet.
+Used as the `TN` capability in XTGETTCAP. Not exported as an environment
+variable in this batch.
 
 ## colorterm
 
@@ -917,23 +919,25 @@ Parsed but not exported yet.
 
 ## term_program
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `term.term_program`
 - **Type**: text
 - **Allowed values**: any string
 - **Default**: `corehost`
 
-Parsed but not exported yet.
+Used as the program name in the XTVERSION response body. Not exported as an
+environment variable in this batch.
 
 ## term_program_version
 
-- **Implemented**: No (read only)
+- **Implemented**: Yes
 - **Value name**: `term.term_program_version`
 - **Type**: text
 - **Allowed values**: any string
 - **Default**: empty
 
-Parsed but not exported yet.
+Used as the optional `(<version>)` suffix in XTVERSION. An empty value omits
+the parentheses.
 
 ---
 

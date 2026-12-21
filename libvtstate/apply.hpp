@@ -12,14 +12,14 @@ namespace corehost::vtstate
 {
     switch (id)
     {
-    case vtparser::vt_message_id::continue_text:
-    case vtparser::vt_message_id::text_ascii:
+    case vtparser::vt_message_id::text:
         // The parser never emits an empty text message, so the applier can rely
-        // on a non-empty run instead of re-checking it on the hot path. The id
-        // says whether the block is pure ASCII, so it is passed down instead of
-        // a separate flag.
-        assert(!message.payload.text.empty());
-        applier.apply_text(message, buffer, state, id);
+        // on a non-empty run instead of re-checking it on the hot path.
+        assert(!message.payload.text_run.text.empty());
+        applier.apply_text(message, buffer, state);
+        return true;
+    case vtparser::vt_message_id::repeat_character:
+        applier.apply_repeat_character(message, buffer, state);
         return true;
     case vtparser::vt_message_id::cursor_position:
         applier.apply_cursor_position(message, buffer, state);
@@ -42,32 +42,20 @@ namespace corehost::vtstate
     case vtparser::vt_message_id::set_line_rendition:
         applier.apply_line_rendition(message, buffer, state);
         return true;
+    case vtparser::vt_message_id::screen_alignment_pattern:
+        applier.apply_screen_alignment_pattern(buffer, state);
+        return true;
     case vtparser::vt_message_id::osc8_hyperlink:
         applier.apply_hyperlink(message, buffer, state);
         return true;
     case vtparser::vt_message_id::resize_window:
         applier.apply_resize_window(message, buffer, state);
         return true;
-    case vtparser::vt_message_id::cursor_horiz_absolute:
-        applier.apply_cursor_horizontal_absolute(message, buffer, state);
-        return true;
-    case vtparser::vt_message_id::cursor_vert_absolute:
-        applier.apply_cursor_vertical_absolute(message, buffer, state);
-        return true;
     case vtparser::vt_message_id::cpr_response:
         applier.apply_cpr(message, buffer, state);
         return true;
-    case vtparser::vt_message_id::cursor_up:
-        applier.apply_cursor_relative(message, buffer, state, 0, -1);
-        return true;
-    case vtparser::vt_message_id::cursor_down:
-        applier.apply_cursor_relative(message, buffer, state, 0, 1);
-        return true;
-    case vtparser::vt_message_id::cursor_forward:
-        applier.apply_cursor_relative(message, buffer, state, 1, 0);
-        return true;
-    case vtparser::vt_message_id::cursor_backward:
-        applier.apply_cursor_relative(message, buffer, state, -1, 0);
+    case vtparser::vt_message_id::cursor_relative:
+        applier.apply_cursor_relative(message, buffer, state);
         return true;
     case vtparser::vt_message_id::cursor_next_line:
         applier.apply_cursor_line_relative(message, buffer, state, 1);
@@ -98,33 +86,23 @@ namespace corehost::vtstate
         buffer.set_cursor_position(column, buffer.cursor_y());
         return true;
     }
-    // `CSI I` 无参数：输出方向按 CHT 1 处理（输入方向在 ingress 里是焦点进入）。
-    case vtparser::vt_message_id::focus_in:
-        buffer.set_cursor_position(state.next_tab_stop(buffer.cursor_x()), buffer.cursor_y());
+    case vtparser::vt_message_id::noop:
         return true;
-    // `CSI O` 无参数：输出方向没有动作（输入方向是焦点离开）。
-    case vtparser::vt_message_id::focus_out:
+    case vtparser::vt_message_id::tab_stop:
+        applier.apply_tab_stop(message.payload.tab_stop.action, buffer, state);
         return true;
-    case vtparser::vt_message_id::horizontal_tab_set:
-        applier.apply_tab_stop(0, buffer, state);
+    case vtparser::vt_message_id::designate_charset:
+        applier.apply_charset(message.payload.charset.kind == vtparser::vt_charset_kind::dec_line_drawing, state,
+                              message.payload.charset.slot);
         return true;
-    case vtparser::vt_message_id::tab_clear_current:
-        applier.apply_tab_stop(1, buffer, state);
+    case vtparser::vt_message_id::charset_shift:
+        if (!message.payload.charset_shift.single)
+        {
+            state.set_gl_charset(message.payload.charset_shift.slot);
+        }
         return true;
-    case vtparser::vt_message_id::tab_clear_all:
-        applier.apply_tab_stop(2, buffer, state);
-        return true;
-    case vtparser::vt_message_id::designate_charset_line_drawing:
-        applier.apply_charset(true, state);
-        return true;
-    case vtparser::vt_message_id::designate_charset_ascii:
-        applier.apply_charset(false, state);
-        return true;
-    case vtparser::vt_message_id::keypad_app_mode:
-        state.set_keypad_application(true);
-        return true;
-    case vtparser::vt_message_id::keypad_numeric_mode:
-        state.set_keypad_application(false);
+    case vtparser::vt_message_id::keypad_mode:
+        state.set_keypad_application(message.payload.keypad.application);
         return true;
     case vtparser::vt_message_id::index:
         applier.apply_index(buffer, state);
@@ -135,20 +113,74 @@ namespace corehost::vtstate
     case vtparser::vt_message_id::private_mode:
         applier.apply_private_mode(message, buffer, state);
         return true;
-    case vtparser::vt_message_id::soft_reset:
-        applier.apply_soft_reset(buffer, state);
+    case vtparser::vt_message_id::ansi_mode:
+        for (const auto mode : message.payload.ansi_mode.modes)
+        {
+            switch (mode)
+            {
+            case 4:
+                state.insert_mode = message.payload.ansi_mode.enabled;
+                break;
+            case 20:
+                state.set_line_feed_new_line(message.payload.ansi_mode.enabled);
+                break;
+            default:
+                break;
+            }
+        }
         return true;
-    case vtparser::vt_message_id::full_reset:
-        applier.apply_hard_reset(buffer, state);
+    case vtparser::vt_message_id::kitty_keyboard: {
+        const auto &payload = message.payload.kitty_keyboard;
+        switch (payload.action)
+        {
+        case vtparser::vt_kitty_keyboard_action::set:
+            state.set_kitty_keyboard_flags(payload.flags, payload.mode);
+            break;
+        case vtparser::vt_kitty_keyboard_action::push:
+            state.push_kitty_keyboard_flags(payload.flags);
+            break;
+        case vtparser::vt_kitty_keyboard_action::pop:
+            state.pop_kitty_keyboard_flags(payload.mode);
+            break;
+        case vtparser::vt_kitty_keyboard_action::query:
+            break;
+        }
+        return true;
+    }
+    case vtparser::vt_message_id::reset:
+        if (message.payload.reset.kind == vtparser::vt_reset_payload::scope::full)
+        {
+            applier.apply_hard_reset(buffer, state);
+        }
+        else
+        {
+            applier.apply_soft_reset(buffer, state);
+        }
         return true;
     case vtparser::vt_message_id::set_window_title:
         applier.apply_window_title(message, state);
         return true;
-    case vtparser::vt_message_id::window_show:
-        applier.apply_window_visibility(true, state);
+    case vtparser::vt_message_id::set_working_directory:
+        state.cwd.assign(message.payload.cwd.data(), message.payload.cwd.size());
+        state.output.cwd_changed = true;
         return true;
-    case vtparser::vt_message_id::window_hide:
-        applier.apply_window_visibility(false, state);
+    case vtparser::vt_message_id::clipboard: {
+        const auto &payload = message.payload.clipboard;
+        if (payload.kind == vtparser::vt_clipboard_payload::action::read)
+        {
+            assert(false);
+            return true;
+        }
+        state.clipboard_text.clear();
+        if (!payload.text.empty())
+        {
+            state.clipboard_text.assign(payload.text.data(), payload.text.size());
+        }
+        state.output.clipboard_write = true;
+        return true;
+    }
+    case vtparser::vt_message_id::window_visibility:
+        applier.apply_window_visibility(message.payload.visibility.visible, state);
         return true;
     case vtparser::vt_message_id::set_cursor_shape:
         applier.apply_cursor_shape(message, state);
@@ -157,23 +189,69 @@ namespace corehost::vtstate
         applier.apply_save_cursor(buffer, state);
         return true;
     case vtparser::vt_message_id::restore_cursor:
-    case vtparser::vt_message_id::ansi_restore_cursor:
         applier.apply_restore_cursor(buffer, state);
         return true;
-    case vtparser::vt_message_id::set_palette_color:
-        applier.apply_palette_color(message, state);
+    case vtparser::vt_message_id::terminal_color: {
+        const auto &payload = message.payload.color;
+        if (payload.action == vtparser::vt_color_action::query)
+        {
+            assert(false);
+            return true;
+        }
+        if (payload.action == vtparser::vt_color_action::set)
+        {
+            assert(payload.color.kind == vtparser::vt_sgr_color_kind::rgb);
+            const auto rgb = (static_cast<std::uint32_t>(payload.color.value) << 16) |
+                             (static_cast<std::uint32_t>(payload.color.g) << 8) | payload.color.b;
+            switch (payload.target)
+            {
+            case vtparser::vt_color_target::palette:
+                applier.apply_palette_color(message, state);
+                break;
+            case vtparser::vt_color_target::foreground:
+                state.set_terminal_foreground(rgb);
+                break;
+            case vtparser::vt_color_target::background:
+                state.set_terminal_background(rgb);
+                break;
+            case vtparser::vt_color_target::cursor:
+                state.set_terminal_cursor(rgb);
+                break;
+            }
+            return true;
+        }
+        switch (payload.target)
+        {
+        case vtparser::vt_color_target::palette:
+            if (payload.index < 0)
+            {
+                state.reset_terminal_palette();
+            }
+            else
+            {
+                state.reset_terminal_palette_entry(static_cast<std::size_t>(payload.index));
+            }
+            break;
+        case vtparser::vt_color_target::foreground:
+            state.reset_terminal_foreground();
+            break;
+        case vtparser::vt_color_target::background:
+            state.reset_terminal_background();
+            break;
+        case vtparser::vt_color_target::cursor:
+            state.reset_terminal_cursor();
+            break;
+        }
         return true;
+    }
     case vtparser::vt_message_id::set_scrolling_region:
         applier.apply_scroll_region(message, buffer, state);
         return true;
     case vtparser::vt_message_id::set_left_right_margin:
         applier.apply_left_right_margin(message, buffer, state);
         return true;
-    case vtparser::vt_message_id::scroll_up:
-        applier.apply_scroll(message, buffer, state, true);
-        return true;
-    case vtparser::vt_message_id::scroll_down:
-        applier.apply_scroll(message, buffer, state, false);
+    case vtparser::vt_message_id::scroll:
+        applier.apply_scroll(message, buffer, state);
         return true;
     case vtparser::vt_message_id::erase_characters:
         applier.apply_erase_characters(message, buffer, state);
@@ -190,6 +268,12 @@ namespace corehost::vtstate
     case vtparser::vt_message_id::delete_characters:
         applier.apply_delete_characters(message, buffer, state);
         return true;
+    case vtparser::vt_message_id::insert_columns:
+        applier.apply_insert_columns(message, buffer, state);
+        return true;
+    case vtparser::vt_message_id::delete_columns:
+        applier.apply_delete_columns(message, buffer, state);
+        return true;
     case vtparser::vt_message_id::sgr:
         applier.apply_sgr(message, buffer, state);
         return true;
@@ -201,6 +285,24 @@ namespace corehost::vtstate
         return true;
     case vtparser::vt_message_id::erase_in_display:
         applier.apply_erase_in_display(message, buffer, state);
+        return true;
+    case vtparser::vt_message_id::set_character_protection:
+        state.character_protected = message.payload.protection.protected_mode;
+        return true;
+    case vtparser::vt_message_id::show_desktop_notification:
+        state.notification_title.clear();
+        state.notification_body.clear();
+        if (!message.payload.notification.title.empty())
+        {
+            state.notification_title.assign(message.payload.notification.title.data(),
+                                            message.payload.notification.title.size());
+        }
+        if (!message.payload.notification.body.empty())
+        {
+            state.notification_body.assign(message.payload.notification.body.data(),
+                                           message.payload.notification.body.size());
+        }
+        state.output.notification_changed = true;
         return true;
     default:
         return false;

@@ -27,11 +27,11 @@ int main()
 {
     namespace vtparser = corehost::vtparser;
     corehost::utility::raw_u16buffer raw;
-    vtparser::vt_parser parser{raw};
+    vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
 
     auto ansi = parser.parse(u"\x1b"
                              "A");
-    check(ansi.id == vtparser::vt_message_id::esc_character && !ansi.vt52, "ANSI ESC A is Alt+A");
+    check(ansi.id == vtparser::vt_message_id::unknown_sequence && !ansi.vt52, "ANSI ESC A is raw output");
     parser.reset();
 
     parser.set_ansi_mode(false);
@@ -42,19 +42,20 @@ int main()
 
     const auto up = parse(u"\x1b"
                           "A");
-    check(up.id == vtparser::vt_message_id::cursor_up && up.vt52, "VT52 ESC A is cursor up");
+    check(up.id == vtparser::vt_message_id::cursor_relative && up.vt52, "VT52 ESC A is cursor up");
     check(up.raw_sequence == u"\x1b"
                              u"A",
           "VT52 raw sequence must be preserved");
-    check(up.message.payload.count.value == 1, "VT52 cursor move is one row");
+    check(up.message.payload.cursor_relative.row_delta == -1 && up.message.payload.cursor_relative.count == 1,
+          "VT52 cursor move is one row");
 
     check(parse(u"\x1b"
                 "F")
-                  .id == vtparser::vt_message_id::designate_charset_line_drawing,
+                  .id == vtparser::vt_message_id::designate_charset,
           "VT52 ESC F");
     check(parse(u"\x1b"
                 "G")
-                  .id == vtparser::vt_message_id::designate_charset_ascii,
+                  .id == vtparser::vt_message_id::designate_charset,
           "VT52 ESC G");
     check(parse(u"\x1b"
                 "I")
@@ -70,24 +71,36 @@ int main()
     const auto erase_display = parse(u"\x1b"
                                      "J");
     check(erase_display.id == vtparser::vt_message_id::erase_in_display &&
-              erase_display.message.payload.erase_mode == 0,
+              erase_display.message.payload.erase.mode == 0 && !erase_display.message.payload.erase.selective,
           "VT52 ESC J erases to end of screen");
     const auto erase_line = parse(u"\x1b"
                                   "K");
-    check(erase_line.id == vtparser::vt_message_id::erase_in_line && erase_line.message.payload.erase_mode == 0,
+    check(erase_line.id == vtparser::vt_message_id::erase_in_line && erase_line.message.payload.erase.mode == 0 &&
+              !erase_line.message.payload.erase.selective,
           "VT52 ESC K erases to end of line");
 
     check(parse(u"\x1b"
                 "=")
-                  .id == vtparser::vt_message_id::keypad_app_mode,
+                  .id == vtparser::vt_message_id::keypad_mode,
           "VT52 ESC =");
     check(parse(u"\x1b"
+                "=")
+              .message.payload.keypad.application,
+          "VT52 ESC = is application keypad");
+    check(parse(u"\x1b"
                 ">")
-                  .id == vtparser::vt_message_id::keypad_numeric_mode,
+                  .id == vtparser::vt_message_id::keypad_mode,
           "VT52 ESC >");
+    check(!parse(u"\x1b"
+                 ">")
+               .message.payload.keypad.application,
+          "VT52 ESC > is numeric keypad");
     check(parse(u"\x1b"
                 "Z")
-                  .id == vtparser::vt_message_id::vt52_identify,
+                      .id == vtparser::vt_message_id::terminal_query &&
+              parse(u"\x1b"
+                    "Z")
+                      .message.payload.terminal_query.kind == vtparser::vt_terminal_query_kind::vt52_identify,
           "VT52 ESC Z identify");
 
     const auto address = parse(u"\x1bY #");
@@ -113,7 +126,7 @@ int main()
     parser.reset();
     const auto back_to_ansi = parser.parse(u"\x1b"
                                            "A");
-    check(back_to_ansi.id == vtparser::vt_message_id::esc_character, "ESC < switches the parser back to ANSI");
+    check(back_to_ansi.id == vtparser::vt_message_id::unknown_sequence, "ESC < switches the parser back to ANSI");
 
     parser.set_ansi_mode(false);
     const auto unknown = parse(u"\x1b"
@@ -126,7 +139,8 @@ int main()
 
     parser.set_ansi_mode(true);
     const auto csi = parse(u"\x1b[A");
-    check(csi.id == vtparser::vt_message_id::cursor_up && !csi.vt52, "CSI sequence inside ANSI keeps ANSI syntax");
+    check(csi.id == vtparser::vt_message_id::cursor_relative && !csi.vt52,
+          "CSI sequence inside ANSI keeps ANSI syntax");
 
     if (failures != 0)
     {

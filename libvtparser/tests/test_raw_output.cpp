@@ -29,12 +29,12 @@ int main()
 {
     namespace vtparser = corehost::vtparser;
     corehost::utility::raw_u16buffer raw;
-    vtparser::vt_parser parser{raw};
+    vtparser::vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
 
     {
         constexpr std::u16string_view input = u"AB";
         const auto result = parser.parse(input);
-        check(result.id == vtparser::vt_message_id::text_ascii, "ASCII text parses");
+        check(result.id == vtparser::vt_message_id::text, "ASCII text parses");
         check(result.raw_output == input, "text raw output preserves the input range");
         check(result.raw_sequence.empty(), "text does not masquerade as a control sequence");
         parser.reset();

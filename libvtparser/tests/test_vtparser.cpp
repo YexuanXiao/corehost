@@ -16,12 +16,10 @@ static_assert(sizeof(corehost::vtparser::vt_count_payload) == 8);
 static_assert(sizeof(corehost::vtparser::vt_position_payload) == 6);
 static_assert(sizeof(corehost::vtparser::vt_scroll_region_payload) == 4);
 static_assert(sizeof(corehost::vtparser::vt_resize_payload) == 4);
-static_assert(sizeof(corehost::vtparser::vt_palette_payload) == 6);
 static_assert(sizeof(corehost::vtparser::vt_sgr_color_payload) == 4);
-static_assert(sizeof(corehost::vtparser::vt_sgr_payload) == 12);
+static_assert(sizeof(corehost::vtparser::vt_sgr_payload) == 18);
 static_assert(sizeof(corehost::vtparser::vt_mouse_payload) == 8);
 static_assert(sizeof(corehost::vtparser::vt_private_mode_payload) <= 24);
-static_assert(sizeof(corehost::vtparser::vt_win32_key_payload) == 16);
 
 int failures = 0;
 
@@ -165,40 +163,40 @@ int main()
     using namespace corehost::vtparser;
 
     corehost::utility::raw_u16buffer raw;
-    vt_parser parser{raw};
+    vt_parser<corehost::vtparser::vt_direction::output> parser{raw};
     auto result = parser.parse(u"abc");
-    check(result.id == vt_message_id::text_ascii, "ascii block id");
+    check(result.id == vt_message_id::text, "ascii block id");
     check(result.consumed == 3, "ascii block consumed");
-    check(result.message.payload.text == u"abc", "ascii block payload");
+    check(result.message.payload.text_run.text == u"abc", "ascii block payload");
 
     parser.reset();
     result = parser.parse(u"ABCDEFG\x01");
-    check(result.id == vt_message_id::text_ascii && result.consumed == 7, "c0 ends the ascii block");
+    check(result.id == vt_message_id::text && result.consumed == 7, "c0 ends the ascii block");
 
     parser.reset();
     result = parser.parse(u"ABCDEFG\x7F");
-    check(result.id == vt_message_id::text_ascii && result.consumed == 7, "del ends the ascii block");
+    check(result.id == vt_message_id::text && result.consumed == 7, "del ends the ascii block");
 
     // "AAA你好": two messages, ASCII first.
     parser.reset();
     result = parser.parse(u"AAA\u4F60\u597D");
-    check(result.id == vt_message_id::text_ascii && result.consumed == 3, "ascii prefix is text_ascii");
+    check(result.id == vt_message_id::text && result.consumed == 3, "ascii prefix is text");
     parser.reset();
     result = parser.parse(u"\u4F60\u597D");
-    check(result.id == vt_message_id::continue_text && result.consumed == 2, "cjk tail is continue_text");
+    check(result.id == vt_message_id::text && result.consumed == 2, "cjk tail is text");
 
     // "中文abc": two messages, non-ASCII first.
     parser.reset();
     result = parser.parse(u"\u4E2D\u6587abc");
-    check(result.id == vt_message_id::continue_text && result.consumed == 2, "cjk block ends where ascii starts");
+    check(result.id == vt_message_id::text && result.consumed == 2, "cjk block ends where ascii starts");
     parser.reset();
     result = parser.parse(u"abc");
-    check(result.id == vt_message_id::text_ascii && result.consumed == 3, "ascii tail is text_ascii");
+    check(result.id == vt_message_id::text && result.consumed == 3, "ascii tail is text");
 
     // A single CJK unit is its own non-ASCII block.
     parser.reset();
     result = parser.parse(u"\u4E2D");
-    check(result.id == vt_message_id::continue_text && result.consumed == 1, "single cjk is continue_text");
+    check(result.id == vt_message_id::text && result.consumed == 1, "single cjk is text");
     parser.reset();
     result = parser.parse(u"\x1b[31m");
     check(result.id == vt_message_id::sgr, "sgr id");
@@ -257,6 +255,20 @@ int main()
     check(result.message.payload.line_rendition == 3, "line rendition payload");
 
     parser.reset();
+    result = parser.parse(u"\x1b#8");
+    check(result.id == vt_message_id::screen_alignment_pattern, "DECALN id");
+
+    parser.reset();
+    result = parser.parse(u"\x1b[2'}");
+    check(result.id == vt_message_id::insert_columns, "DECIC id");
+    check(result.message.payload.count.value == 2, "DECIC count");
+
+    parser.reset();
+    result = parser.parse(u"\x1b[2'~");
+    check(result.id == vt_message_id::delete_columns, "DECDC id");
+    check(result.message.payload.count.value == 2, "DECDC count");
+
+    parser.reset();
     result = parser.parse(u"\x1b]133;D;0\x07");
     check(result.id == vt_message_id::semantic_prompt_mark, "semantic prompt id");
     check(result.message.payload.semantic.kind == u'D', "semantic prompt kind");
@@ -271,6 +283,28 @@ int main()
     result = parser.parse(u"\x1bPqabc\x1b\\");
     check(result.id == vt_message_id::dcs_sequence, "dcs id");
     check(result.message.payload.text.starts_with(u"\x1bP"), "dcs payload");
+
+    parser.reset();
+    result = parser.parse(u"\x1bP$qm\x1b\\");
+    check(result.id == vt_message_id::terminal_query &&
+              result.message.payload.terminal_query.kind == vt_terminal_query_kind::decrqss,
+          "DECRQSS id");
+    check(result.message.payload.terminal_query.decrqss == vt_decrqss_setting::sgr, "DECRQSS sgr payload");
+
+    parser.reset();
+    result = parser.parse(u"\x1bP$q q\x1b\\");
+    check(result.id == vt_message_id::terminal_query &&
+              result.message.payload.terminal_query.kind == vt_terminal_query_kind::decrqss,
+          "DECRQSS cursor style id");
+    check(result.message.payload.terminal_query.decrqss == vt_decrqss_setting::cursor_style,
+          "DECRQSS cursor style payload");
+
+    parser.reset();
+    result = parser.parse(u"\x1bP$qZ\x1b\\");
+    check(result.id == vt_message_id::terminal_query &&
+              result.message.payload.terminal_query.kind == vt_terminal_query_kind::decrqss,
+          "DECRQSS invalid id");
+    check(result.message.payload.terminal_query.decrqss == vt_decrqss_setting::invalid, "DECRQSS invalid payload");
 
     const auto image = parse_kitty_graphics(u"\x1b_Ga=T,f=100,s=2,v=3,i=7;AAAA\x1b\\");
     check(image.has_value(), "kitty image parsed");
@@ -314,10 +348,12 @@ int main()
 
     parser.reset();
     result = parser.parse(u"\x1b[1t");
-    check(result.id == vt_message_id::window_show, "CSI 1 t must parse as window_show");
+    check(result.id == vt_message_id::window_visibility && result.message.payload.visibility.visible,
+          "CSI 1 t must parse as visible window visibility");
     parser.reset();
     result = parser.parse(u"\x1b[2t");
-    check(result.id == vt_message_id::window_hide, "CSI 2 t must parse as window_hide");
+    check(result.id == vt_message_id::window_visibility && !result.message.payload.visibility.visible,
+          "CSI 2 t must parse as hidden window visibility");
     parser.reset();
     result = parser.parse(u"\x1b[?1t");
     check(result.id == vt_message_id::unknown_sequence, "private CSI 1 t must be unknown");
@@ -327,6 +363,52 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[2 t");
     check(result.id == vt_message_id::unknown_sequence, "intermediate CSI 2 space t must be unknown");
+
+    // VT and FF are line feeds. C0 controls in an open sequence execute while
+    // the sequence continues; DEL is ignored; CAN/SUB cancel; a new ESC starts
+    // a new sequence.
+    parser.reset();
+    result = parser.parse(u"\x0B\x0C");
+    check(result.id == vt_message_id::line_feed && result.consumed == 1, "VT is a line feed");
+    parser.reset();
+    result = parser.parse(u"\x0C");
+    check(result.id == vt_message_id::line_feed, "FF is a line feed");
+    parser.reset();
+    result = parser.parse(u"\x1b[31\x07m");
+    check(result.id == vt_message_id::bell && result.consumed == 5, "C0 executes inside CSI");
+    check(parser.sequence_pending(), "CSI remains open after C0");
+    parser.clear_message();
+    result = parser.parse(u"m");
+    check(result.id == vt_message_id::sgr && result.consumed == 1, "CSI completes after C0");
+    parser.reset();
+    result = parser.parse(u"\x1b[3\x7f"
+                          u"1m");
+    check(result.id == vt_message_id::sgr && result.consumed == 6, "DEL is ignored inside CSI");
+    parser.reset();
+    result = parser.parse(u"\x1b[31\x18m");
+    check(result.id == vt_message_id::noop && !parser.sequence_pending(), "CAN cancels CSI");
+    parser.reset();
+    result = parser.parse(u"\x1b[31\x1b[0m");
+    check(result.id == vt_message_id::sgr && result.consumed == 8, "ESC starts a new CSI sequence");
+    parser.reset();
+    result = parser.parse(u"\x1b(\x07"
+                          u"B");
+    check(result.id == vt_message_id::bell && parser.sequence_pending(), "C0 executes inside ESC");
+    parser.clear_message();
+    result = parser.parse(u"B");
+    check(result.id == vt_message_id::designate_charset && result.consumed == 1, "ESC sequence completes after C0");
+    parser.reset();
+
+    // BEL terminates OSC, not DCS/APC.
+    parser.reset();
+    result = parser.parse(u"\x1bPabc\x07"
+                          u"def\x1b\\");
+    check(result.id == vt_message_id::dcs_sequence && result.consumed == 11, "BEL is data inside DCS");
+    parser.reset();
+    result = parser.parse(u"\x1b_abc\x07"
+                          u"def\x1b\\");
+    check(result.id == vt_message_id::apc_sequence && result.consumed == 11, "BEL is data inside APC");
+    parser.reset();
 
     test_simd_helpers();
 

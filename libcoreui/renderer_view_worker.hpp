@@ -197,6 +197,15 @@ class renderer_view_worker
         assert(frame_row_height_ > 0.0);
         assert((text_row_height > frame_row_height_ ? text_row_height - frame_row_height_
                                                     : frame_row_height_ - text_row_height) <= 0.001f);
+        const auto metrics = console::terminal_metrics{
+            .cell_width_px = static_cast<interop::window_dimension>(frame_metrics_.advance),
+            .cell_height_px = static_cast<interop::window_dimension>(text_row_height),
+        };
+        if (metrics != terminal_metrics_)
+        {
+            terminal_metrics_ = metrics;
+            provider_.provide_terminal_metrics(metrics);
+        }
     }
 
     void update_frame_dimensions(bool force_full_redraw)
@@ -577,8 +586,34 @@ class renderer_view_worker
         dark_ = next_dark;
         scheme_ = select_color_scheme(config_, dark_);
         presenter_.set_palette(scheme_.palette);
+        colors_valid_ = false;
         force_full_redraw = true;
         LOG2("renderer color scheme dark=%d", dark_ ? 1 : 0);
+    }
+
+    void update_terminal_colors(bool &force_full_redraw)
+    {
+        const auto &next = view_.terminal_colors();
+        if (colors_valid_ && next == colors_)
+        {
+            return;
+        }
+        colors_ = next;
+        colors_valid_ = true;
+
+        auto &palette = scheme_.palette;
+        for (std::size_t index = 0; index < palette.indexed.size(); ++index)
+        {
+            palette.indexed[index] = console::console_color_from_rgb(next.indexed[index]);
+        }
+        palette.default_foreground = console::console_color_from_rgb(next.foreground);
+        palette.default_background = console::console_color_from_rgb(next.background);
+        scheme_.foreground = palette.default_foreground;
+        scheme_.background = palette.default_background;
+        scheme_.cursor = console::console_color_from_rgb(next.cursor);
+        presenter_.set_palette(palette);
+        force_full_redraw = true;
+        LOG2("renderer terminal colors changed");
     }
 
     void update_transparency(bool &force_full_redraw)
@@ -761,6 +796,7 @@ class renderer_view_worker
         update_scroll_snapshot();
         update_visual_state(force_full_redraw);
         sync_provider_if_needed(damage_pending, force_pull, cursor_dirty);
+        update_terminal_colors(force_full_redraw);
         sample_frame(cursor_dirty, force_full_redraw);
         force_full_redraw = false;
     }
@@ -826,6 +862,9 @@ class renderer_view_worker
 
     // UI-owned render state pulled through the provider.
     bool dark_{true};
+    corehost::console::terminal_colors colors_{};
+    bool colors_valid_{};
+    corehost::console::terminal_metrics terminal_metrics_{};
     bool transparent_{};
     Provider &provider_;
     HWND window_{};

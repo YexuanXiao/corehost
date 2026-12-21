@@ -36,6 +36,12 @@ int main()
         std::fprintf(stderr, "clipboard paste mismatch\n");
         return EXIT_FAILURE;
     }
+    const auto queried = clipboard.read_text_for_clipboard_query(source.handle());
+    if (!queried || *queried != text)
+    {
+        std::fprintf(stderr, "clipboard query mismatch\n");
+        return EXIT_FAILURE;
+    }
 
     const auto bracketed = clipboard.format_paste(text, true, true);
     if (!bracketed.starts_with(u"\x1b[200~") || !bracketed.ends_with(u"\x1b[201~"))
