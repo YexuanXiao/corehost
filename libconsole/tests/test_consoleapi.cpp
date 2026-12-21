@@ -773,12 +773,37 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     info_request->CurrentWindowSize = COORD{4, 2};
     info_request->MaximumWindowSize = COORD{6, 3};
     info_request->PopupAttributes = 0x07;
+    // Win32 ColorTable uses BGRI index order; terminal state stores colors in
+    // ANSI order with 0x00RRGGBB channels.
+    info_request->ColorTable[1] = 0x00332211;
+    info_request->ColorTable[4] = 0x00445566;
     info_api.handle(info_message);
     if (info_buffer.buffer_size() != corehost::interop::cell_extent{6, 3} || info_buffer.cursor_x() != 0 ||
         info_buffer.cursor_y() != 0 || info_state.default_attributes != 0x1F ||
-        info_buffer.viewport_size() != corehost::interop::cell_extent{4, 2})
+        info_buffer.viewport_size() != corehost::interop::cell_extent{4, 2} ||
+        info_state.colors.indexed[1] != 0x00665544 || info_state.colors.indexed[4] != 0x00112233)
     {
         std::fprintf(stderr, "set screen buffer info failed\n");
+        return EXIT_FAILURE;
+    }
+
+    corehost::coreio::io_msg info_get_message{};
+    info_get_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SCREENBUFFERINFO_MSG);
+    info_get_message.descriptor.OutputSize = sizeof(info_get_message.body);
+    auto *info_get_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(info_get_message.body);
+    info_get_header->ApiNumber = ConsolepGetScreenBufferInfo;
+    info_api.handle(info_get_message);
+    if (info_get_message.complete.IoStatus.Status != 0 ||
+        info_get_message.complete.IoStatus.Information != sizeof(CONSOLE_SCREENBUFFERINFO_MSG))
+    {
+        std::fprintf(stderr, "get screen buffer info after set failed\n");
+        return EXIT_FAILURE;
+    }
+    const auto *info_get =
+        reinterpret_cast<const CONSOLE_SCREENBUFFERINFO_MSG *>(info_get_message.body + sizeof(CONSOLE_MSG_HEADER));
+    if (info_get->ColorTable[1] != 0x00332211 || info_get->ColorTable[4] != 0x00445566)
+    {
+        std::fprintf(stderr, "screen buffer palette round-trip failed\n");
         return EXIT_FAILURE;
     }
 

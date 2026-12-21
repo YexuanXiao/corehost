@@ -51,6 +51,13 @@ inline void refresh_cooked_echo(const consoleinput::line_editor &editor, char16_
     }
     cursor = std::min(editor.cursor(), units);
 }
+
+// COLORREF uses 0x00BBGGRR while console_state stores terminal colors as
+// 0x00RRGGBB. Swapping the red and blue channels converts either direction.
+constexpr std::uint32_t swap_red_blue(std::uint32_t color) noexcept
+{
+    return ((color & 0x000000FFu) << 16) | (color & 0x0000FF00u) | ((color & 0x00FF0000u) >> 16);
+}
 } // namespace detail
 
 // API numbers are level-tagged in their high byte. Keep the per-level
@@ -1355,7 +1362,8 @@ class console_api
         const auto color_count = state_.colors.indexed.size();
         for (std::size_t i = 0; i < color_count; ++i)
         {
-            state_.set_terminal_palette_entry(i, request->ColorTable[i]);
+            const auto ansi_index = screen::legacy_ansi_index(static_cast<std::uint16_t>(i));
+            state_.set_terminal_palette_entry(ansi_index, detail::swap_red_blue(request->ColorTable[i]));
         }
         const auto origin = buffer_.viewport_origin();
         const auto window = interop::from_console_size(
@@ -2751,7 +2759,8 @@ class console_api
         const auto color_count = state_.colors.indexed.size();
         for (std::size_t i = 0; i < color_count; ++i)
         {
-            info->ColorTable[i] = state_.colors.indexed[i];
+            const auto ansi_index = screen::legacy_ansi_index(static_cast<std::uint16_t>(i));
+            info->ColorTable[i] = detail::swap_red_blue(state_.colors.indexed[ansi_index]);
         }
 
         coreio::prepare_completion<CONSOLE_SCREENBUFFERINFO_MSG>(message, 0);
