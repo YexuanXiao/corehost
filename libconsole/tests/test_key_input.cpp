@@ -151,9 +151,14 @@ int main()
     check(state, key_input_event{.virtual_key = VK_NUMPAD0}, u"\x1b[57399u", "Kitty Numpad0");
     check(state, key_input_event{.virtual_key = VK_NUMPAD0, .control_state = NUMLOCK_ON}, u"\x1b[57399;129u",
           "Kitty NumLock+Numpad0");
+    check(state, key_input_event{.virtual_key = VK_SUBTRACT, .character = u'-', .control_state = LEFT_ALT_PRESSED},
+          u"\x1b[57412;3u", "Kitty Alt+Subtract");
+    check(state, key_input_event{.virtual_key = VK_NUMPAD0, .character = u'0', .control_state = LEFT_CTRL_PRESSED},
+          u"\x1b[57399;5u", "Kitty Ctrl+Numpad0 text");
     check_unhandled(state, key_input_event{.virtual_key = VK_NUMPAD0, .character = u'0'}, "Kitty Numpad0 text");
     check_unhandled(state, key_input_event{.virtual_key = VK_NUMPAD0, .character = u'0', .control_state = NUMLOCK_ON},
                     "Kitty NumLock+Numpad0 text");
+    check_unhandled(state, key_input_event{.virtual_key = VK_SUBTRACT, .character = u'-'}, "Kitty Subtract text");
     check(state, key_input_event{.virtual_key = VK_TAB, .control_state = SHIFT_PRESSED}, u"\x1b[9;2u",
           "Kitty Shift+Tab");
     check(state, key_input_event{.virtual_key = VK_RETURN, .control_state = LEFT_CTRL_PRESSED}, u"\x1b[13;5u",

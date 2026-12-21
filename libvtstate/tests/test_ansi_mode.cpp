@@ -76,6 +76,7 @@ int main()
     check(insert_buffer.at(0, 0).primary() == u'X' && insert_buffer.at(1, 0).primary() == u'A' &&
               insert_buffer.at(2, 0).primary() == u'B' && insert_buffer.at(3, 0).primary() == u'C',
           "insert mode shifts ASCII text");
+    check(insert_buffer.used_columns(0) == 4, "insert mode extends ASCII used extent");
 
     insert_result = parse(u"\x1b[1;1H");
     check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),
@@ -86,6 +87,7 @@ int main()
     check(insert_buffer.at(0, 0).primary() == u'\u4E2D' && insert_buffer.at(1, 0).is_continuation() &&
               insert_buffer.at(2, 0).primary() == u'X' && insert_buffer.at(3, 0).primary() == u'A',
           "insert mode shifts wide text");
+    check(insert_buffer.used_columns(0) == 6, "insert mode extends wide used extent");
 
     insert_result = parse(u"\x1b[4l");
     check(corehost::vtstate::apply(insert_result.id, insert_result.message, insert_buffer, insert_state, applier),

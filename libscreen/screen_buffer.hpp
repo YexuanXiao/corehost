@@ -1286,6 +1286,8 @@ inline void screen_buffer::insert_text_columns(std::size_t x, std::size_t y, std
         return;
     }
 
+    auto &target = active_page();
+    const auto used = static_cast<std::size_t>(target.row(y).used_columns);
     const auto remaining = right - x;
     const auto shift = std::min(count, remaining);
     const auto copy_width = remaining - shift;
@@ -1294,6 +1296,7 @@ inline void screen_buffer::insert_text_columns(std::size_t x, std::size_t y, std
         copy_rect(interop::make_cell_rect(x, y, copy_width, 1), interop::cell_rect{}, false,
                   coord{static_cast<std::int32_t>(x + shift), static_cast<std::int32_t>(y)});
     }
+    target.mark_used(y, std::min(used + shift, right));
 }
 
 inline screen_buffer::text_write_result screen_buffer::write_text_row_ascii(std::u16string_view text, cell_style style,

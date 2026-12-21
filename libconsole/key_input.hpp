@@ -372,6 +372,13 @@ inline void append_legacy_cursor_key(utility::raw_u16string &output, char16_t fi
     }
 }
 
+[[nodiscard]] inline bool kitty_text_disambiguation(const key_input_event &key) noexcept
+{
+    const bool alt = key_alt(key.control_state);
+    const bool control = key_control(key.control_state);
+    return (alt || control) && !(alt && control && key.character > 0x1F && key.character != 0x7F);
+}
+
 [[nodiscard]] inline bool kitty_disambiguate_key(const key_input_event &key, utility::raw_u16string &output)
 {
     const auto vk = key.virtual_key;
@@ -433,9 +440,9 @@ inline void append_legacy_cursor_key(utility::raw_u16string &output, char16_t fi
     }
     if (numpad != 0)
     {
-        // Text-producing keypad keys belong to the normal text path; only
-        // keypad events without a printable character use Kitty encoding.
-        if (key_text_character(key.character))
+        // Text-producing keypad keys use the normal text path unless a
+        // disambiguating modifier requires CSI u output.
+        if (key_text_character(key.character) && !kitty_text_disambiguation(key))
         {
             return false;
         }
@@ -444,8 +451,7 @@ inline void append_legacy_cursor_key(utility::raw_u16string &output, char16_t fi
     }
 
     unsigned codepoint = 0;
-    if (kitty_text_key(key, codepoint) && (alt || control) &&
-        !(alt && control && key.character > 0x1F && key.character != 0x7F))
+    if (kitty_text_key(key, codepoint) && kitty_text_disambiguation(key))
     {
         append_kitty_key(output, codepoint, kitty_modifiers(key, false));
         return true;
