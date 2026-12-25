@@ -73,8 +73,8 @@ class console_arguments
         while (!parser.done())
         {
             // 保存当前剩余原始命令行，用于客户命令
-            const std::u16string_view remaining = parser.remain();
-            const std::u16string_view token = parser.next(); // 解析当前 token
+            const auto remaining = parser.remain();
+            const auto token = parser.next(); // 解析当前 token
 
             // 传统句柄值，该值由ConDrv设置
             if (token.starts_with(handle_prefix))
@@ -91,7 +91,7 @@ class console_arguments
                 if (_server_handle != 0)
                     throw parse_error::duplicate_server_handle;
 
-                std::u16string_view value;
+                win32::u16cstring_view value;
                 if (parser.done())
                     throw parse_error::missing_server_value;
                 value = parser.next();
@@ -118,7 +118,8 @@ class console_arguments
             {
                 if (parser.done())
                     throw parse_error::missing_starting_directory_value;
-                _starting_directory = parser.next();
+                const auto value = parser.next();
+                _starting_directory.assign(value.data(), value.size());
                 continue;
             }
 
@@ -231,7 +232,7 @@ class console_arguments
                 }
                 else
                 {
-                    _client_command_line = win32::u16cstring_view{remainder.data(), remainder.size()};
+                    _client_command_line = remainder;
                 }
                 return;
             }
@@ -243,7 +244,7 @@ class console_arguments
             }
             else
             {
-                _client_command_line = win32::u16cstring_view{remaining.data(), remaining.size()};
+                _client_command_line = remaining;
             }
             return;
         }
@@ -290,7 +291,7 @@ class console_arguments
     {
         return win32::u16cstring_view{_starting_directory.data(), _starting_directory.size()};
     }
-    [[nodiscard]] const std::u16string_view original_command_line() const noexcept
+    [[nodiscard]] const win32::u16cstring_view original_command_line() const noexcept
     {
         return _original_command_line;
     }
@@ -350,7 +351,7 @@ class console_arguments
 
     win32::u16cstring_view _client_command_line;
     std::u16string _starting_directory;
-    std::u16string_view _original_command_line;
+    win32::u16cstring_view _original_command_line;
 
     corehost::config::text_measurement _text_measurement{};
 

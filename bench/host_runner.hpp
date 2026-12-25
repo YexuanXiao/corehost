@@ -12,6 +12,7 @@
 #include "private_mode_matrix_worker.hpp"
 #include "sgr_sequence_matrix_worker.hpp"
 #include "powershell_type_input.hpp"
+#include "win32/process_information.hpp"
 #include "win32/wait.hpp"
 
 #include <array>
@@ -176,15 +177,15 @@ inline void copy_host_tree(const std::filesystem::path &host_path, const std::fi
     startup.hStdOutput = write_pipe.get();
     startup.hStdError = write_pipe.get();
 
-    PROCESS_INFORMATION pi{};
+    win32::process_information pi{};
     if (!::CreateProcessW(nullptr, reinterpret_cast<wchar_t *>(command.data()), nullptr, nullptr, TRUE,
-                          CREATE_UNICODE_ENVIRONMENT, nullptr, worker_dir.c_str(), &startup, &pi))
+                          CREATE_UNICODE_ENVIRONMENT, nullptr, worker_dir.c_str(), &startup,
+                          reinterpret_cast<PPROCESS_INFORMATION>(&pi)))
     {
         print_and_abort("CreateProcessW(worker) failed: %lu\n", ::GetLastError());
     }
 
-    win32::handle process{pi.hProcess};
-    ::CloseHandle(pi.hThread);
+    win32::handle process{std::move(pi.h_process)};
     write_pipe.clear();
 
     std::string output;

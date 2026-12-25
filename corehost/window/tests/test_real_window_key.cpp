@@ -1,9 +1,12 @@
 #include "real_window_source.hpp"
+#include "win32/srwlock.hpp"
 
 #include <Windows.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
+#include <shared_mutex>
 #include <vector>
 
 namespace
@@ -11,6 +14,7 @@ namespace
 
 struct key_probe
 {
+    win32::srwlock lock;
     std::vector<corehost::window::window_input_event> events;
 
     bool on_window_input(const corehost::window::window_input_event &event)
@@ -18,6 +22,7 @@ struct key_probe
         if (event.type == corehost::window::window_input_event::kind::key ||
             event.type == corehost::window::window_input_event::kind::text)
         {
+            std::unique_lock<win32::srwlock> guard{lock};
             events.push_back(event);
         }
         return false;
@@ -30,15 +35,18 @@ bool wait_key_event(key_probe &probe, corehost::window::window_input_event &even
 {
     for (int i = 0; i < 100; ++i)
     {
-        while (scanned < probe.events.size())
         {
-            const auto &candidate = probe.events[scanned++];
-            if ((candidate.type == corehost::window::window_input_event::kind::text) == text &&
-                candidate.key_down == key_down && candidate.repeat_count == repeat_count &&
-                candidate.key_repeat == key_repeat)
+            std::shared_lock<win32::srwlock> guard{probe.lock};
+            while (scanned < probe.events.size())
             {
-                event = candidate;
-                return true;
+                const auto &candidate = probe.events[scanned++];
+                if ((candidate.type == corehost::window::window_input_event::kind::text) == text &&
+                    candidate.key_down == key_down && candidate.repeat_count == repeat_count &&
+                    candidate.key_repeat == key_repeat)
+                {
+                    event = candidate;
+                    return true;
+                }
             }
         }
         ::Sleep(5);

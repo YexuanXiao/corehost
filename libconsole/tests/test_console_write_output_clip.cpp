@@ -103,7 +103,7 @@ int main()
         check(f.status == 0, "out-of-bounds write must succeed with an empty region");
         check(f.returned.Left == 0 && f.returned.Top == 0 && f.returned.Right == 0 && f.returned.Bottom == 0,
               "out-of-bounds write must clear the region");
-        check(f.buffer.at(0, 0).primary() == u' ', "out-of-bounds write must not touch the buffer");
+        check(f.buffer.at(0, 0).text_unit() == u' ', "out-of-bounds write must not touch the buffer");
     }
 
     if (failures != 0)

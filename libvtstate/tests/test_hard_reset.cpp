@@ -68,7 +68,7 @@ int main()
 
     check(!buffer.alternate_active(), "alternate buffer must be left");
     check(buffer.history_size() == 0, "history must be released");
-    check(buffer.at(0, 0).primary() == u' ', "screen must be cleared");
+    check(buffer.at(0, 0).text_unit() == u' ', "screen must be cleared");
     check(buffer.cursor_x() == 0 && buffer.cursor_y() == 0, "cursor must be homed");
 
     check(!state.insert_mode, "insert mode must be reset");

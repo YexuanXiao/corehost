@@ -1,6 +1,7 @@
 #pragma once
 
 #include "libinterop/render_geometry.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -27,13 +28,7 @@ class renderer_content_window
         assert(row_height > 0.0);
         visible_rows_ = visible_rows;
         row_height_ = row_height;
-        const auto minimum_rows = static_cast<interop::row_count>(visible_rows + 2);
-        max_rows_ = std::max<interop::row_count>(max_rows, minimum_rows);
-        const auto preferred = visible_rows <= (std::numeric_limits<interop::row_count>::max() - 1) / 3
-                                   ? static_cast<interop::row_count>(visible_rows * 3 + 1)
-                                   : std::numeric_limits<interop::row_count>::max();
-        window_rows_ = std::clamp<interop::row_count>(preferred, minimum_rows, max_rows_);
-        margin_rows_ = static_cast<interop::row_count>((window_rows_ - visible_rows_) / 2);
+        window_rows_ = interop::scroll_window_rows(visible_rows, max_rows);
         window_top_ = 0;
         slot_shift_ = 0;
         total_rows_ = visible_rows_;
@@ -43,20 +38,17 @@ class renderer_content_window
 
     // Computes the retained-row budget from client width, visible rows and row
     // height, then configures the ring. Capacity decisions stay in this class.
-    void update_on_layout(interop::row_count visible_rows, double client_width, double row_height)
+    void update_on_layout(interop::row_count visible_rows, double client_width, double row_height,
+                          bool scroll_window_active)
     {
         assert(visible_rows != 0);
         assert(visible_rows <= std::numeric_limits<interop::row_count>::max() - 2);
         assert(row_height > 0.0);
         const auto row_height_metric = std::max(1.0, row_height);
-        const auto bytes_per_row = client_width * 4.0 * 3.0 * row_height_metric;
-        const auto minimum_rows = static_cast<double>(visible_rows) + 2.0;
-        const auto maximum_rows = static_cast<double>(std::numeric_limits<interop::row_count>::max());
-        const auto budget_rows = static_cast<interop::row_count>(
-            std::clamp((64.0 * 1024.0 * 1024.0) / bytes_per_row, minimum_rows, maximum_rows));
-        const auto texture_rows =
-            static_cast<interop::row_count>(std::clamp(16000.0 / row_height_metric, minimum_rows, maximum_rows));
-        configure(visible_rows, std::min<interop::row_count>(budget_rows, texture_rows), row_height_metric);
+        const auto max_rows = scroll_window_active
+                                  ? interop::scroll_window_max_rows(visible_rows, client_width, row_height)
+                                  : interop::scroll_window_minimum_rows(visible_rows);
+        configure(visible_rows, max_rows, row_height_metric);
     }
 
     void set_total_rows(interop::virtual_row_count total_rows) noexcept
@@ -111,14 +103,10 @@ class renderer_content_window
     {
         slot_shift_ = 0;
     }
-    [[nodiscard]] interop::row_count margin_rows() const noexcept
-    {
-        return margin_rows_;
-    }
     [[nodiscard]] interop::row_count safe_slide_chunk(interop::row_count cap) const noexcept
     {
-        const auto trailing_margin =
-            window_rows_ > visible_rows_ + margin_rows_ ? window_rows_ - visible_rows_ - margin_rows_ : 0;
+        const auto margin = margin_rows();
+        const auto trailing_margin = window_rows_ > visible_rows_ + margin ? window_rows_ - visible_rows_ - margin : 0;
         const auto safe = std::max<interop::row_count>(1, trailing_margin / 2);
         return std::min(cap, safe);
     }
@@ -153,18 +141,8 @@ class renderer_content_window
         view_top_ = view_top;
         offset_px_ = static_cast<std::int32_t>(
             std::ceil((view_top - static_cast<interop::scroll_render>(window_top_)) * row_height_));
-        covered_ = is_covered(view_top);
-        needs_rebase_ = !covered_;
     }
 
-    [[nodiscard]] bool covered() const noexcept
-    {
-        return covered_;
-    }
-    [[nodiscard]] bool needs_rebase() const noexcept
-    {
-        return needs_rebase_;
-    }
     [[nodiscard]] std::int32_t offset_px() const noexcept
     {
         return offset_px_;
@@ -179,12 +157,13 @@ class renderer_content_window
     bool rebase(interop::scroll_render view_top) noexcept
     {
         const auto first = row_for_view_top(view_top);
-        const auto candidate = first > margin_rows_ ? first - margin_rows_ : 0;
+        auto candidate = first > margin_rows() ? first - margin_rows() : 0;
+        candidate = std::max(candidate, required_window_top(view_top));
         const auto clamp_top = std::min(candidate, max_window_top());
         const bool changed = clamp_top != window_top_;
         window_top_ = clamp_top;
         locate(view_top);
-        assert(covered_);
+        assert(is_covered(view_top));
         return changed;
     }
 
@@ -195,17 +174,20 @@ class renderer_content_window
     [[nodiscard]] std::ptrdiff_t slide(interop::scroll_render view_top, interop::row_count alignment = 1) noexcept
     {
         const auto first = row_for_view_top(view_top);
-        auto desired = std::min(first > margin_rows_ ? first - margin_rows_ : 0, max_window_top());
         const auto maximum = max_window_top();
+        auto desired = std::min(first > margin_rows() ? first - margin_rows() : 0, maximum);
         if (alignment > 1 && desired < maximum)
         {
             desired = (desired / alignment) * alignment;
         }
+        const auto required = required_window_top(view_top);
+        assert(required <= maximum);
+        desired = std::max(desired, required);
+        desired = std::min(desired, maximum);
         const auto delta = static_cast<std::ptrdiff_t>(desired) - static_cast<std::ptrdiff_t>(window_top_);
         window_top_ = desired;
         locate(view_top);
-        needs_rebase_ = false;
-        assert(covered_);
+        assert(is_covered(view_top));
         return delta;
     }
 
@@ -217,10 +199,11 @@ class renderer_content_window
         total_rows_ = total_rows;
         slot_shift_ = 0;
         const auto first = row_for_view_top(view_top);
-        const auto candidate = first > margin_rows_ ? first - margin_rows_ : 0;
+        auto candidate = first > margin_rows() ? first - margin_rows() : 0;
+        candidate = std::max(candidate, required_window_top(view_top));
         window_top_ = std::min(candidate, max_window_top());
         locate(view_top);
-        assert(covered_);
+        assert(is_covered(view_top));
     }
 
     [[nodiscard]] bool is_covered(interop::scroll_render view_top) const noexcept
@@ -243,17 +226,28 @@ class renderer_content_window
     }
 
   private:
+    [[nodiscard]] interop::row_count margin_rows() const noexcept
+    {
+        assert(window_rows_ >= visible_rows_);
+        return static_cast<interop::row_count>((window_rows_ - visible_rows_) / 2);
+    }
+
+    [[nodiscard]] interop::virtual_row_index required_window_top(interop::scroll_render view_top) const noexcept
+    {
+        assert(window_rows_ != 0);
+        assert(visible_rows_ != 0);
+        const auto last = std::ceil(view_top + static_cast<interop::scroll_render>(visible_rows_));
+        const auto required = last + 1.0 - static_cast<interop::scroll_render>(window_rows_);
+        return required > 0.0 ? static_cast<interop::virtual_row_index>(required) : interop::virtual_row_index{0};
+    }
+
     interop::row_count visible_rows_{};
     interop::row_count window_rows_{};
     interop::virtual_row_index window_top_{};
     interop::row_count slot_shift_{};
-    interop::row_count margin_rows_{};
-    interop::row_count max_rows_{};
     interop::virtual_row_count total_rows_{};
     interop::scroll_render row_height_{1.0};
     interop::scroll_render view_top_{};
     std::int32_t offset_px_{};
-    bool covered_{};
-    bool needs_rebase_{};
 };
 } // namespace corehost::window

@@ -121,7 +121,7 @@ void test_char_info_and_attrs()
     check(buffer.attr_at(coord{1, 0}) == 0x5A, "fill chars preserves attrs");
 
     buffer.scroll_region_down(corehost::interop::make_cell_rect(0, 0, 10, 2), 1, cell_style{});
-    check(buffer.at(0, 0).primary() == u' ', "scroll down blank top");
+    check(buffer.at(0, 0).text_unit() == u' ', "scroll down blank top");
 
     const std::vector<std::uint16_t> attrs{0x11, 0x22};
     check(buffer.write_attrs(coord{0, 1}, attrs) == 2, "write attrs");
@@ -170,6 +170,11 @@ void test_text_writer()
     check(buffer.cursor_position() == coord{2, 0}, "text writer cursor");
     buffer.line_text_into(0, read_text);
     check(read_text.starts_with(u"AB"), "text writer text");
+    check(read_text.size() == 10 && read_text.find(u'\0') == std::u16string::npos,
+          "text writer blank cells use display spaces");
+    buffer.glyph_at_into(4, 0, read_text);
+    check(read_text == u" ", "blank glyph reads as space");
+    check(buffer.codepoint_at(4, 0) == u' ', "blank codepoint reads as space");
 
     buffer.set_cursor_position(0, 1);
     const auto wide_result = buffer.write_text_row_for(config::text_measurement::console, false, u"\u4E2D", {}, style1);
@@ -205,6 +210,14 @@ void test_text_writer()
     check(read_text == u"e\u0301", "glyph cluster data");
     check(glyph_width<config::text_measurement::console>(u"e\u0301") == 1, "cluster width");
 
+    screen_buffer glyph_buffer{corehost::interop::cell_extent{4, 2}};
+    check(glyph_buffer.write_glyph(coord{0, 0}, u'X', 1, style1), "write scalar glyph");
+    check(glyph_buffer.at(0, 0).is_scalar() && glyph_buffer.at(0, 0).primary() == u'X',
+          "scalar glyph writes a scalar cell");
+    check(glyph_buffer.write_glyph(coord{1, 0}, u"A", 1, style1), "write single-unit cluster");
+    check(glyph_buffer.at(1, 0).has_cluster() && glyph_buffer.at(1, 0).primary() == u'\uFFFD',
+          "text overload always writes a cluster");
+
     screen_buffer grapheme_buffer{corehost::interop::cell_extent{10, 2}};
     grapheme_buffer.set_cursor_position(0, 0);
     const auto grapheme_result =
@@ -237,6 +250,14 @@ void test_text_writer()
         ++clusters;
         cluster_widths += cluster.width;
         check(!cluster.text.empty(), "grapheme iterator span");
+        if (cluster.text.size() == 1)
+        {
+            check(cluster.has_primary() && cluster.primary() == cluster.text[0], "grapheme scalar primary");
+        }
+        else
+        {
+            check(!cluster.has_primary(), "grapheme cluster has no primary");
+        }
     }
     check(clusters == 2 && cluster_widths == 2, "grapheme iterator output");
 
@@ -376,7 +397,7 @@ void test_alt_history()
     check(buffer.history_flags(0) == line_flag_ops::raw(line_flag::prompt_end), "history flags");
 }
 
-void test_alt_resize_clears()
+void test_alt_resize_crops()
 {
     using namespace corehost::screen;
     using namespace corehost;
@@ -384,14 +405,101 @@ void test_alt_resize_clears()
     screen_buffer buffer{corehost::interop::cell_extent{4, 2}};
     buffer.set_alternate(true);
     (void)buffer.write_scalar(0, 0, u'A', style0);
+    (void)buffer.write_scalar(1, 0, u'B', style0);
+    (void)buffer.write_scalar(0, 1, u'C', style0);
+    (void)buffer.write_scalar(1, 1, u'D', style0);
+    buffer.set_cursor_position(1, 1);
     buffer.resize(corehost::interop::to_cell_extent(6, 4));
     check(buffer.alternate_active(), "resize keeps alternate active");
-    check(buffer.at(0, 0).is_blank(), "resize clears active alternate");
     check(buffer.width() == 6 && buffer.height() == 4, "resize alt dimensions");
+    check(buffer.at(0, 2).primary() == u'A' && buffer.at(1, 2).primary() == u'B',
+          "alt height growth adds blank rows at top");
+    check(buffer.at(0, 3).primary() == u'C' && buffer.at(1, 3).primary() == u'D',
+          "alt height growth keeps content bottom-anchored");
+    check(buffer.at(0, 0).is_blank() && buffer.at(2, 2).is_blank(), "alt width growth adds blank columns at right");
+    check(buffer.cursor_x() == 1 && buffer.cursor_y() == 3, "alt cursor follows bottom-left resize");
+
+    buffer.resize(corehost::interop::to_cell_extent(2, 2));
+    check(buffer.at(0, 0).primary() == u'A' && buffer.at(1, 0).primary() == u'B',
+          "alt height shrink keeps bottom rows");
+    check(buffer.at(0, 1).primary() == u'C' && buffer.at(1, 1).primary() == u'D',
+          "alt width shrink keeps left columns");
+    check(buffer.width() == 2 && buffer.height() == 2, "alt shrink dimensions");
+    check(buffer.cursor_x() == 1 && buffer.cursor_y() == 1, "alt cursor follows bottom-left shrink");
+    buffer.resize(corehost::interop::to_cell_extent(4, 3));
+    check(buffer.at(0, 1).primary() == u'A' && buffer.at(1, 1).primary() == u'B',
+          "alt re-growth shifts content down again");
+    check(buffer.at(0, 2).primary() == u'C' && buffer.at(1, 2).primary() == u'D', "alt re-growth keeps bottom rows");
+    check(buffer.at(0, 0).is_blank() && buffer.at(2, 1).is_blank(), "alt re-growth pads top and right");
 
     buffer.set_alternate(false);
+    check(buffer.width() == 4 && buffer.height() == 3, "deferred main resize applies on switch-back");
     buffer.set_alternate(true);
     check(buffer.at(0, 0).is_blank(), "re-enter starts blank");
+
+    buffer.set_alternate(false);
+    check(buffer.history_lock_top() == 0, "switch to main resets F");
+    buffer.set_history_lock_top(1);
+    buffer.set_alternate(true);
+    buffer.set_alternate(false);
+    check(buffer.history_lock_top() == 0, "every switch to main resets F");
+}
+
+void test_alt_resize_defers_main()
+{
+    using namespace corehost::screen;
+    using namespace corehost;
+
+    screen_buffer buffer{corehost::interop::to_cell_extent(4, 4), 10};
+    for (std::size_t y = 0; y < 4; ++y)
+    {
+        (void)buffer.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style0);
+    }
+    buffer.resize(corehost::interop::to_cell_extent(4, 2), style0);
+    check(buffer.history_size() == 2, "deferred setup has history");
+    buffer.set_history_lock_top(1);
+    buffer.set_alternate(true);
+    buffer.resize_with_visible_history(corehost::interop::to_cell_extent(6, 2), style0,
+                                       corehost::interop::row_window{0, 2});
+    check(buffer.alternate_active() && buffer.width() == 6 && buffer.height() == 2,
+          "alternate resize applies immediately");
+    check(buffer.history_size() == 2, "alternate resize defers main history");
+    buffer.set_alternate(false);
+    check(buffer.history_size() == 2 && buffer.history_row_stale(0) && buffer.history_row_stale(1),
+          "switch-back keeps hidden history stale");
+    check(buffer.history_lock_top() == 0, "switch-back resets F");
+    check(buffer.at(0, 0).primary() == u'C' && buffer.at(0, 1).primary() == u'D', "switch-back shows resized M");
+}
+
+void test_alt_history_repair_preserves_alt()
+{
+    using namespace corehost::screen;
+    using namespace corehost;
+
+    screen_buffer buffer{corehost::interop::to_cell_extent(4, 4), 10};
+    for (std::size_t y = 0; y < 4; ++y)
+    {
+        (void)buffer.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style0);
+    }
+    buffer.resize(corehost::interop::to_cell_extent(4, 2), style0);
+    buffer.resize_with_visible_history(corehost::interop::to_cell_extent(6, 2), style0,
+                                       corehost::interop::row_window{2, 2});
+    check(buffer.history_row_stale(0) && buffer.history_row_stale(1), "main setup leaves hidden history stale");
+    buffer.set_history_lock_top(1);
+    buffer.set_alternate(true);
+    buffer.set_cursor_position(1, 1);
+    buffer.resize(corehost::interop::to_cell_extent(8, 2), style0);
+    buffer.ensure_history_layout();
+    check(buffer.alternate_active() && buffer.width() == 8 && buffer.height() == 2,
+          "history repair does not replace the visible alternate page");
+    check(!buffer.history_row_stale(0) && !buffer.history_row_stale(1),
+          "history repair uses main geometry while alternate is visible");
+    check(buffer.cursor_x() == 1 && buffer.cursor_y() == 1, "history repair preserves the alternate cursor");
+    check(buffer.history_lock_top() == 1, "history repair preserves F when H count is unchanged");
+    buffer.set_alternate(false);
+    check(buffer.history_lock_top() == 0, "switch-back resets F after deferred resize");
+    check(buffer.history_row_stale(0) && buffer.history_row_stale(1),
+          "pending main resize remains observable on switch-back");
 }
 
 void test_scroll_region_preserves_cell_style()
@@ -448,6 +556,43 @@ void test_wrap_flags()
     check(buffer.has_flag(1, line_flag::wrapped), "writer marks continuation row");
 }
 
+void test_wide_pair_repair_ranges()
+{
+    using namespace corehost::screen;
+    using namespace corehost;
+
+    screen_buffer buffer{corehost::interop::cell_extent{4, 1}};
+    (void)buffer.write_scalar(0, 0, u'\u4E2D', style0, cell_width::wide);
+    buffer.fill_rect(corehost::interop::make_cell_rect(1, 0, 1, 1), cell::blank(style0));
+    check(buffer.at(0, 0).is_blank(), "fill_rect clears wide head when tail is erased");
+    check(buffer.at(1, 0).is_blank(), "fill_rect erases wide tail");
+
+    (void)buffer.write_scalar(0, 0, u'\u4E2D', style0, cell_width::wide);
+    buffer.fill_chars(corehost::interop::make_cell_rect(1, 0, 1, 1), u'X');
+    check(buffer.at(0, 0).is_blank(), "fill_chars clears wide head when tail is replaced");
+    check(buffer.at(1, 0).primary() == u'X', "fill_chars replaces wide tail");
+
+    (void)buffer.write_scalar(0, 0, u'\u4E2D', style0, cell_width::wide);
+    check(buffer.write_ascii(0, 0, u"AB", style0, no_cell_hyperlink) == 2, "write_ascii accepts a clipped run");
+    check(buffer.at(0, 0).primary() == u'A' && buffer.at(1, 0).primary() == u'B', "write_ascii overwrites a wide pair");
+}
+
+void test_clear_resets_row_storage()
+{
+    using namespace corehost::screen;
+    using namespace corehost;
+
+    screen_buffer buffer{corehost::interop::cell_extent{4, 1}};
+    const std::vector<char16_t> cluster{0xD83D, 0xDE00};
+    check(buffer.write_cluster(0, 0, cluster, style0), "clear setup cluster");
+    check(buffer.used_columns(0) != 0, "clear setup marks used columns");
+    check(buffer.row_graphemes(0).size() != 0, "clear setup stores grapheme");
+    buffer.clear(style0);
+    check(buffer.at(0, 0).is_blank(), "clear leaves blank cells");
+    check(buffer.used_columns(0) == 0, "clear resets used columns");
+    check(buffer.row_graphemes(0).size() == 0, "clear drops row graphemes");
+}
+
 int main()
 {
     test_interop_abi();
@@ -458,10 +603,14 @@ int main()
     test_copy_scroll();
     test_console_selection();
     test_alt_history();
-    test_alt_resize_clears();
+    test_alt_resize_crops();
+    test_alt_resize_defers_main();
+    test_alt_history_repair_preserves_alt();
     test_scroll_region_preserves_cell_style();
     test_resize_trims_trailing_spaces();
     test_wrap_flags();
+    test_wide_pair_repair_ranges();
+    test_clear_resets_row_storage();
 
     if (failures != 0)
     {

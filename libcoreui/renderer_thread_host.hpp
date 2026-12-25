@@ -4,7 +4,6 @@
 #include "win32/thread.hpp"
 #include "common/win32/composition_clock.hpp"
 #include "common/win32/wait.hpp"
-#include "common/utility/log.hpp"
 #include "libinterop/render_geometry.hpp"
 
 #include <Windows.h>
@@ -48,11 +47,6 @@ class renderer_thread_host
     void notify_grid() noexcept
     {
         grid_event_.set();
-    }
-
-    [[nodiscard]] win32::event_view grid_view() noexcept
-    {
-        return grid_event_.view();
     }
 
     [[nodiscard]] win32::event_view stop_event() noexcept
@@ -108,18 +102,6 @@ class renderer_thread_host
             damage_pending = win32::wait_one(damage_event, 0).signaled();
         }
         return wait.abandoned() || (wait.signaled() && wait.index == 0);
-    }
-
-    [[nodiscard]] bool wait_for_refresh() noexcept
-    {
-        constexpr interop::wait_handle_count refresh_handles = 1;
-        const auto result = win32::wait_for_compositor_clock(stop_event(), INFINITE);
-        if (win32::compositor_tick(result, refresh_handles))
-        {
-            LOG2("refresh aligned");
-            return false;
-        }
-        return result.abandoned() || (result.signaled() && result.index == 0);
     }
 
   private:

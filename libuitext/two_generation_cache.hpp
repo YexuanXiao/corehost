@@ -99,20 +99,9 @@ class two_generation_cache
         return capacity_;
     }
 
-    [[nodiscard]] std::size_t size() const noexcept
-    {
-        return current_.size() + previous_.size();
-    }
-
     [[nodiscard]] std::uint64_t generation() const noexcept
     {
         return generation_;
-    }
-
-    void clear() noexcept
-    {
-        current_.clear();
-        previous_.clear();
     }
 
     // Drops map contents without returning regions to the atlas. Used when the

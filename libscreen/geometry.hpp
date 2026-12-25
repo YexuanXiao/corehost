@@ -111,9 +111,9 @@ class viewport
         return set_rect(interop::cell_rect{bounds_.x, bounds_.y, requested.columns, requested.rows}, buffer_size);
     }
 
-    [[nodiscard]] bool clamp_to_buffer(interop::cell_extent buffer_size) noexcept
+    void clamp_to_buffer(interop::cell_extent buffer_size) noexcept
     {
-        return set_rect(bounds_, buffer_size);
+        set_rect(bounds_, buffer_size);
     }
 
     [[nodiscard]] bool snap_to_cursor(coord cursor, interop::cell_extent buffer_size) noexcept

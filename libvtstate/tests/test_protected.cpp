@@ -59,10 +59,12 @@ int main()
     apply(u"\x1b[?2K");
     check(protected_at(0) && protected_at(1) && buffer.at(0, 0).primary() == u'A' && buffer.at(1, 0).primary() == u'B',
           "DECSEL keeps protected cells");
-    check(buffer.at(2, 0).primary() == u' ' && buffer.at(3, 0).primary() == u' ', "DECSEL erases unprotected cells");
+    check(buffer.at(2, 0).text_unit() == u' ' && buffer.at(3, 0).text_unit() == u' ',
+          "DECSEL erases unprotected cells");
 
     apply(u"\x1b[2K");
-    check(buffer.at(0, 0).primary() == u' ' && buffer.at(1, 0).primary() == u' ', "normal EL erases protected cells");
+    check(buffer.at(0, 0).text_unit() == u' ' && buffer.at(1, 0).text_unit() == u' ',
+          "normal EL erases protected cells");
 
     if (failures != 0)
     {

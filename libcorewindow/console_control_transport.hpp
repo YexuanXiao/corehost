@@ -1,7 +1,6 @@
 #pragma once
 
 #include "libcoreio/console_ctrl.hpp"
-#include "libcoreio/process_registry.hpp"
 #include "utility/log.hpp"
 #include "win32/handle.hpp"
 
@@ -9,6 +8,8 @@
 
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <utility>
 
 namespace corehost::window
@@ -19,10 +20,12 @@ namespace corehost::window
 class local_console_control
 {
   public:
-    void deliver(const coreio::process_registry &processes, DWORD event, HWND window) const noexcept
+    // The span is read under the console lock or copied into a snapshot taken
+    // under it; this call may block in user32!ConsoleControl.
+    void deliver(std::span<const std::int32_t> processes, DWORD event, HWND window) const noexcept
     {
         coreio::ctrl_delivery delivery;
-        delivery.deliver_to_all(processes, event, window);
+        delivery.deliver_to_processes(processes, event, window);
     }
 };
 
@@ -38,12 +41,14 @@ class handoff_console_control
         assert(signal_.valid());
     }
 
-    void deliver(const coreio::process_registry &processes, DWORD event, HWND) const noexcept
+    // The span is read under the console lock or copied into a snapshot taken
+    // under it; callers that must avoid blocking pass a snapshot.
+    void deliver(std::span<const std::int32_t> processes, DWORD event, HWND) const noexcept
     {
         // ConsoleEndTask is addressed per client process, so each process needs
         // its own CONSOLEENDTASKDATA packet. One WriteFile per complete message
         // also keeps the HostSignals stream framing explicit.
-        for (const auto process : processes.processes())
+        for (const auto process : processes)
         {
             const auto packet = coreio::make_end_task_packet(static_cast<DWORD>(process), event);
             DWORD written = 0;

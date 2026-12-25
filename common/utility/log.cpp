@@ -6,6 +6,7 @@
 #include <appmodel.h>
 
 #include "shell/shell.hpp"
+#include "utility/file_handle.hpp"
 #include "utility/temp_path.hpp"
 #include "utility/abi_string.hpp"
 #include "win32/string.hpp"
@@ -101,7 +102,7 @@ FILE *init_log_file() noexcept
     }
     return file;
 }
-FILE *g_log_file = nullptr;
+utility::file_handle g_log_file;
 
 void write_hex_digits(char16_t *out, const unsigned char *bytes, std::size_t count) noexcept
 {
@@ -121,13 +122,13 @@ void write_hex_digits(char16_t *out, const unsigned char *bytes, std::size_t cou
 
 void initialize_log() noexcept
 {
-    assert(g_log_file == nullptr);
-    g_log_file = init_log_file();
+    assert(!g_log_file.valid());
+    g_log_file.reset(init_log_file());
 }
 
 void core_log(const wchar_t *fmt, ...) noexcept
 {
-    if (g_log_file == nullptr)
+    if (!g_log_file.valid())
         return;
 
     wchar_t buf[1024];
@@ -145,8 +146,8 @@ void core_log(const wchar_t *fmt, ...) noexcept
     std::vswprintf(buf + off, std::size(buf) - static_cast<std::size_t>(off), fmt, va);
     va_end(va);
 
-    std::fputws(buf, g_log_file);
-    std::fflush(g_log_file);
+    std::fputws(buf, g_log_file.get());
+    std::fflush(g_log_file.get());
 }
 
 void core_log_hex(const char *function_name, const char *tag, const void *data, std::size_t size) noexcept

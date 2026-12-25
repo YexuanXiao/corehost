@@ -145,7 +145,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[2K");
     applier.apply_erase_in_line(result.message, buffer, state);
-    if (buffer.at(4, 2).primary() != u' ')
+    if (buffer.at(4, 2).text_unit() != u' ')
     {
         std::fprintf(stderr, "erase line failed\n");
         return EXIT_FAILURE;
@@ -154,7 +154,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[2J");
     applier.apply_erase_in_display(result.message, buffer, state);
-    if (buffer.at(0, 0).primary() != u' ' || buffer.at(4, 2).primary() != u' ')
+    if (buffer.at(0, 0).text_unit() != u' ' || buffer.at(4, 2).text_unit() != u' ')
     {
         std::fprintf(stderr, "erase display failed\n");
         return EXIT_FAILURE;
@@ -238,7 +238,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[?1049h");
     (void)corehost::vtstate::apply(result.id, result.message, alt_buffer, alt_state, alt_applier);
-    if (!alt_buffer.alternate_active() || alt_buffer.at(0, 0).primary() != u' ')
+    if (!alt_buffer.alternate_active() || alt_buffer.at(0, 0).text_unit() != u' ')
     {
         std::fprintf(stderr, "alternate buffer enter failed\n");
         return EXIT_FAILURE;
@@ -392,7 +392,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[2@");
     (void)corehost::vtstate::apply(result.id, result.message, edit_buffer, edit_state, applier);
-    if (edit_buffer.at(0, 0).primary() != u' ' || edit_buffer.at(2, 0).primary() != u'A' ||
+    if (edit_buffer.at(0, 0).text_unit() != u' ' || edit_buffer.at(2, 0).primary() != u'A' ||
         edit_buffer.at(3, 0).primary() != u'B')
     {
         std::fprintf(stderr, "insert characters failed\n");
@@ -449,7 +449,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[L");
     (void)corehost::vtstate::apply(result.id, result.message, line_buffer, line_state, applier);
-    if (line_buffer.at(0, 0).primary() != u' ' || line_buffer.at(0, 1).primary() != u'A')
+    if (line_buffer.at(0, 0).text_unit() != u' ' || line_buffer.at(0, 1).primary() != u'A')
     {
         std::fprintf(stderr, "insert line failed\n");
         return EXIT_FAILURE;
@@ -510,7 +510,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1b[2X");
     (void)corehost::vtstate::apply(result.id, result.message, erase_buffer, erase_state, applier);
-    if (erase_buffer.at(1, 0).primary() != u' ' || erase_buffer.at(2, 0).primary() != u' ' ||
+    if (erase_buffer.at(1, 0).text_unit() != u' ' || erase_buffer.at(2, 0).text_unit() != u' ' ||
         erase_buffer.at(3, 0).primary() != u'D')
     {
         std::fprintf(stderr, "erase characters failed\n");
@@ -542,7 +542,7 @@ int main()
         line_applier.apply_line_feed(region_buffer, region_state);
         if (region_buffer.cursor_y() != 3 || region_buffer.at(0, 0).primary() != u'A' ||
             region_buffer.at(0, 1).primary() != u'C' || region_buffer.at(0, 2).primary() != u'D' ||
-            region_buffer.at(0, 3).primary() != u' ' || region_buffer.at(0, 4).primary() != u'E')
+            region_buffer.at(0, 3).text_unit() != u' ' || region_buffer.at(0, 4).primary() != u'E')
         {
             std::fprintf(stderr, "scroll region line feed failed\n");
             return EXIT_FAILURE;
@@ -551,8 +551,8 @@ int main()
         region_buffer.set_cursor_position(2, 3);
         line_applier.apply_index(region_buffer, region_state);
         if (region_buffer.cursor_x() != 2 || region_buffer.cursor_y() != 3 ||
-            region_buffer.at(0, 1).primary() != u'D' || region_buffer.at(0, 2).primary() != u' ' ||
-            region_buffer.at(0, 3).primary() != u' ')
+            region_buffer.at(0, 1).primary() != u'D' || region_buffer.at(0, 2).text_unit() != u' ' ||
+            region_buffer.at(0, 3).text_unit() != u' ')
         {
             std::fprintf(stderr, "scroll region index failed\n");
             return EXIT_FAILURE;
@@ -641,7 +641,7 @@ int main()
     parser.reset();
     result = parser.parse(u"\x1bM");
     (void)corehost::vtstate::apply(result.id, result.message, reverse_buffer, reverse_state, applier);
-    if (reverse_buffer.at(0, 0).primary() != u' ' || reverse_buffer.at(0, 1).primary() != u'A')
+    if (reverse_buffer.at(0, 0).text_unit() != u' ' || reverse_buffer.at(0, 1).primary() != u'A')
     {
         std::fprintf(stderr, "reverse index failed\n");
         return EXIT_FAILURE;

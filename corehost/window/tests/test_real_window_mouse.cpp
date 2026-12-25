@@ -1,22 +1,28 @@
 #include "real_window_source.hpp"
+#include "win32/srwlock.hpp"
 
 #include <Windows.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
+#include <shared_mutex>
 #include <vector>
 
 namespace
 {
-// UI 线程持锁直写：接收者把鼠标事件收进队列，供下面的匹配使用。
+// UI 线程持锁直写：接收者把鼠标事件收进队列，供下面的匹配使用。测试主线程
+// 读取队列时必须走同一把锁。
 struct mouse_probe
 {
+    win32::srwlock lock;
     std::vector<corehost::window::window_input_event> events;
 
     bool on_window_input(const corehost::window::window_input_event &event)
     {
         if (event.type == corehost::window::window_input_event::kind::mouse)
         {
+            std::unique_lock<win32::srwlock> guard{lock};
             events.push_back(event);
         }
         return false;
@@ -31,12 +37,15 @@ bool wait_mouse(mouse_probe &probe, corehost::window::window_input_event &event,
     std::size_t scanned = 0;
     for (int i = 0; i < 100; ++i)
     {
-        while (scanned < probe.events.size())
         {
-            event = probe.events[scanned++];
-            if (event.mouse_x == x && event.mouse_y == y && event.button_down == button_down)
+            std::shared_lock<win32::srwlock> guard{probe.lock};
+            while (scanned < probe.events.size())
             {
-                return true;
+                event = probe.events[scanned++];
+                if (event.mouse_x == x && event.mouse_y == y && event.button_down == button_down)
+                {
+                    return true;
+                }
             }
         }
         ::Sleep(5);
@@ -49,12 +58,15 @@ bool wait_horizontal_wheel(mouse_probe &probe, corehost::window::window_input_ev
     std::size_t scanned = 0;
     for (int i = 0; i < 100; ++i)
     {
-        while (scanned < probe.events.size())
         {
-            event = probe.events[scanned++];
-            if (event.wheel_horizontal && event.wheel_delta != 0)
+            std::shared_lock<win32::srwlock> guard{probe.lock};
+            while (scanned < probe.events.size())
             {
-                return true;
+                event = probe.events[scanned++];
+                if (event.wheel_horizontal && event.wheel_delta != 0)
+                {
+                    return true;
+                }
             }
         }
         ::Sleep(5);

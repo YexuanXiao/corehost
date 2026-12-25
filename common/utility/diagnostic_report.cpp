@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <string_view>
 #include "win32/string.hpp"
+#include "utility/file_handle.hpp"
 #include "utility/temp_path.hpp"
 
 namespace diagnostic_report
@@ -74,22 +75,21 @@ std::u16string write_connect_report(win32::u16cstring_view reason, DWORD client_
     if (path.empty())
         return {};
 
-    auto *file = ::_wfsopen(reinterpret_cast<const wchar_t *>(path.c_str()),
-                            reinterpret_cast<const wchar_t *>(u"w, ccs=UTF-8"), _SH_DENYNO);
-    if (file == nullptr)
+    utility::file_handle file{::_wfsopen(reinterpret_cast<const wchar_t *>(path.c_str()),
+                                         reinterpret_cast<const wchar_t *>(u"w, ccs=UTF-8"), _SH_DENYNO)};
+    if (!file.valid())
         return {};
 
-    std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"%.*ls\n"), static_cast<int>(reason.size()),
+    std::fwprintf(file.get(), reinterpret_cast<const wchar_t *>(u"%.*ls\n"), static_cast<int>(reason.size()),
                   wide_text(reason));
-    std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"ClientPid: %lu\n"), client_pid);
-    std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"ProcessGroupId: %lu\n"), process_group_id);
-    std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"CommandLine: %.*ls\n"),
+    std::fwprintf(file.get(), reinterpret_cast<const wchar_t *>(u"ClientPid: %lu\n"), client_pid);
+    std::fwprintf(file.get(), reinterpret_cast<const wchar_t *>(u"ProcessGroupId: %lu\n"), process_group_id);
+    std::fwprintf(file.get(), reinterpret_cast<const wchar_t *>(u"CommandLine: %.*ls\n"),
                   static_cast<int>(command_line.size()), wide_text(command_line));
-    std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"ShowWindow: %lu\n"), show_window);
-    std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"StartupFlags: 0x%08lx\n"), startup_flags);
-    std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"WindowVisible: %u\n"), window_visible ? 1u : 0u);
-    std::fwprintf(file, reinterpret_cast<const wchar_t *>(u"ConsoleApp: %u\n"), console_app ? 1u : 0u);
-    std::fclose(file);
+    std::fwprintf(file.get(), reinterpret_cast<const wchar_t *>(u"ShowWindow: %lu\n"), show_window);
+    std::fwprintf(file.get(), reinterpret_cast<const wchar_t *>(u"StartupFlags: 0x%08lx\n"), startup_flags);
+    std::fwprintf(file.get(), reinterpret_cast<const wchar_t *>(u"WindowVisible: %u\n"), window_visible ? 1u : 0u);
+    std::fwprintf(file.get(), reinterpret_cast<const wchar_t *>(u"ConsoleApp: %u\n"), console_app ? 1u : 0u);
     return path;
 }
 

@@ -28,7 +28,7 @@ class renderer_scrollbar_state
         thumb_y_ = 0.0f;
         thumb_height_ = 0.0f;
         bar_width_ = 0;
-        overlay_extent_ = {};
+        overlay_height_ = 0;
         geometry_changed_ = false;
         visual_changed_ = false;
     }
@@ -83,7 +83,7 @@ class renderer_scrollbar_state
         const bool visible = !alternate_active && geometry.visible;
         const auto thumb_height = visible ? geometry.thumb_height : 0.0f;
         if (visible != visible_ || thumb_height != thumb_height_ || bar_width != bar_width_ ||
-            client.height != overlay_extent_.height || bar_width != overlay_extent_.width)
+            client.height != overlay_height_)
         {
             geometry_changed_ = true;
         }
@@ -95,7 +95,7 @@ class renderer_scrollbar_state
         thumb_height_ = thumb_height;
         thumb_y_ = visible ? geometry.thumb_y : 0.0f;
         bar_width_ = bar_width;
-        overlay_extent_ = interop::window_extent{static_cast<interop::window_dimension>(bar_width), client.height};
+        overlay_height_ = client.height;
         visual_changed_ = arrow_refresh_requested || hover_changed || was_animating || animating || geometry_changed_;
     }
 
@@ -121,7 +121,7 @@ class renderer_scrollbar_state
 
     [[nodiscard]] interop::window_extent overlay_extent() const noexcept
     {
-        return overlay_extent_;
+        return interop::window_extent{static_cast<interop::window_dimension>(bar_width_), overlay_height_};
     }
 
     [[nodiscard]] bool geometry_changed() const noexcept
@@ -134,11 +134,6 @@ class renderer_scrollbar_state
         return visual_changed_;
     }
 
-    void clear_visual_change() noexcept
-    {
-        visual_changed_ = false;
-    }
-
   private:
     bool hovered_{};
     bool visible_{};
@@ -147,7 +142,7 @@ class renderer_scrollbar_state
     interop::render thumb_y_{};
     interop::render thumb_height_{};
     unsigned bar_width_{};
-    interop::window_extent overlay_extent_{};
+    interop::window_dimension overlay_height_{};
     bool geometry_changed_{};
     bool visual_changed_{};
 };

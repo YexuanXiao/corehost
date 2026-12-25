@@ -41,58 +41,6 @@ class renderer_row_quad_cache
         return static_cast<interop::row_count>(rows_.size());
     }
 
-    // Reindexes cached rows for a whole-row scroll: new[y] = old[y - delta].
-    // Positive delta moves content down, as when scrolling into history.
-    void shift_rows(int delta)
-    {
-        if (delta == 0)
-        {
-            return;
-        }
-        const auto count = static_cast<int>(rows_.size());
-        if (delta >= count || delta <= -count)
-        {
-            for (auto &row : rows_)
-            {
-                clear(row);
-            }
-            return;
-        }
-        if (delta > 0)
-        {
-            for (int y = count - 1; y >= delta; --y)
-            {
-                rows_[y] = std::move(rows_[y - delta]);
-            }
-            for (int y = 0; y < delta; ++y)
-            {
-                clear(rows_[y]);
-            }
-        }
-        else
-        {
-            const auto amount = -delta;
-            for (int y = 0; y < count - amount; ++y)
-            {
-                rows_[y] = std::move(rows_[y + amount]);
-            }
-            for (int y = count - amount; y < count; ++y)
-            {
-                clear(rows_[y]);
-            }
-        }
-    }
-
-    void translate_y(interop::render delta) noexcept
-    {
-        for (auto &row : rows_)
-        {
-            row.background.translate_y(delta);
-            row.selection.translate_y(delta);
-            row.text.translate_y(delta);
-        }
-    }
-
     void compose(renderer_quad_cache &target) const
     {
         compose_rows(target, 0, static_cast<interop::row_count>(rows_.size()));

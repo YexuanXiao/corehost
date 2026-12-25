@@ -30,16 +30,28 @@ int main()
         return EXIT_FAILURE;
     }
 
-    auto pasted = clipboard.read_text(source.handle(), 10000);
-    if (!pasted || *pasted != text)
+    const auto pasted = clipboard.read_text(source.handle(), 10000);
+    if (pasted != text)
     {
         std::fprintf(stderr, "clipboard paste mismatch\n");
         return EXIT_FAILURE;
     }
     const auto queried = clipboard.read_text_for_clipboard_query(source.handle());
-    if (!queried || *queried != text)
+    if (queried != text)
     {
         std::fprintf(stderr, "clipboard query mismatch\n");
+        return EXIT_FAILURE;
+    }
+
+    if (!clipboard.clear_text(source.handle()))
+    {
+        std::fprintf(stderr, "clipboard clear failed\n");
+        return EXIT_FAILURE;
+    }
+    if (!clipboard.read_text(source.handle(), 10000).empty() ||
+        !clipboard.read_text_for_clipboard_query(source.handle()).empty())
+    {
+        std::fprintf(stderr, "empty clipboard must report no text\n");
         return EXIT_FAILURE;
     }
 

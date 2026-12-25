@@ -32,10 +32,7 @@ class cell_atlas
 
     void reset()
     {
-        ascii_cache_.clear();
-        shared_cache_.invalidate();
-        mask_cache_.clear();
-        fallback_cache_.clear();
+        invalidate_caches();
         transient_cache_.clear();
         atlas_.reset();
         ++generation_;
@@ -69,10 +66,7 @@ class cell_atlas
     {
         if (atlas_.begin_frame())
         {
-            ascii_cache_.clear();
-            shared_cache_.invalidate();
-            mask_cache_.clear();
-            fallback_cache_.clear();
+            invalidate_caches();
             ++generation_;
         }
         transient_cache_.begin_frame();
@@ -97,7 +91,7 @@ class cell_atlas
             {
                 return find_or_add_box_mask(scalar);
             }
-            if (!is_safe_glyph_cache_key(scalar))
+            if (!is_safe_non_ascii_glyph_cache_key(scalar))
             {
                 return nullptr;
             }
@@ -138,25 +132,31 @@ class cell_atlas
         return mask_cache_.find_or_add(key, atlas_, width, height, left, top, alpha);
     }
 
+    [[nodiscard]] const atlas_region *find_or_add_transient(char16_t primary, font_style style = font_style::regular)
+    {
+        if (box_drawing::contains(primary))
+        {
+            if (const auto *region = find_or_add_box_mask(primary))
+            {
+                return region;
+            }
+        }
+
+        if (style != font_style::regular && is_safe_glyph_cache_key(primary))
+        {
+            return find_or_add(primary, style);
+        }
+
+        const char16_t text[1]{primary};
+        return find_or_add_transient(std::u16string_view{text, 1}, style);
+    }
+
     [[nodiscard]] const atlas_region *find_or_add_transient(std::u16string_view text,
                                                             font_style style = font_style::regular)
     {
         if (text.empty())
         {
             return nullptr;
-        }
-
-        if (text.size() == 1 && box_drawing::contains(text.front()))
-        {
-            if (const auto *region = find_or_add_box_mask(text.front()))
-            {
-                return region;
-            }
-        }
-
-        if (text.size() == 1 && style != font_style::regular && is_safe_glyph_cache_key(text.front()))
-        {
-            return find_or_add(text.front(), style);
         }
 
         engine_.rasterize(text, scratch_, style);
@@ -271,6 +271,14 @@ class cell_atlas
     }
 
   private:
+    void invalidate_caches() noexcept
+    {
+        ascii_cache_.clear();
+        shared_cache_.invalidate();
+        mask_cache_.clear();
+        fallback_cache_.clear();
+    }
+
     static constexpr std::uint32_t box_mask_max_width = 128;
     static constexpr std::uint32_t box_mask_max_height = 128;
 
@@ -300,7 +308,10 @@ class cell_atlas
 
         const auto size = static_cast<std::size_t>(width) * height;
         const auto mask = std::span<std::uint8_t>{box_mask_scratch_}.first(size);
-        (void)box_drawing::rasterize(scalar, width, height, mask);
+        if (!box_drawing::rasterize(scalar, width, height, mask))
+        {
+            return nullptr;
+        }
         return find_or_add_mask(scalar, width, height, mask, 0, -static_cast<int>(std::lround(metrics.ascent)));
     }
 

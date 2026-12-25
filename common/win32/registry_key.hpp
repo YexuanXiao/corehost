@@ -216,25 +216,24 @@ class registry_key
                            const wchar_t *class_name, LPSECURITY_ATTRIBUTES security_attributes, LPDWORD disposition,
                            bool allow_existing)
     {
-        HKEY value = nullptr;
+        registry_key result;
         DWORD disp{};
-        const auto result =
+        const auto status =
             ::RegCreateKeyExW(parent, win32::as_wide_view(sub_key).c_str(), 0, const_cast<wchar_t *>(class_name),
-                              options, desired_access, security_attributes, &value, &disp);
-        if (result != ERROR_SUCCESS)
+                              options, desired_access, security_attributes, result.put(), &disp);
+        if (status != ERROR_SUCCESS)
         {
-            throw static_cast<win32::error>(result);
+            throw static_cast<win32::error>(status);
         }
         if (!allow_existing && disp == REG_OPENED_EXISTING_KEY)
         {
-            (void)::RegCloseKey(value);
             throw win32::error::already_exists;
         }
         if (disposition != nullptr)
         {
             *disposition = disp;
         }
-        return value;
+        return reinterpret_cast<HKEY>(result.release());
     }
 
     HKEY value_{nullptr};

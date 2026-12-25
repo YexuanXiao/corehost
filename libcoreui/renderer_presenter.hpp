@@ -30,41 +30,29 @@ class renderer_presenter
     renderer_presenter(const renderer_presenter &) = delete;
     renderer_presenter &operator=(const renderer_presenter &) = delete;
 
-    d3d12ui::device_result initialize(HWND window, UINT dpi, uitext::text_engine &text,
-                                      const config::corehost_config &config, const config::console_palette &palette)
+    d3d12ui::device_result initialize(HWND window, UINT dpi, interop::window_extent client_extent,
+                                      uitext::text_engine &text, const config::console_palette &palette,
+                                      bool transparent)
     {
-        const auto result = renderer_.initialize(window, dpi);
+        const auto result = renderer_.initialize(window, dpi, client_extent);
         if (result != d3d12ui::device_result::success)
         {
             return result;
         }
         apply_text_correction(text);
-        palette_ = palette;
-        apply_clear_color(palette);
+        apply_clear_color(palette, transparent);
         return result;
     }
 
-    void set_transparent(bool transparent) noexcept
+    void set_transparent(bool transparent, const config::console_palette &palette) noexcept
     {
-        if (transparent_ == transparent)
-        {
-            return;
-        }
-
-        transparent_ = transparent;
-        apply_clear_color(palette_);
+        apply_clear_color(palette, transparent);
     }
 
-    // 明暗配色切换时更新清屏色；transparent_ 状态会一并生效。
-    void set_palette(const config::console_palette &palette) noexcept
+    // 明暗配色切换时更新清屏色；transparent 状态会一并生效。
+    void set_palette(const config::console_palette &palette, bool transparent) noexcept
     {
-        palette_ = palette;
-        apply_clear_color(palette_);
-    }
-
-    d3d12ui::device_result resize(interop::window_extent size)
-    {
-        return renderer_.resize(size);
+        apply_clear_color(palette, transparent);
     }
 
     d3d12ui::device_result configure_content(interop::window_extent client, interop::window_extent content,
@@ -73,7 +61,13 @@ class renderer_presenter
         return renderer_.configure_content(client, content, bar_width);
     }
 
-    void update_composition(const d3d12ui::content_view_state &view, float thumb_y, bool scrollbar_visible) noexcept
+    void update_client_extent(interop::window_extent client) noexcept
+    {
+        renderer_.update_client_extent(client);
+    }
+
+    void update_composition(const d3d12ui::content_view_state &view, interop::render thumb_y,
+                            bool scrollbar_visible) noexcept
     {
         renderer_.update_composition(view, thumb_y, scrollbar_visible);
     }
@@ -89,24 +83,9 @@ class renderer_presenter
         return renderer_.set_image_texture(image_id, rgba, size) == d3d12ui::device_result::success;
     }
 
-    d3d12ui::device_result present_base(renderer_glyph_cache &glyphs, const renderer_quad_cache &content,
-                                        const renderer_quad_cache &scrollbar, const renderer_quad_cache &cursor)
-    {
-        if (const auto result = renderer_.begin_frame(); result != d3d12ui::device_result::success)
-        {
-            return result;
-        }
-        if (const auto result = submit_atlas(glyphs, content, scrollbar, cursor);
-            result != d3d12ui::device_result::success)
-        {
-            return result;
-        }
-        return renderer_.render();
-    }
-
     d3d12ui::device_result present_content(renderer_glyph_cache &glyphs, const renderer_quad_cache &content,
-                                           const renderer_quad_cache &cursor,
-                                           std::span<const std::pair<UINT, UINT>> row_bands)
+                                           const renderer_quad_cache &cursor, std::span<const D3D12_RECT> row_bands,
+                                           interop::window_extent content_extent)
     {
         if (const auto result = renderer_.begin_frame(); result != d3d12ui::device_result::success)
         {
@@ -117,7 +96,7 @@ class renderer_presenter
         {
             return result;
         }
-        return renderer_.render_content(row_bands);
+        return renderer_.render_content(row_bands, content_extent);
     }
 
     d3d12ui::device_result present_overlay(bool track, renderer_glyph_cache &glyphs, const renderer_quad_cache &sprite,
@@ -135,8 +114,9 @@ class renderer_presenter
         return renderer_.render_overlay(track, extent);
     }
 
-    [[nodiscard]] bool recover_device(HWND window, UINT dpi, uitext::text_engine &text, renderer_glyph_cache &glyphs,
-                                      const config::corehost_config &config, const config::console_palette &palette,
+    [[nodiscard]] bool recover_device(HWND window, UINT dpi, interop::window_extent client_extent,
+                                      uitext::text_engine &text, renderer_glyph_cache &glyphs,
+                                      const config::console_palette &palette, bool transparent,
                                       win32::event_view stop_event)
     {
         static constexpr std::array<DWORD, 4> retry_delays{0, 500, 2000, 8000};
@@ -153,7 +133,7 @@ class renderer_presenter
 
             LOG2("device lost recovery attempt delay=%u", static_cast<unsigned>(delay));
             renderer_.reset();
-            const auto init_result = renderer_.initialize(window, dpi);
+            const auto init_result = renderer_.initialize(window, dpi, client_extent);
             if (init_result != d3d12ui::device_result::success)
             {
                 LOG2("device lost recovery failed delay=%u result=%u", static_cast<unsigned>(delay),
@@ -161,10 +141,7 @@ class renderer_presenter
                 continue;
             }
             apply_text_correction(text);
-            const auto &clear = palette.default_background;
-            renderer_.set_clear_color(static_cast<interop::render>(clear.r) / 255.0f,
-                                      static_cast<interop::render>(clear.g) / 255.0f,
-                                      static_cast<interop::render>(clear.b) / 255.0f, transparent_ ? 0.0f : 1.0f);
+            apply_clear_color(palette, transparent);
             glyphs.reset();
             glyphs.mark_dirty();
             full_redraw_ = true;
@@ -243,18 +220,16 @@ class renderer_presenter
         return d3d12ui::device_result::success;
     }
 
-    void apply_clear_color(const config::console_palette &palette)
+    void apply_clear_color(const config::console_palette &palette, bool transparent)
     {
         const auto &clear = palette.default_background;
-        const auto alpha = transparent_ ? 0.0f : 1.0f;
+        const auto alpha = transparent ? 0.0f : 1.0f;
         renderer_.set_clear_color(static_cast<interop::render>(clear.r) / 255.0f * alpha,
                                   static_cast<interop::render>(clear.g) / 255.0f * alpha,
                                   static_cast<interop::render>(clear.b) / 255.0f * alpha, alpha);
     }
 
     d3d12ui::d3d12_window_renderer renderer_;
-    config::console_palette palette_{};
-    bool transparent_{};
     bool full_redraw_{};
 };
 } // namespace corehost::window

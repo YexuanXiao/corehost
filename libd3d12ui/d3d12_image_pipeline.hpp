@@ -3,7 +3,6 @@
 #include "color_ps.hpp"
 #include "color_vs.hpp"
 #include "d3d12_descriptor_heap.hpp"
-#include "d3d12_frame_recorder.hpp"
 #include "d3d12_image_atlas.hpp"
 #include "d3d12_pipeline_state.hpp"
 #include "d3d12_quad_types.hpp"
@@ -30,9 +29,8 @@ class d3d12_image_pipeline final
     d3d12_image_pipeline(const d3d12_image_pipeline &) = delete;
     d3d12_image_pipeline &operator=(const d3d12_image_pipeline &) = delete;
 
-    device_result initialize(ID3D12Device *device)
+    device_result initialize(ID3D12Device &device)
     {
-        assert(device != nullptr);
         D3D12_DESCRIPTOR_RANGE srv_range{};
         srv_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         srv_range.NumDescriptors = 1;
@@ -81,7 +79,7 @@ class d3d12_image_pipeline final
         }
 
         D3D12_GRAPHICS_PIPELINE_STATE_DESC pipeline_desc{};
-        pipeline_desc.pRootSignature = root_signature_.get();
+        pipeline_desc.pRootSignature = &root_signature_.get();
         pipeline_desc.VS = {color_vertex_shader, sizeof(color_vertex_shader)};
         pipeline_desc.PS = {color_pixel_shader, sizeof(color_pixel_shader)};
         pipeline_desc.BlendState.RenderTarget[0].BlendEnable = TRUE;
@@ -105,7 +103,7 @@ class d3d12_image_pipeline final
         return pipeline_state_.initialize(device, pipeline_desc);
     }
 
-    void draw_color(d3d12_frame_recorder &recorder, d3d12_descriptor_heap &heap, UINT descriptor_index,
+    void draw_color(ID3D12GraphicsCommandList &command_list, d3d12_descriptor_heap &heap, UINT descriptor_index,
                     std::span<const text_quad> quads, UINT width, UINT height, float contrast,
                     const std::array<float, 4> &gamma_ratios) const
     {
@@ -113,25 +111,23 @@ class d3d12_image_pipeline final
         {
             return;
         }
-        bind(recorder, heap, descriptor_index, contrast, gamma_ratios);
-        auto *command_list = recorder.command_list();
+        bind(command_list, heap, descriptor_index, contrast, gamma_ratios);
         for (const auto &quad : quads)
         {
             set_quad_constants(command_list, quad, width, height);
-            command_list->DrawInstanced(4, 1, 0, 0);
+            command_list.DrawInstanced(4, 1, 0, 0);
         }
     }
 
-    void draw_images(d3d12_frame_recorder &recorder, d3d12_descriptor_heap &heap, const d3d12_image_atlas &images,
-                     std::span<const image_quad> quads, UINT width, UINT height, float contrast,
-                     const std::array<float, 4> &gamma_ratios) const
+    void draw_images(ID3D12GraphicsCommandList &command_list, d3d12_descriptor_heap &heap,
+                     const d3d12_image_atlas &images, std::span<const image_quad> quads, UINT width, UINT height,
+                     float contrast, const std::array<float, 4> &gamma_ratios) const
     {
         if (quads.empty())
         {
             return;
         }
-        bind_for_table(recorder, heap, contrast, gamma_ratios);
-        auto *command_list = recorder.command_list();
+        bind_for_table(command_list, heap, contrast, gamma_ratios);
         for (const auto &image : quads)
         {
             UINT descriptor_index{};
@@ -140,9 +136,9 @@ class d3d12_image_pipeline final
                 LOG2("image quad missing texture id=%u", image.texture_id);
                 continue;
             }
-            command_list->SetGraphicsRootDescriptorTable(1, heap.gpu_handle(descriptor_index));
+            command_list.SetGraphicsRootDescriptorTable(1, heap.gpu_handle(descriptor_index));
             set_quad_constants(command_list, image.quad, width, height);
-            command_list->DrawInstanced(4, 1, 0, 0);
+            command_list.DrawInstanced(4, 1, 0, 0);
         }
     }
 
@@ -153,28 +149,27 @@ class d3d12_image_pipeline final
     }
 
   private:
-    void bind(d3d12_frame_recorder &recorder, d3d12_descriptor_heap &heap, UINT descriptor_index, float contrast,
-              const std::array<float, 4> &gamma_ratios) const
+    void bind(ID3D12GraphicsCommandList &command_list, d3d12_descriptor_heap &heap, UINT descriptor_index,
+              float contrast, const std::array<float, 4> &gamma_ratios) const
     {
-        bind_for_table(recorder, heap, contrast, gamma_ratios);
-        recorder.command_list()->SetGraphicsRootDescriptorTable(1, heap.gpu_handle(descriptor_index));
+        bind_for_table(command_list, heap, contrast, gamma_ratios);
+        command_list.SetGraphicsRootDescriptorTable(1, heap.gpu_handle(descriptor_index));
     }
 
-    void bind_for_table(d3d12_frame_recorder &recorder, d3d12_descriptor_heap &heap, float contrast,
+    void bind_for_table(ID3D12GraphicsCommandList &command_list, d3d12_descriptor_heap &heap, float contrast,
                         const std::array<float, 4> &gamma_ratios) const
     {
-        auto *command_list = recorder.command_list();
-        ID3D12DescriptorHeap *heaps[]{heap.get()};
-        command_list->SetDescriptorHeaps(1, heaps);
-        command_list->SetGraphicsRootSignature(root_signature_.get());
-        command_list->SetPipelineState(pipeline_state_.get());
+        ID3D12DescriptorHeap *heaps[]{&heap.get()};
+        command_list.SetDescriptorHeaps(1, heaps);
+        command_list.SetGraphicsRootSignature(&root_signature_.get());
+        command_list.SetPipelineState(&pipeline_state_.get());
         const float constants[8] = {
             gamma_ratios[0], gamma_ratios[1], gamma_ratios[2], gamma_ratios[3], contrast, 0.0f, 0.0f, 0.0f};
-        command_list->SetGraphicsRoot32BitConstants(2, 8, constants, 0);
-        command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        command_list.SetGraphicsRoot32BitConstants(2, 8, constants, 0);
+        command_list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     }
 
-    static void set_quad_constants(ID3D12GraphicsCommandList *command_list, const text_quad &quad, UINT width,
+    static void set_quad_constants(ID3D12GraphicsCommandList &command_list, const text_quad &quad, UINT width,
                                    UINT height) noexcept
     {
         const auto scale_x = 2.0f / static_cast<float>(width);
@@ -193,7 +188,7 @@ class d3d12_image_pipeline final
             quad.b,
             quad.a,
         };
-        command_list->SetGraphicsRoot32BitConstants(0, 12, constants, 0);
+        command_list.SetGraphicsRoot32BitConstants(0, 12, constants, 0);
     }
 
     d3d12_root_signature root_signature_;

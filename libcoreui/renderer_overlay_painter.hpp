@@ -4,10 +4,11 @@
 #include "renderer_glyph_cache.hpp"
 #include "renderer_presenter.hpp"
 #include "renderer_quad_cache.hpp"
-#include "window_scroll_snapshot.hpp"
+#include "renderer_view.hpp"
 #include "renderer_scrollbar_renderer.hpp"
 #include "renderer_scrollbar_state.hpp"
-#include "renderer_view.hpp"
+#include "window_scroll_snapshot.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 #include "libconfig/config.hpp"
 #include "utility/log.hpp"
 
@@ -39,9 +40,9 @@ class renderer_overlay_painter
         }
         if (scrollbar.visible())
         {
-            const auto total = scroll.history + visible_rows;
-            const scrollbar::state state{interop::to_virtual_row_count(total), interop::to_row_count(visible_rows),
-                                         std::max(0.0, scroll.view_top())};
+            const auto total = interop::scroll_total_rows(scroll.history, visible_rows);
+            const auto top = std::max(0.0, interop::scroll_view_top(scroll.history, scroll.pixels, scroll.row_height));
+            const scrollbar::state state{total, interop::to_row_count(visible_rows), top};
             track_quads_.clear();
             thumb_quads_.clear();
             const auto atlas_scale = 1.0f / static_cast<float>(glyphs.atlas_size());

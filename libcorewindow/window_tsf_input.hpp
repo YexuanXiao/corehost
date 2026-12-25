@@ -67,7 +67,9 @@ class window_tsf_input
     window_tsf_input(const window_tsf_input &) = delete;
     window_tsf_input &operator=(const window_tsf_input &) = delete;
 
-    void set_caret_rect(RECT caret) noexcept
+    // Client-relative caret rectangle; tsf_host converts it to screen space
+    // in GetTextExt.
+    void set_caret_rect_client(RECT caret) noexcept
     {
         std::unique_lock<win32::srwlock> lock{caret_lock_};
         caret_ = caret;

@@ -19,6 +19,9 @@
 #include <Windows.h>
 
 #include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
 
 namespace corehost::conpty
 {
@@ -161,8 +164,15 @@ class conpty_app
         // 通知客户端控制台关闭。这一句必须跑在**输入读线程**的退出清理里，不在进程
         // 退出的主路径上。user32!ConsoleControl(ConsoleEndTask) 会等目标客户端处理完
         // （实测对 PowerShell 整整 5 秒）；放在主路径上会把这 5 秒变成"关闭终端后
-        // corehost 残留"，放在这里则主循环同时退出，进程不必等它。
-        delivery_.deliver_to_all(processes_, CTRL_CLOSE_EVENT);
+        // corehost 残留"，放在这里则主循环同时退出，进程不必等它。进程 ID 在控制台
+        // 锁内快照，锁外投递，避免 ConsoleControl 阻塞控制台线程。
+        std::vector<std::int32_t> ctrl_targets;
+        {
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            const auto processes = processes_.processes();
+            ctrl_targets.assign(processes.begin(), processes.end());
+        }
+        delivery_.deliver_to_processes(std::span<const std::int32_t>{ctrl_targets}, CTRL_CLOSE_EVENT);
     }
 
     void on_signal(std::uint16_t id, std::span<const std::byte> payload)

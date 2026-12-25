@@ -2,12 +2,13 @@
 
 #include "common/utility/log.hpp"
 #include "libconfig/config.hpp"
-#include "libcoreui/cell_grid_layout.hpp"
+#include "cell_grid_layout.hpp"
 #include "libinterop/cell_geometry.hpp"
 #include "libinterop/dpi.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 #include "libscrollbar/scrollbar.hpp"
 #include "libuitext/text_engine.hpp"
-#include "real_window_source.hpp"
+#include "window_input_event.hpp"
 #include "utility/numeric.hpp"
 
 #include <Windows.h>
@@ -38,14 +39,28 @@ namespace window_app_calculations
             interop::pixels_to_dip(static_cast<float>(event.mouse_y), dpi)};
 }
 
+[[nodiscard]] inline RECT caret_cell_rect(interop::window_extent client, interop::cell_position cursor,
+                                          interop::column_count columns, interop::row_count rows) noexcept
+{
+    assert(client.width != 0 && client.height != 0);
+    assert(columns != 0 && rows != 0);
+    const auto cell_width = static_cast<LONG>(client.width) / static_cast<LONG>(columns);
+    const auto cell_height = static_cast<LONG>(client.height) / static_cast<LONG>(rows);
+    return RECT{static_cast<LONG>(cursor.x) * cell_width, static_cast<LONG>(cursor.y) * cell_height,
+                static_cast<LONG>(cursor.x + 1) * cell_width, static_cast<LONG>(cursor.y + 1) * cell_height};
+}
+
 [[nodiscard]] inline SIZE initial_window_size(const uitext::cell_metrics &metrics, short columns, short rows,
                                               UINT dpi) noexcept
 {
-    const auto client_width = static_cast<float>(columns) * metrics.advance + scrollbar::default_width;
-    const auto client_height = static_cast<float>(rows) * (metrics.ascent + metrics.descent + metrics.line_gap);
+    assert(columns > 0 && rows > 0);
+    const auto line_height = interop::cell_line_height(metrics.ascent, metrics.descent, metrics.line_gap);
+    const auto client = interop::client_extent_for_grid(static_cast<std::uint32_t>(columns),
+                                                        interop::to_row_count(static_cast<std::size_t>(rows)),
+                                                        metrics.advance, line_height, scrollbar::default_width);
     const auto scale = interop::dpi_scale(dpi);
-    RECT frame{0, 0, static_cast<LONG>(std::ceil(client_width * scale)),
-               static_cast<LONG>(std::ceil(client_height * scale))};
+    RECT frame{0, 0, static_cast<LONG>(std::ceil(client.width * scale)),
+               static_cast<LONG>(std::ceil(client.height * scale))};
     (void)::AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_NOREDIRECTIONBITMAP, dpi);
     return SIZE{frame.right - frame.left, frame.bottom - frame.top};
 }

@@ -420,12 +420,15 @@ class state_applier
                                            static_cast<std::size_t>(columns),
                                            static_cast<std::size_t>(current_line_limit));
             }
-            if (!buffer.write_glyph(cursor, std::u16string_view{cluster.text.data(), cluster.text.size()}, columns,
-                                    style, hyperlink, flags))
+            const std::u16string_view cluster_text{cluster.text.data(), cluster.text.size()};
+            const bool wrote = cluster.has_primary()
+                                   ? buffer.write_glyph(cursor, cluster.primary(), columns, style, hyperlink, flags)
+                                   : buffer.write_glyph(cursor, cluster_text, columns, style, hyperlink, flags);
+            if (!wrote)
             {
                 break;
             }
-            state.previous_character = last_codepoint(std::u16string_view{cluster.text.data(), cluster.text.size()});
+            state.previous_character = last_codepoint(cluster_text);
             state.has_previous_character = true;
             cursor.x += static_cast<std::int32_t>(columns);
             consumed += cluster.text.size();

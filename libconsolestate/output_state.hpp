@@ -25,6 +25,14 @@ class output_state
     bool window_visibility_changed : 1 {};
     bool cursor_changed : 1 {};
     bool viewport_changed : 1 {};
+    bool bell_changed : 1 {};
+
+    [[nodiscard]] bool take_bell_changed() noexcept
+    {
+        const auto changed = bell_changed;
+        bell_changed = false;
+        return changed;
+    }
 
     [[nodiscard]] bool take_cursor_changed() noexcept
     {

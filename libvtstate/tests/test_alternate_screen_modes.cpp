@@ -90,7 +90,7 @@ int main()
         check(!buffer.alternate_active(), "mode 1047 must leave the alternate screen");
         check(buffer.cursor_x() == 2 && buffer.cursor_y() == 2, "mode 1047 exit must not restore the cursor");
         check(apply_sequence(u"\x1b[?1047h"), "mode 1047 re-enter must apply");
-        check(buffer.at(0, 0).primary() == u' ' && buffer.at(1, 1).primary() == u' ',
+        check(buffer.at(0, 0).text_unit() == u' ' && buffer.at(1, 1).text_unit() == u' ',
               "mode 1047 must clear the alternate screen on exit");
     }
 

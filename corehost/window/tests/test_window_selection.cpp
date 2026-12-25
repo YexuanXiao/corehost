@@ -36,10 +36,10 @@ void click(window_selection &selection, corehost::console::console_context &cont
            const corehost::config::corehost_config &config)
 {
     const auto layout = corehost::window::cell_grid_layout::make(10.0f, 20.0f, 200.0f, 100.0f);
-    selection.on_mouse(context, renderer, layout, 0, 0, config, corehost::interop::dip_extent{200, 100}, nullptr, 5, 5,
-                       true, false);
-    selection.on_mouse(context, renderer, layout, 0, 0, config, corehost::interop::dip_extent{200, 100}, nullptr, 5, 5,
-                       false, true);
+    selection.on_mouse(context, renderer, layout, 0.0, 0, config, corehost::interop::dip_extent{200, 100}, nullptr, 5,
+                       5, true, false);
+    selection.on_mouse(context, renderer, layout, 0.0, 0, config, corehost::interop::dip_extent{200, 100}, nullptr, 5,
+                       5, false, true);
 }
 } // namespace
 
@@ -103,13 +103,13 @@ int main()
     const auto window = ::CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
     check(window != nullptr, "test window creation");
     const auto layout = corehost::window::cell_grid_layout::make(10.0f, 20.0f, 200.0f, 100.0f);
-    selection.on_mouse(context, renderer, layout, 0, 0, config, corehost::interop::dip_extent{200, 100}, window, 5, 80,
-                       true, false);
-    selection.on_mouse(context, renderer, layout, 0, 0, config, corehost::interop::dip_extent{200, 100}, window, 5, 4,
+    selection.on_mouse(context, renderer, layout, 0.0, 0, config, corehost::interop::dip_extent{200, 100}, window, 5,
+                       80, true, false);
+    selection.on_mouse(context, renderer, layout, 0.0, 0, config, corehost::interop::dip_extent{200, 100}, window, 5, 4,
                        true, true);
     const auto after_edge = renderer.scroll_calls;
     check(renderer.scroll_calls > 0, "entering the edge scrolls immediately");
-    selection.on_auto_scroll_timer(context, renderer, layout, 0, 0, config, corehost::interop::dip_extent{200, 100},
+    selection.on_auto_scroll_timer(context, renderer, layout, 0.0, 0, config, corehost::interop::dip_extent{200, 100},
                                    window);
     check(renderer.scroll_calls > after_edge, "auto-scroll timer requests another row");
     selection.clear(context, window);
@@ -121,6 +121,47 @@ int main()
     selection.select_virtual_range(context, 0, 0, 2, 0, selection_mode::block);
     check(selection.has_selection(context), "UIA selection becomes active");
     check(selection.renderer_override() != nullptr, "UIA selection is visible to the renderer");
+
+    // A history layout generation change invalidates virtual selection even
+    // when the change did not come from a window resize.
+    context.screen().scroll_up(1, context.state().default_style);
+    selection.clear(context, nullptr);
+    selection.select_virtual_range(context, 0, 0, 2, 0, selection_mode::block);
+    check(selection.has_selection(context), "UIA history selection becomes active");
+    context.screen().clear_history();
+    check(!selection.has_selection(context), "history layout change clears virtual selection");
+    check(selection.renderer_override() == nullptr, "cleared selection is not exposed to the renderer");
+
+    // The mouse row mapping follows the displayed sub-row pixel position, not
+    // just the integer F row. A partial top row must select the row that is
+    // actually visible at the pointer.
+    for (int i = 0; i < 10; ++i)
+    {
+        context.screen().scroll_up(1, context.state().default_style);
+    }
+    config.mouse.selection_auto_scroll_interval_ms = 0;
+    const auto history = corehost::interop::to_history_row_count(context.screen().history_size());
+    {
+        window_selection pixel_selection;
+        pixel_selection.on_mouse(context, renderer, layout, 5.0, history, config,
+                                 corehost::interop::dip_extent{200, 100}, nullptr, 5, 0, true, false);
+        pixel_selection.on_mouse(context, renderer, layout, 5.0, history, config,
+                                 corehost::interop::dip_extent{200, 100}, nullptr, 15, 0, true, true);
+        const auto *range = pixel_selection.renderer_override();
+        check(range != nullptr && range->anchor_y == history - 1,
+              "sub-row scroll maps a top-edge click to the partially visible history row");
+        pixel_selection.clear(context, nullptr);
+    }
+    {
+        window_selection row_selection;
+        row_selection.on_mouse(context, renderer, layout, 0.0, history, config, corehost::interop::dip_extent{200, 100},
+                               nullptr, 5, 0, true, false);
+        row_selection.on_mouse(context, renderer, layout, 0.0, history, config, corehost::interop::dip_extent{200, 100},
+                               nullptr, 15, 0, true, true);
+        const auto *range = row_selection.renderer_override();
+        check(range != nullptr && range->anchor_y == history, "row-aligned scroll maps a top-edge click to the M row");
+        row_selection.clear(context, nullptr);
+    }
 
     if (failures != 0)
     {

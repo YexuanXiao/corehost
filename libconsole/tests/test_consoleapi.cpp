@@ -1237,6 +1237,34 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
+    corehost::screen::screen_buffer margin_buffer{corehost::interop::cell_extent{8, 2}};
+    margin_buffer.set_cursor_position(7, 0);
+    corehost::console::console_state margin_state{8, 2};
+    margin_state.measurement = corehost::config::text_measurement::wcswidth;
+    win32::event margin_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_state margin_queue_state;
+    corehost::consoleinput::input_channel margin_queue{margin_queue_state, margin_queue_event.view()};
+    margin_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\u4E2D'}});
+    corehost::consoleapi::host_console_api margin_api{
+        margin_buffer, margin_state,   margin_queue, test_objects,
+        test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
+    corehost::coreio::io_msg margin_message{};
+    margin_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
+    margin_message.descriptor.OutputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 8 * sizeof(char16_t);
+    auto *margin_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(margin_message.body);
+    margin_header->ApiNumber = ConsolepReadConsole;
+    auto *margin_request =
+        reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(margin_message.body + sizeof(CONSOLE_MSG_HEADER));
+    margin_request->Unicode = TRUE;
+    margin_api.handle(margin_message);
+    margin_buffer.glyph_at_into(0, 1, glyph_text);
+    if (glyph_text != u"\u4E2D" || margin_buffer.cursor_x() != 2 || margin_buffer.cursor_y() != 1)
+    {
+        std::fprintf(stderr, "wide echo wrap failed\n");
+        return EXIT_FAILURE;
+    }
+
     corehost::screen::screen_buffer wrap_off_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state wrap_off_state{4, 2};
     wrap_off_state.output_mode = 0;
@@ -1244,7 +1272,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         wrap_off_buffer, wrap_off_state, test_input,   test_objects,
         test_window,     test_processes, test_payload, corehost::console::host_console_surface{}};
     if (write_api_text(wrap_off_buffer, wrap_off_state, u"ABCDE") || wrap_off_buffer.at(0, 0).primary() != u'A' ||
-        wrap_off_buffer.at(3, 0).primary() != u'D' || wrap_off_buffer.at(0, 1).primary() != u' ')
+        wrap_off_buffer.at(3, 0).primary() != u'D' || wrap_off_buffer.at(0, 1).text_unit() != u' ')
     {
         std::fprintf(stderr, "wrap disabled failed\n");
         return EXIT_FAILURE;

@@ -4,6 +4,7 @@
 #include "libinterop/cell_geometry.hpp"
 #include "libinterop/dpi.hpp"
 #include "libinterop/window_geometry.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 #include "libscrollbar/scrollbar.hpp"
 #include "libuitext/text_engine.hpp"
 #include "window_scroll_state.hpp"
@@ -24,9 +25,9 @@ namespace corehost::window
 // the physical pixels consumed by the renderer.
 struct window_dip_scroll_snapshot
 {
+    // Distance above the top of M in DIPs, including the sub-row residual.
     interop::scroll_render pixels{};
     interop::history_row_count history{};
-    interop::virtual_row_index current_row{};
     int arrow_pressed{-1};
     interop::scroll_render row_height{};
 };
@@ -70,6 +71,7 @@ class window_render_model
         assert(initialized_);
         assert(dpi != 0);
         dpi_ = dpi;
+        physical_client_size_ = client;
         client_size_ = interop::dip_extent{interop::pixels_to_dip(static_cast<float>(client.width), dpi),
                                            interop::pixels_to_dip(static_cast<float>(client.height), dpi)};
         scroll_.set_client_size(client_size_);
@@ -80,6 +82,13 @@ class window_render_model
         std::shared_lock lock{lock_};
         assert(dpi_ != 0);
         return dpi_;
+    }
+
+    [[nodiscard]] interop::window_extent physical_client_size() const noexcept
+    {
+        std::shared_lock lock{lock_};
+        assert(initialized_);
+        return physical_client_size_;
     }
 
     [[nodiscard]] interop::dip_extent client_size() const noexcept
@@ -111,64 +120,66 @@ class window_render_model
         return layout_for(client_size_);
     }
 
-    void update_scroll_content(std::size_t history, bool alternate_active, std::size_t rows, bool resized) noexcept
+    void update_scroll_content(interop::history_row_count lock_top, std::size_t history, bool alternate_active,
+                               std::size_t rows, bool resized) noexcept
     {
         std::unique_lock lock{lock_};
         assert(initialized_);
-        if (scroll_content_initialized_ && !resized && history == scroll_history_ &&
-            alternate_active == scroll_alternate_active_ && rows == scroll_rows_)
-        {
-            return;
-        }
         if (scroll_content_initialized_ && alternate_active != scroll_alternate_active_)
         {
-            scroll_.request_row(0);
+            scroll_.request_content_reset();
         }
         scroll_history_ = history;
         scroll_alternate_active_ = alternate_active;
         scroll_rows_ = rows;
         scroll_content_initialized_ = true;
-        update_scroll_locked(resized);
+        const auto new_lock = update_scroll_locked(lock_top, resized);
+        // Content updates are not user scrolling. Outside alternate screen the
+        // UI must preserve the screen-authoritative F; only alternate reset is
+        // allowed to collapse it to the alt page's implicit zero anchor.
+        assert(alternate_active || new_lock == lock_top);
     }
 
-    void scroll_by_wheel(int delta) noexcept
+    [[nodiscard]] interop::history_row_count scroll_by_wheel(interop::history_row_count lock_top, int delta) noexcept
     {
         std::unique_lock lock{lock_};
         assert(initialized_ && scroll_content_initialized_);
         scroll_.request_wheel(delta);
-        update_scroll_locked(false);
+        return update_scroll_locked(lock_top, false);
     }
 
-    void scroll_by_drag_pixels(interop::scroll_render pixels) noexcept
+    [[nodiscard]] interop::history_row_count scroll_by_drag_pixels(interop::history_row_count lock_top,
+                                                                   interop::scroll_render pixels) noexcept
     {
         std::unique_lock lock{lock_};
         assert(initialized_ && scroll_content_initialized_);
         scroll_.request_drag(pixels);
-        update_scroll_locked(false);
+        return update_scroll_locked(lock_top, false);
     }
 
     void end_scroll_drag() noexcept
     {
         std::unique_lock lock{lock_};
         assert(initialized_ && scroll_content_initialized_);
-        scroll_.request_drag_end();
-        update_scroll_locked(false);
+        scroll_.end_drag();
     }
 
-    void scroll_by_rows(interop::scroll_rows rows) noexcept
+    [[nodiscard]] interop::history_row_count scroll_by_rows(interop::history_row_count lock_top,
+                                                            interop::scroll_rows rows) noexcept
     {
         std::unique_lock lock{lock_};
         assert(initialized_ && scroll_content_initialized_);
         scroll_.request_rows(rows);
-        update_scroll_locked(false);
+        return update_scroll_locked(lock_top, false);
     }
 
-    void set_scroll_row(interop::virtual_row_index history_row) noexcept
+    [[nodiscard]] interop::history_row_count set_scroll_row(interop::history_row_count lock_top,
+                                                            interop::virtual_row_index history_row) noexcept
     {
         std::unique_lock lock{lock_};
         assert(initialized_ && scroll_content_initialized_);
         scroll_.request_row(history_row);
-        update_scroll_locked(false);
+        return update_scroll_locked(lock_top, false);
     }
 
     void set_scrollbar_arrow_pressed(int arrow) noexcept
@@ -178,31 +189,66 @@ class window_render_model
         scroll_.set_arrow_pressed(arrow);
     }
 
-    [[nodiscard]] window_dip_scroll_snapshot scroll_snapshot() const noexcept
+    [[nodiscard]] window_dip_scroll_snapshot scroll_snapshot(interop::history_row_count lock_top,
+                                                             std::size_t history) const noexcept
     {
         std::shared_lock lock{lock_};
         assert(initialized_ && scroll_content_initialized_);
-        return window_dip_scroll_snapshot{scroll_.pixels(), scroll_.history_size(), scroll_.current_row(),
-                                          scroll_.arrow_pressed(), line_height_locked()};
+        const auto row_height = line_height_locked();
+        return window_dip_scroll_snapshot{scroll_.pixels(lock_top, history, row_height),
+                                          interop::to_history_row_count(history), scroll_.arrow_pressed(), row_height};
+    }
+
+    [[nodiscard]] scrollbar::geometry scrollbar_geometry(interop::history_row_count lock_top,
+                                                         std::size_t history) const noexcept
+    {
+        std::shared_lock lock{lock_};
+        assert(initialized_ && scroll_content_initialized_);
+        const auto client = client_size_;
+        const auto rows = std::max<std::size_t>(layout_for(client).rows(), 1);
+        const auto row_height = line_height_locked();
+        const auto history_count = interop::to_history_row_count(history);
+        const auto pixels = scroll_.pixels(lock_top, history_count, row_height);
+        const auto top = interop::scroll_view_top(history_count, pixels, row_height);
+        const auto state = scrollbar::state{interop::scroll_total_rows(history_count, interop::to_row_count(rows)),
+                                            interop::to_row_count(rows), top};
+        return scrollbar::compute(client.width - scrollbar::default_width, 0.0f, scrollbar::default_width,
+                                  client.height, state, scrollbar::track_inset);
+    }
+
+    [[nodiscard]] interop::scroll_rows scrollbar_track_rows(interop::history_row_count lock_top, std::size_t history,
+                                                            const scrollbar::geometry &geometry,
+                                                            interop::dip y) const noexcept
+    {
+        std::shared_lock lock{lock_};
+        assert(initialized_ && scroll_content_initialized_);
+        const auto travel = std::max(1.0f, geometry.track_height - geometry.thumb_height);
+        const auto fraction = std::clamp((y - geometry.track_y - geometry.thumb_height * 0.5f) / travel, 0.0f, 1.0f);
+        const auto row_height = line_height_locked();
+        const auto history_count = interop::to_history_row_count(history);
+        const auto pixels = scroll_.pixels(lock_top, history_count, row_height);
+        const auto current_top = interop::scroll_view_top(history_count, pixels, row_height);
+        const auto jump_top = static_cast<double>(fraction) * static_cast<double>(history);
+        return current_top - jump_top;
     }
 
     // Provider boundary: the renderer consumes physical pixels while the UI
     // state is in DIPs. This conversion happens once under the model lock.
-    [[nodiscard]] window_scroll_snapshot renderer_scroll_snapshot() const noexcept
+    [[nodiscard]] window_scroll_snapshot renderer_scroll_snapshot(interop::history_row_count lock_top,
+                                                                  std::size_t history) const noexcept
     {
         std::shared_lock lock{lock_};
         assert(initialized_ && scroll_content_initialized_);
         assert(dpi_ != 0);
         const auto scale = interop::dpi_scale(dpi_);
-        return window_scroll_snapshot{scroll_.pixels() * scale, scroll_.history_size(), scroll_.current_row(),
-                                      scroll_.arrow_pressed(), line_height_locked() * scale};
-    }
-
-    [[nodiscard]] interop::virtual_row_index scroll_row() const noexcept
-    {
-        std::shared_lock lock{lock_};
-        assert(initialized_ && scroll_content_initialized_);
-        return scroll_.current_row();
+        const auto row_height = line_height_locked();
+        return window_scroll_snapshot{scroll_.pixels(lock_top, history, row_height) * scale,
+                                      interop::to_history_row_count(history),
+                                      lock_top,
+                                      scroll_.residual() * scale,
+                                      scroll_.arrow_pressed(),
+                                      row_height * scale,
+                                      scroll_.k_active()};
     }
 
     void set_dark(bool dark) noexcept
@@ -232,31 +278,31 @@ class window_render_model
   private:
     [[nodiscard]] interop::scroll_render line_height_locked() const noexcept
     {
-        return static_cast<interop::scroll_render>(base_metrics_.ascent + base_metrics_.descent +
-                                                   base_metrics_.line_gap);
+        return static_cast<interop::scroll_render>(
+            interop::cell_line_height(base_metrics_.ascent, base_metrics_.descent, base_metrics_.line_gap));
     }
 
-    void update_scroll_locked(bool resized) noexcept
+    [[nodiscard]] interop::history_row_count update_scroll_locked(interop::history_row_count lock_top,
+                                                                  bool resized) noexcept
     {
         const auto row_height = line_height_locked();
         assert(row_height > 0.0);
-        scroll_.update_on_frame(scroll_history_, scroll_alternate_active_, scroll_rows_, row_height, resized,
-                                scroll_.pixels());
+        return scroll_.update_on_frame(lock_top, scroll_history_, scroll_alternate_active_, scroll_rows_, row_height,
+                                       resized);
     }
 
     [[nodiscard]] cell_grid_layout layout_for(interop::dip_extent client) const noexcept
     {
-        assert(base_metrics_.advance > 0.0f);
-        const auto line_height = base_metrics_.ascent + base_metrics_.descent + base_metrics_.line_gap;
-        assert(line_height > 0.0f);
-        const auto scrollbar_width = scrollbar::default_width;
-        const auto content_width = std::max(1.0f, client.width - scrollbar_width);
+        const auto line_height =
+            interop::cell_line_height(base_metrics_.ascent, base_metrics_.descent, base_metrics_.line_gap);
+        const auto content_width = interop::content_width_for_client(client.width, scrollbar::default_width);
         return cell_grid_layout::make(base_metrics_.advance, line_height, content_width, client.height);
     }
 
     mutable win32::srwlock lock_;
     uitext::cell_metrics base_metrics_{};
     interop::dip_extent client_size_{};
+    interop::window_extent physical_client_size_{};
     UINT dpi_{};
     window_scroll_state scroll_;
     std::size_t scroll_history_{};

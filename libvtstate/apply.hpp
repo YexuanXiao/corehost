@@ -26,6 +26,7 @@ namespace corehost::vtstate
         return true;
     case vtparser::vt_message_id::bell:
         ++state.bell_count;
+        state.output.bell_changed = true;
         return true;
     case vtparser::vt_message_id::char_backspace:
         if (buffer.cursor_x() > 0)

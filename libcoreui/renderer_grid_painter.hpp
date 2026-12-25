@@ -14,6 +14,7 @@
 #include "renderer_row_cache.hpp"
 #include "renderer_row_quad_cache.hpp"
 #include "renderer_view.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 #include "libuitext/text_engine.hpp"
 
 #include <algorithm>
@@ -71,7 +72,7 @@ class renderer_grid_painter
     }
     [[nodiscard]] interop::render cell_height() const noexcept
     {
-        return frame_.metrics.ascent + frame_.metrics.descent + frame_.metrics.line_gap;
+        return interop::cell_line_height(frame_.metrics.ascent, frame_.metrics.descent, frame_.metrics.line_gap);
     }
     // Paints one row into row-local background/selection/text caches and
     // returns whether the row contains blinking text.
@@ -125,7 +126,7 @@ class renderer_grid_painter
                             const renderer_view &view, const renderer_row_cache &rows, renderer_glyph_cache &glyphs,
                             renderer_presenter &presenter, interop::column_count x, interop::row_count y,
                             const screen::cell &cell, const screen::text_style &style, config::console_color foreground,
-                            bool complex);
+                            interop::render text_alpha, bool complex);
     void paint_background(const config::corehost_config &config, const config::color_scheme &scheme,
                           const renderer_view &view, const renderer_row_cache &rows, renderer_glyph_cache &glyphs,
                           renderer_presenter &presenter, interop::column_count x, interop::row_count y,
@@ -206,7 +207,6 @@ class renderer_grid_painter
     interop::render glyph_sample_{};
     interop::render color_scale_{};
     interop::render atlas_scale_{};
-    interop::render text_alpha_{};
     bool reverse_{};
     bool row_has_blinking_{};
 };
@@ -805,8 +805,7 @@ inline const uitext::atlas_region *renderer_grid_painter::find_text_region(rende
     const auto *region = glyphs.find_glyph(scalar, style);
     if (region == nullptr)
     {
-        const char16_t text[1]{scalar};
-        region = glyphs.find_transient(std::u16string_view{text, 1}, style);
+        region = glyphs.find_transient(scalar, style);
     }
     return region;
 }
@@ -869,7 +868,7 @@ inline void renderer_grid_painter::paint_text(renderer_glyph_cache &glyphs, inte
         return;
     }
     assert(value.is_scalar());
-    const auto scalar = value.text_unit();
+    const auto scalar = value.primary();
     const bool box_drawing = uitext::box_drawing::contains(scalar);
     assert(box_drawing || !is_complex_cell(value));
     if (!box_drawing && scalar == u' ')
@@ -894,7 +893,7 @@ inline void renderer_grid_painter::paint_cell_content(const config::corehost_con
                                                       renderer_presenter &presenter, interop::column_count x,
                                                       interop::row_count y, const screen::cell &cell,
                                                       const screen::text_style &style, config::console_color foreground,
-                                                      bool complex)
+                                                      interop::render text_alpha, bool complex)
 {
     if (cell.has_image())
     {
@@ -913,7 +912,7 @@ inline void renderer_grid_painter::paint_cell_content(const config::corehost_con
     {
         return;
     }
-    paint_text(glyphs, x, y, cell, foreground, text_alpha_, text_style_font_style(style));
+    paint_text(glyphs, x, y, cell, foreground, text_alpha, text_style_font_style(style));
 }
 
 inline void renderer_grid_painter::paint_cell(const config::corehost_config &config, const config::color_scheme &scheme,
@@ -934,14 +933,12 @@ inline void renderer_grid_painter::paint_cell(const config::corehost_config &con
     const auto &palette = scheme.palette;
     const auto foreground = cell_foreground(config, scheme, style);
     const auto background = background_color(style, palette);
-    text_alpha_ = quad_utils::has_attribute(style, screen::text_style_attribute::faint) &&
-                          palette.faint == config::faint_mode::alpha
-                      ? 0.5f
-                      : 1.0f;
+    const auto text_alpha = text_style_alpha(config, scheme, style);
     paint_background(config, scheme, view, rows, glyphs, presenter, x, y, background, cell.width());
     paint_decorations(config, scheme, view, rows, glyphs, presenter, x, y, style, foreground, background, cell.width(),
-                      text_alpha_);
-    paint_cell_content(config, scheme, view, rows, glyphs, presenter, x, y, cell, style, foreground, complex);
+                      text_alpha);
+    paint_cell_content(config, scheme, view, rows, glyphs, presenter, x, y, cell, style, foreground, text_alpha,
+                       complex);
 }
 
 } // namespace corehost::window

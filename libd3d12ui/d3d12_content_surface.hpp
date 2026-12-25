@@ -30,11 +30,9 @@ class d3d12_content_surface final
     d3d12_content_surface(const d3d12_content_surface &) = delete;
     d3d12_content_surface &operator=(const d3d12_content_surface &) = delete;
 
-    device_result initialize(ID3D12Device *device, d3d12_command_queue &queue, interop::window_extent extent)
+    device_result initialize(ID3D12Device &device, d3d12_command_queue &queue, interop::window_extent extent)
     {
-        assert(device != nullptr);
         assert(extent.width > 0 && extent.height > 0);
-        device_.copy_from(device);
         extent_ = extent;
         if (const auto result = rtv_heap_.initialize(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, false);
             result != device_result::success)
@@ -53,14 +51,14 @@ class d3d12_content_surface final
         desc.SampleDesc.Count = 1;
         desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
         desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-        if (const auto result = check_result(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                                                             D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr,
-                                                                             IID_PPV_ARGS(texture_.put())));
+        if (const auto result = check_result(device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                                            D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr,
+                                                                            IID_PPV_ARGS(texture_.put())));
             result != device_result::success)
         {
             return result;
         }
-        device->CreateRenderTargetView(texture_.get(), nullptr, rtv_heap_.cpu_handle(0));
+        device.CreateRenderTargetView(texture_.get(), nullptr, rtv_heap_.cpu_handle(0));
         if (const auto result = swapchain_.initialize(device, queue, extent); result != device_result::success)
         {
             return result;
@@ -78,19 +76,19 @@ class d3d12_content_surface final
         return device_result::success;
     }
 
-    void begin_content(ID3D12GraphicsCommandList *command_list) noexcept
+    void begin_content(ID3D12GraphicsCommandList &command_list) noexcept
     {
-        assert(command_list != nullptr && texture_ != nullptr);
+        assert(texture_ != nullptr);
         D3D12_RESOURCE_BARRIER barrier{};
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         barrier.Transition.pResource = texture_.get();
         barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-        command_list->ResourceBarrier(1, &barrier);
+        command_list.ResourceBarrier(1, &barrier);
     }
 
-    device_result end_content(ID3D12GraphicsCommandList *command_list, UINT &buffer_index, D3D12_RECT dirty_rect)
+    device_result end_content(ID3D12GraphicsCommandList &command_list, UINT &buffer_index, D3D12_RECT dirty_rect)
     {
         D3D12_RESOURCE_BARRIER barrier{};
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -98,24 +96,24 @@ class d3d12_content_surface final
         barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
-        command_list->ResourceBarrier(1, &barrier);
+        command_list.ResourceBarrier(1, &barrier);
 
         add_pending(dirty_rect);
 
-        ID3D12Resource *buffer{};
-        if (const auto result = swapchain_.begin_copy_frame(command_list, buffer, buffer_index);
+        if (const auto result = swapchain_.begin_copy_frame(command_list, buffer_index);
             result != device_result::success)
         {
             return result;
         }
+        auto &buffer = swapchain_.back_buffer(buffer_index);
         auto &pending = pending_[buffer_index];
         if (pending.empty())
         {
-            command_list->CopyResource(buffer, texture_.get());
+            command_list.CopyResource(&buffer, texture_.get());
         }
         else if (is_full_rect(pending.front()))
         {
-            command_list->CopyResource(buffer, texture_.get());
+            command_list.CopyResource(&buffer, texture_.get());
         }
         else
         {
@@ -124,7 +122,7 @@ class d3d12_content_surface final
             source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
             source.SubresourceIndex = 0;
             D3D12_TEXTURE_COPY_LOCATION destination{};
-            destination.pResource = buffer;
+            destination.pResource = &buffer;
             destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
             destination.SubresourceIndex = 0;
             for (const auto &rect : pending)
@@ -132,7 +130,7 @@ class d3d12_content_surface final
                 const D3D12_BOX box{
                     0, static_cast<UINT>(rect.top), 0, static_cast<UINT>(rect.right), static_cast<UINT>(rect.bottom),
                     1};
-                command_list->CopyTextureRegion(&destination, 0, static_cast<UINT>(rect.top), 0, &source, &box);
+                command_list.CopyTextureRegion(&destination, 0, static_cast<UINT>(rect.top), 0, &source, &box);
             }
         }
         pending.clear();
@@ -145,11 +143,6 @@ class d3d12_content_surface final
         return swapchain_.present(buffer_index, nullptr);
     }
 
-    [[nodiscard]] ID3D12Resource *texture() noexcept
-    {
-        return texture_.get();
-    }
-
     [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE rtv() const noexcept
     {
         return rtv_heap_.cpu_handle(0);
@@ -160,14 +153,9 @@ class d3d12_content_surface final
         return extent_;
     }
 
-    [[nodiscard]] d3d12_swapchain &swapchain() noexcept
+    [[nodiscard]] const winrt::com_ptr<IDXGISwapChain3> &swapchain_handle() const noexcept
     {
-        return swapchain_;
-    }
-
-    [[nodiscard]] IDXGISwapChain3 *swapchain_ptr() noexcept
-    {
-        return swapchain_.get();
+        return swapchain_.handle();
     }
 
     void reset() noexcept
@@ -175,7 +163,6 @@ class d3d12_content_surface final
         swapchain_.reset();
         rtv_heap_.reset();
         texture_ = {};
-        device_ = {};
         extent_ = {};
         for (auto &buffer_pending : pending_)
         {
@@ -238,7 +225,6 @@ class d3d12_content_surface final
         }
     }
 
-    winrt::com_ptr<ID3D12Device> device_;
     interop::window_extent extent_{};
     winrt::com_ptr<ID3D12Resource> texture_;
     d3d12_descriptor_heap rtv_heap_;

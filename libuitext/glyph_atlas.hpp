@@ -16,30 +16,17 @@ namespace corehost::uitext
 class glyph_atlas
 {
   public:
-    explicit glyph_atlas(std::uint32_t size = 1024)
-        : size_{size}, pixels_(static_cast<std::size_t>(size) * size, 0),
-          transient_rows_{std::max<std::uint32_t>(2, size / 4)}
+    explicit glyph_atlas(std::uint32_t size = 1024) : size_{size}, transient_rows_{std::max<std::uint32_t>(2, size / 4)}
     {
         assert(size_ > 0);
-        pixels_.front() = 0xFF;
-        shelf_y_ = transient_rows_;
-        dirty_ = true;
+        reset_storage();
     }
 
     void reset()
     {
-        pixels_.assign(static_cast<std::size_t>(size_) * size_, 0);
-        pixels_.front() = 0xFF;
-        shelf_x_ = 0;
-        shelf_y_ = transient_rows_;
-        shelf_height_ = 0;
-        transient_x_ = 0;
-        transient_y_ = 1;
-        transient_height_ = 0;
-        free_regions_.clear();
+        reset_storage();
         reset_requested_ = false;
         growth_requested_ = false;
-        dirty_ = true;
     }
 
     // Returns true when the whole atlas was reset or enlarged. Cache maps must
@@ -47,44 +34,32 @@ class glyph_atlas
     bool begin_frame() noexcept
     {
         bool reset = false;
-        if (growth_requested_ && size_ < 8192)
+        if (growth_requested_)
         {
-            size_ *= 2;
-            transient_rows_ = std::max<std::uint32_t>(2, size_ / 4);
-            pixels_.assign(static_cast<std::size_t>(size_) * size_, 0);
-            pixels_.front() = 0xFF;
-            shelf_x_ = 0;
-            shelf_y_ = transient_rows_;
-            shelf_height_ = 0;
-            free_regions_.clear();
-            growth_requested_ = false;
-            reset = true;
-        }
-        else if (growth_requested_)
-        {
+            if (size_ < 8192)
+            {
+                size_ *= 2;
+                transient_rows_ = std::max<std::uint32_t>(2, size_ / 4);
+                reset = true;
+            }
             growth_requested_ = false;
         }
-
         if (reset_requested_)
         {
             reset = true;
+            reset_requested_ = false;
         }
 
         if (reset)
         {
-            pixels_.assign(static_cast<std::size_t>(size_) * size_, 0);
-            pixels_.front() = 0xFF;
-            shelf_x_ = 0;
-            shelf_y_ = transient_rows_;
-            shelf_height_ = 0;
-            free_regions_.clear();
-            reset_requested_ = false;
-            dirty_ = true;
+            reset_storage();
         }
-
-        transient_x_ = 0;
-        transient_y_ = 1;
-        transient_height_ = 0;
+        else
+        {
+            transient_x_ = 0;
+            transient_y_ = 1;
+            transient_height_ = 0;
+        }
         return reset;
     }
 
@@ -104,11 +79,6 @@ class glyph_atlas
         assert(std::none_of(free_regions_.begin(), free_regions_.end(), same_region_predicate{region}));
         region.color = no_glyph_color;
         free_regions_.push_back(region);
-    }
-
-    [[nodiscard]] std::size_t free_region_count() const noexcept
-    {
-        return free_regions_.size();
     }
 
     [[nodiscard]] bool add(std::uint32_t width, std::uint32_t height, int left, int top, bool transient,
@@ -223,6 +193,20 @@ class glyph_atlas
     }
 
   private:
+    void reset_storage() noexcept
+    {
+        pixels_.assign(static_cast<std::size_t>(size_) * size_, 0);
+        pixels_.front() = 0xFF;
+        shelf_x_ = 0;
+        shelf_y_ = transient_rows_;
+        shelf_height_ = 0;
+        transient_x_ = 0;
+        transient_y_ = 1;
+        transient_height_ = 0;
+        free_regions_.clear();
+        dirty_ = true;
+    }
+
     [[nodiscard]] static bool same_region(const atlas_region &left, const atlas_region &right) noexcept
     {
         return left.x == right.x && left.y == right.y && left.width == right.width && left.height == right.height;

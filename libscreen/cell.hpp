@@ -217,6 +217,8 @@ struct cell
 {
     static constexpr std::uint8_t max_cluster_length = 255;
 
+    // Stored unit. Blank cells leave this at 0 so default initialization stays
+    // all-zero; use text_unit() where a display space is required.
     char16_t primary_{};
     cell_type type_ : 4;
     cell_width width_ : 4;
@@ -231,7 +233,6 @@ struct cell
                                               cell_hyperlink hyperlink = no_cell_hyperlink) noexcept
     {
         cell result;
-        result.primary_ = u' ';
         result.type_ = cell_type::blank;
         result.width_ = cell_width::narrow;
         result.flags_ = cell_flags::none;
@@ -341,6 +342,7 @@ struct cell
         return primary_;
     }
 
+    // Display unit for text output: blank and background cells expose a space.
     [[nodiscard]] constexpr char16_t text_unit() const noexcept
     {
         return is_blank() ? u' ' : primary_;

@@ -4,7 +4,6 @@
 
 #include "deque.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -41,11 +40,6 @@ class transient_cache
     void clear() noexcept
     {
         regions_.clear();
-    }
-
-    [[nodiscard]] std::size_t size() const noexcept
-    {
-        return regions_.size();
     }
 
   private:

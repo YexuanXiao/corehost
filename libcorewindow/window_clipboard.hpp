@@ -7,9 +7,7 @@
 #include <Windows.h>
 
 #include <cstddef>
-#include <optional>
 #include <string>
-#include <string_view>
 
 namespace corehost::window
 {
@@ -23,7 +21,7 @@ class window_clipboard
     {
     }
 
-    [[nodiscard]] bool copy_text(HWND owner, std::u16string_view text) const
+    [[nodiscard]] bool copy_text(HWND owner, win32::u16cstring_view text) const
     {
         if (!clipboard_write_allowed(config_) || text.empty())
         {
@@ -45,48 +43,49 @@ class window_clipboard
         return board.opened() && ::EmptyClipboard() != FALSE;
     }
 
-    [[nodiscard]] std::optional<std::u16string> read_text_for_clipboard_query(HWND owner) const
+    [[nodiscard]] std::u16string read_text_for_clipboard_query(HWND owner) const
     {
         if (!clipboard_read_allowed(config_))
         {
-            return std::nullopt;
+            return {};
         }
 
         clipboard board{owner};
-        auto data = board.read_text();
-        if (!data || !data->valid())
+        const auto data = board.read_text();
+        if (!data.valid())
         {
-            return std::nullopt;
+            return {};
         }
-        return std::u16string{data->view()};
+        const auto view = data.view();
+        return std::u16string{view.data(), view.size()};
     }
 
-    [[nodiscard]] std::optional<std::u16string> read_text(HWND owner, std::size_t cells) const
+    [[nodiscard]] std::u16string read_text(HWND owner, std::size_t cells) const
     {
         if (!clipboard_read_allowed(config_))
         {
-            return std::nullopt;
+            return {};
         }
 
         clipboard board{owner};
-        auto data = board.read_text();
-        if (!data || !data->valid())
+        const auto data = board.read_text();
+        if (!data.valid())
         {
-            return std::nullopt;
+            return {};
         }
 
-        const auto view = data->view();
+        const auto view = data.view();
         if (!clipboard_paste_fits(config_, view.size() * sizeof(char16_t), cells))
         {
-            return std::nullopt;
+            return {};
         }
 
-        return std::u16string{view};
+        return std::u16string{view.data(), view.size()};
     }
 
     // Applies the paste-stream transformation. bracketed must already combine
     // VT input and mode 2004; the user cli config can still disable wrapping.
-    [[nodiscard]] std::u16string format_paste(std::u16string_view text, bool bracketed, bool vt_input) const
+    [[nodiscard]] std::u16string format_paste(win32::u16cstring_view text, bool bracketed, bool vt_input) const
     {
         const bool wrap = bracketed && config_.clipboard.bracketed_paste;
         std::u16string result;

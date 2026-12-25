@@ -1,7 +1,6 @@
 #pragma once
 
 #include "d3d12_descriptor_heap.hpp"
-#include "d3d12_frame_recorder.hpp"
 #include "d3d12_pipeline_state.hpp"
 #include "d3d12_quad_types.hpp"
 #include "d3d12_root_signature.hpp"
@@ -26,9 +25,8 @@ class d3d12_text_pipeline final
     d3d12_text_pipeline(const d3d12_text_pipeline &) = delete;
     d3d12_text_pipeline &operator=(const d3d12_text_pipeline &) = delete;
 
-    device_result initialize(ID3D12Device *device)
+    device_result initialize(ID3D12Device &device)
     {
-        assert(device != nullptr);
         D3D12_DESCRIPTOR_RANGE srv_range{};
         srv_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         srv_range.NumDescriptors = 1;
@@ -96,7 +94,7 @@ class d3d12_text_pipeline final
         };
 
         D3D12_GRAPHICS_PIPELINE_STATE_DESC pipeline_desc{};
-        pipeline_desc.pRootSignature = root_signature_.get();
+        pipeline_desc.pRootSignature = &root_signature_.get();
         pipeline_desc.VS = {text_vertex_shader, sizeof(text_vertex_shader)};
         pipeline_desc.PS = {text_pixel_shader, sizeof(text_pixel_shader)};
         pipeline_desc.InputLayout = {input_elements, static_cast<UINT>(std::size(input_elements))};
@@ -121,23 +119,22 @@ class d3d12_text_pipeline final
         return pipeline_state_.initialize(device, pipeline_desc);
     }
 
-    void draw(d3d12_frame_recorder &recorder, d3d12_descriptor_heap &heap, UINT descriptor_index,
+    void draw(ID3D12GraphicsCommandList &command_list, d3d12_descriptor_heap &heap, UINT descriptor_index,
               const D3D12_VERTEX_BUFFER_VIEW &instances, UINT instance_count, float contrast,
               const std::array<float, 4> &gamma_ratios) const
     {
         assert(instance_count != 0);
-        auto *command_list = recorder.command_list();
-        ID3D12DescriptorHeap *heaps[]{heap.get()};
-        command_list->SetDescriptorHeaps(1, heaps);
-        command_list->SetGraphicsRootSignature(root_signature_.get());
-        command_list->SetPipelineState(pipeline_state_.get());
-        command_list->SetGraphicsRootDescriptorTable(0, heap.gpu_handle(descriptor_index));
+        ID3D12DescriptorHeap *heaps[]{&heap.get()};
+        command_list.SetDescriptorHeaps(1, heaps);
+        command_list.SetGraphicsRootSignature(&root_signature_.get());
+        command_list.SetPipelineState(&pipeline_state_.get());
+        command_list.SetGraphicsRootDescriptorTable(0, heap.gpu_handle(descriptor_index));
         const float constants[8] = {
             gamma_ratios[0], gamma_ratios[1], gamma_ratios[2], gamma_ratios[3], contrast, 0.0f, 0.0f, 0.0f};
-        command_list->SetGraphicsRoot32BitConstants(1, 8, constants, 0);
-        command_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        command_list->IASetVertexBuffers(0, 1, &instances);
-        command_list->DrawInstanced(4, instance_count, 0, 0);
+        command_list.SetGraphicsRoot32BitConstants(1, 8, constants, 0);
+        command_list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        command_list.IASetVertexBuffers(0, 1, &instances);
+        command_list.DrawInstanced(4, instance_count, 0, 0);
     }
 
     void reset() noexcept

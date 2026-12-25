@@ -4,6 +4,7 @@
 #include "console_output.hpp"
 #include "libconsolestate/console_state.hpp"
 #include "input.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 #include "libscreen/screen_buffer.hpp"
 #include "win32/event.hpp"
 
@@ -84,6 +85,22 @@ class console_context
         state_.resize(width, height);
         screen_.resize(interop::cell_extent{interop::to_column_count(width), interop::to_row_count(height)},
                        state_.default_style);
+        screen_.set_viewport(interop::cell_rect{0, 0, interop::to_column_count(width), interop::to_row_count(height)});
+    }
+
+    // UI window resize can provide the old visible row window so only the
+    // visible history lines are reflowed; non-UI resize keeps the full path.
+    void resize_window(std::uint16_t width, std::uint16_t height, interop::row_window visible) noexcept
+    {
+        if (width == 0 || height == 0)
+        {
+            return;
+        }
+
+        state_.resize(width, height);
+        screen_.resize_with_visible_history(
+            interop::cell_extent{interop::to_column_count(width), interop::to_row_count(height)}, state_.default_style,
+            visible);
         screen_.set_viewport(interop::cell_rect{0, 0, interop::to_column_count(width), interop::to_row_count(height)});
     }
 

@@ -37,6 +37,7 @@ target_sources(common
                 utility/crtdbg.hpp
                 utility/diagnostic_report.hpp
                 utility/env.hpp
+                utility/file_handle.hpp
                 utility/isa_features.hpp
                 utility/log.hpp
                 utility/simd_support.hpp
@@ -55,6 +56,7 @@ target_sources(common
                 win32/error.hpp
                 win32/event.hpp
                 win32/file.hpp
+                win32/global_memory.hpp
                 win32/handle.hpp
                 win32/hcon.hpp
                 win32/hresult.hpp

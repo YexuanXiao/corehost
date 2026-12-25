@@ -21,7 +21,7 @@ int main()
         return EXIT_FAILURE;
     }
 
-    source.set_caret_rect(RECT{0, 0, 1, 1});
+    source.set_caret_rect_client(RECT{0, 0, 1, 1});
     (void)::PostMessageW(source.handle(), WM_CLOSE, 0, 0);
     source.stop_and_join();
     std::printf("window tsf enabled smoke passed\n");

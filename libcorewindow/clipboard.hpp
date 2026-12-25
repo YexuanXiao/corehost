@@ -2,10 +2,12 @@
 
 #include <Windows.h>
 
+#include "win32/global_memory.hpp"
+#include "win32/string.hpp"
+
 #include <cstddef>
 #include <cstring>
-#include <optional>
-#include <string_view>
+#include <utility>
 
 namespace corehost::window
 {
@@ -39,37 +41,36 @@ class clipboard_text
 {
   public:
     clipboard_text() = default;
-    explicit clipboard_text(HANDLE data) noexcept : data_{data}
+    explicit clipboard_text(HANDLE data) noexcept : lock_{static_cast<HGLOBAL>(data)}
     {
-        if (data_ != nullptr)
+        const auto *text = static_cast<const char16_t *>(lock_.get());
+        if (text == nullptr)
         {
-            text_ = static_cast<const char16_t *>(::GlobalLock(data_));
-            if (text_ != nullptr)
-            {
-                const auto bytes = ::GlobalSize(data_);
-                length_ = bytes / sizeof(char16_t);
-                while (length_ > 0 && text_[length_ - 1] == 0)
-                {
-                    --length_;
-                }
-            }
+            return;
         }
+        const auto bytes = ::GlobalSize(lock_.handle());
+        const auto units = bytes / sizeof(char16_t);
+        if (units == 0 || text[units - 1] != 0)
+        {
+            return;
+        }
+        length_ = units;
+        while (length_ > 0 && text[length_ - 1] == 0)
+        {
+            --length_;
+        }
+        text_ = text;
     }
 
-    ~clipboard_text()
-    {
-        if (text_ != nullptr)
-        {
-            ::GlobalUnlock(data_);
-        }
-    }
+    ~clipboard_text() = default;
 
     clipboard_text(const clipboard_text &) = delete;
     clipboard_text &operator=(const clipboard_text &) = delete;
-    clipboard_text(clipboard_text &&other) noexcept : data_{other.data_}, text_{other.text_}, length_{other.length_}
+
+    clipboard_text(clipboard_text &&other) noexcept
+        : lock_{std::move(other.lock_)}, text_{other.text_}, length_{other.length_}
     {
         other.text_ = nullptr;
-        other.data_ = nullptr;
         other.length_ = 0;
     }
     clipboard_text &operator=(clipboard_text &&) = delete;
@@ -78,13 +79,13 @@ class clipboard_text
     {
         return text_ != nullptr;
     }
-    [[nodiscard]] std::u16string_view view() const noexcept
+    [[nodiscard]] win32::u16cstring_view view() const noexcept
     {
         return {text_, length_};
     }
 
   private:
-    HANDLE data_{};
+    win32::global_lock lock_;
     const char16_t *text_{};
     std::size_t length_{};
 };
@@ -104,41 +105,42 @@ class clipboard
         return lock_.opened();
     }
 
-    [[nodiscard]] std::optional<clipboard_text> read_text() const
+    [[nodiscard]] clipboard_text read_text() const
     {
         if (!opened())
         {
-            return std::nullopt;
+            return {};
         }
         return clipboard_text{::GetClipboardData(CF_UNICODETEXT)};
     }
 
-    [[nodiscard]] bool write_text(std::u16string_view text) const
+    [[nodiscard]] bool write_text(win32::u16cstring_view text) const
     {
         if (!opened())
         {
             return false;
         }
         const auto bytes = (text.size() + 1) * sizeof(char16_t);
-        HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if (memory == nullptr)
+        win32::global_memory memory{static_cast<HGLOBAL>(::GlobalAlloc(GMEM_MOVEABLE, bytes))};
+        if (!memory.valid())
         {
             return false;
         }
-        auto *destination = static_cast<char16_t *>(::GlobalLock(memory));
-        if (destination == nullptr)
         {
-            ::GlobalFree(memory);
+            win32::global_lock lock{memory.get()};
+            auto *destination = static_cast<char16_t *>(lock.get());
+            if (destination == nullptr)
+            {
+                return false;
+            }
+            std::memcpy(destination, text.data(), text.size() * sizeof(char16_t));
+            destination[text.size()] = 0;
+        }
+        if (::EmptyClipboard() == FALSE || ::SetClipboardData(CF_UNICODETEXT, memory.get()) == nullptr)
+        {
             return false;
         }
-        std::memcpy(destination, text.data(), text.size() * sizeof(char16_t));
-        destination[text.size()] = 0;
-        ::GlobalUnlock(memory);
-        if (::EmptyClipboard() == FALSE || ::SetClipboardData(CF_UNICODETEXT, memory) == nullptr)
-        {
-            ::GlobalFree(memory);
-            return false;
-        }
+        (void)memory.release();
         return true;
     }
 

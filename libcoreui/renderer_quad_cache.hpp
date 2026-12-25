@@ -81,32 +81,6 @@ class renderer_quad_cache
         return static_cast<interop::element_count>(text_.size());
     }
 
-    [[nodiscard]] interop::element_count color_count() const noexcept
-    {
-        return static_cast<interop::element_count>(color_.size());
-    }
-
-    [[nodiscard]] interop::element_count image_count() const noexcept
-    {
-        return static_cast<interop::element_count>(image_.size());
-    }
-
-    void translate_y(interop::render delta) noexcept
-    {
-        for (auto &quad : text_)
-        {
-            quad.y += delta;
-        }
-        for (auto &quad : color_)
-        {
-            quad.y += delta;
-        }
-        for (auto &quad : image_)
-        {
-            quad.quad.y += delta;
-        }
-    }
-
   private:
     utility::raw_byte_vector<text_quad> text_;
     utility::raw_byte_vector<text_quad> color_;

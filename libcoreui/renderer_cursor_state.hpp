@@ -10,6 +10,7 @@
 #include "renderer_view.hpp"
 #include "libconfig/config.hpp"
 #include "libinterop/render_geometry.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -113,7 +114,8 @@ class renderer_cursor_state
         assert(slot_ < content_rows);
         const screen::coord position{frame_state.cursor_position().x, static_cast<int>(slot_)};
         append_cursor_quad(position, frame_state.cursor_appearance(), config, rows, rows.styles(), content_columns,
-                           content_rows, metrics.advance, metrics.ascent + metrics.descent + metrics.line_gap, scheme,
+                           content_rows, metrics.advance,
+                           interop::cell_line_height(metrics.ascent, metrics.descent, metrics.line_gap), scheme,
                            scheme.palette, static_cast<interop::render>(glyphs.atlas_size()));
     }
 

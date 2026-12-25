@@ -8,6 +8,7 @@
 #include "libuitext/color_cell_atlas.hpp"
 #include "libconfig/config.hpp"
 #include "renderer_frame_state.hpp"
+#include "renderer_content_surface.hpp"
 #include "renderer_composition_state.hpp"
 #include "renderer_view.hpp"
 #include "renderer_row_cache.hpp"
@@ -34,6 +35,7 @@
 #include "libuitext/text_engine.hpp"
 #include "libinterop/virtual_geometry.hpp"
 #include "libinterop/window_geometry.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 #include "common/win32/composition_clock.hpp"
 #include "common/win32/event.hpp"
 #include "common/win32/handle.hpp"
@@ -99,12 +101,14 @@ class renderer_view_worker
         return initial_metrics_;
     }
 
-    void start(HWND window, UINT dpi)
+    void start(HWND window, UINT dpi, interop::window_extent client_extent)
     {
         assert(window != nullptr);
         window_ = window;
         assert(dpi != 0);
         initial_dpi_ = dpi;
+        assert(client_extent.width > 0 && client_extent.height > 0);
+        initial_client_extent_ = client_extent;
         thread_host_.start(&renderer_view_worker::thread_entry, this);
     }
 
@@ -122,7 +126,7 @@ class renderer_view_worker
 
     [[nodiscard]] d3d12ui::content_view_state composition_content_view() const noexcept
     {
-        return content_painter_.make_content_view(content_window_, static_cast<float>(frame_size_.width));
+        return content_painter_.make_content_view(content_window_, frame_size_);
     }
 
     d3d12ui::device_result present_overlay_state(bool content_geometry_changed)
@@ -138,9 +142,10 @@ class renderer_view_worker
         scrollbar_visual_.update_on_frame(
             view_.alternate_active(), view_.scrollbar_hovered(), config_.accessibility.reduce_motion,
             scrollbar::expand_frames, frame_size_, view_.dpi(),
-            interop::to_virtual_row_count(scroll_snapshot_.history + frame_rows_), interop::to_row_count(frame_rows_),
-            scroll_snapshot_.view_top(), frame_overlay_redraw_);
-        if (scrollbar_visual_.visual_changed() || scrollbar_visual_.geometry_changed())
+            interop::scroll_total_rows(scroll_snapshot_.history, frame_rows_), interop::to_row_count(frame_rows_),
+            interop::scroll_view_top(scroll_snapshot_.history, scroll_snapshot_.pixels, scroll_snapshot_.row_height),
+            frame_overlay_redraw_);
+        if (scrollbar_visual_.visual_changed())
         {
             LOG2("scrollbar state visible=%d thumb_y=%.1f bar=%u visual=%d geom=%d",
                  scrollbar_visual_.visible() ? 1 : 0, scrollbar_visual_.thumb_y(), scrollbar_visual_.bar_width(),
@@ -175,6 +180,7 @@ class renderer_view_worker
         scroll_only_frame_ = false;
         content_damage_.reset_frame();
         window_slide_full_ = false;
+        frame_client_extent_changed_ = false;
     }
 
     void update_frame_dpi(bool &cursor_dirty)
@@ -192,11 +198,12 @@ class renderer_view_worker
     void update_frame_metrics()
     {
         frame_metrics_ = text_.metrics();
-        const auto text_row_height = frame_metrics_.ascent + frame_metrics_.descent + frame_metrics_.line_gap;
-        frame_row_height_ = scroll_snapshot_.row_height;
-        assert(frame_row_height_ > 0.0);
-        assert((text_row_height > frame_row_height_ ? text_row_height - frame_row_height_
-                                                    : frame_row_height_ - text_row_height) <= 0.001f);
+        const auto text_row_height =
+            interop::cell_line_height(frame_metrics_.ascent, frame_metrics_.descent, frame_metrics_.line_gap);
+        const auto frame_row_height = scroll_snapshot_.row_height;
+        assert(frame_row_height > 0.0);
+        assert((text_row_height > frame_row_height ? text_row_height - frame_row_height
+                                                   : frame_row_height - text_row_height) <= 0.001f);
         const auto metrics = console::terminal_metrics{
             .cell_width_px = static_cast<interop::window_dimension>(frame_metrics_.advance),
             .cell_height_px = static_cast<interop::window_dimension>(text_row_height),
@@ -226,13 +233,16 @@ class renderer_view_worker
 
     void update_content_geometry()
     {
-        const auto row_height = std::max(1.0, frame_row_height_);
+        const auto row_height = std::max(1.0, scroll_snapshot_.row_height);
+        const bool scroll_window_changed = content_scroll_window_active_ != scroll_snapshot_.k_active;
         const bool content_geometry_changed = !content_painter_.configured() || frame_resized_ || frame_dpi_changed_ ||
                                               content_window_.visible_rows() != frame_rows_ ||
-                                              content_window_.row_height() != row_height;
+                                              content_window_.row_height() != row_height || scroll_window_changed;
         if (content_geometry_changed)
         {
-            content_window_.update_on_layout(frame_rows_, static_cast<double>(frame_size_.width), row_height);
+            content_window_.update_on_layout(frame_rows_, static_cast<double>(frame_size_.width), row_height,
+                                             scroll_snapshot_.k_active);
+            content_scroll_window_active_ = scroll_snapshot_.k_active;
             content_rows_ = content_window_.window_rows();
             content_slide_chunk_ = content_window_.safe_slide_chunk(32);
             assert(content_slide_chunk_ > 0 && content_slide_chunk_ <= frame_rows_);
@@ -258,15 +268,14 @@ class renderer_view_worker
     void slide_content_window()
     {
         const auto history = view_.history_size();
-        content_window_.set_total_rows(
-            interop::to_virtual_row_count(static_cast<interop::virtual_row_count>(history) + frame_rows_));
-        const auto view_top = scroll_snapshot_.view_top();
+        content_window_.set_total_rows(interop::scroll_total_rows(interop::to_history_row_count(history), frame_rows_));
+        const auto view_top =
+            interop::scroll_view_top(scroll_snapshot_.history, scroll_snapshot_.pixels, scroll_snapshot_.row_height);
         const auto old_window_top = content_window_.window_top();
         (void)content_window_.slide(view_top, content_slide_chunk_);
         window_slide_delta_ =
             static_cast<std::ptrdiff_t>(content_window_.window_top()) - static_cast<std::ptrdiff_t>(old_window_top);
         slide_old_top_ = old_window_top;
-        content_top_ = content_window_.window_top();
         content_rows_ = content_window_.window_rows();
     }
 
@@ -304,7 +313,7 @@ class renderer_view_worker
             content_damage_.partial() || !content_painter_.configured() || !content_painter_.visible() ||
             !frame_scroll_changed_ || scroll_snapshot_.pixels <= 0.0 || cursor_state_.visible() ||
             scrollbar_visual_.animation_active() || view_.scrollbar_hovered() != scrollbar_visual_.hovered() ||
-            content_painter_.has_blinking_text())
+            content_painter_.has_blinking_text() || frame_client_extent_changed_)
         {
             return false;
         }
@@ -352,13 +361,20 @@ class renderer_view_worker
 
     void update_content_surface()
     {
-        const auto content_extent = interop::window_extent{
-            frame_size_.width, static_cast<interop::window_dimension>(content_window_.surface_height_px())};
         update_scrollbar_state();
         const auto bar_width = scrollbar_visual_.bar_width();
+        // Quantize the content surface width to the current column bucket.
+        // Sub-cell client width changes then only update the client extent and
+        // composition clip instead of rebuilding and repainting the surface.
+        const auto content_width = content_surface_width_for_columns(frame_columns_, frame_metrics_.advance,
+                                                                     static_cast<interop::render>(bar_width));
+        assert(content_width >= frame_size_.width);
+        const auto content_extent = interop::window_extent{
+            content_width, static_cast<interop::window_dimension>(content_window_.surface_height_px())};
         bool surface_changed{};
-        if (const auto result =
-                content_painter_.update_on_surface(presenter_, frame_size_, content_extent, bar_width, surface_changed);
+        bool client_changed{};
+        if (const auto result = content_painter_.update_on_surface(presenter_, frame_size_, content_extent, bar_width,
+                                                                   surface_changed, client_changed);
             result != d3d12ui::device_result::success)
         {
             LOG2("content surface configure failed result=%u", static_cast<unsigned>(result));
@@ -369,6 +385,10 @@ class renderer_view_worker
         {
             overlay_painter_.clear();
             content_damage_.include_full();
+        }
+        if (client_changed)
+        {
+            frame_client_extent_changed_ = true;
         }
     }
 
@@ -410,9 +430,10 @@ class renderer_view_worker
 
     [[nodiscard]] bool should_present() const noexcept
     {
-        return frame_changed_ || frame_resized_ || frame_scroll_changed_ || frame_cursor_changed_ ||
-               frame_selection_changed_ || scrollbar_visual_.visual_changed() || frame_focus_changed_ ||
-               frame_composition_changed_ || frame_blink_changed_ || frame_text_blink_changed_ || frame_dpi_changed_;
+        return frame_changed_ || frame_resized_ || frame_scroll_changed_ || frame_scroll_window_changed_ ||
+               frame_cursor_changed_ || frame_selection_changed_ || scrollbar_visual_.visual_changed() ||
+               frame_focus_changed_ || frame_composition_changed_ || frame_blink_changed_ ||
+               frame_text_blink_changed_ || frame_dpi_changed_ || frame_client_extent_changed_;
     }
 
     [[nodiscard]] bool can_present_scrollbar_only() const noexcept
@@ -456,7 +477,7 @@ class renderer_view_worker
                                   frame_metrics_);
         if (paint_partial)
         {
-            content_damage_.build_row_bands(content_window_);
+            content_damage_.build_row_bands(content_window_, content_painter_.configured_extent().width);
             // The ring layout and the content swapchain must not be displayed
             // with opposite generations. Commit the new mapping while the old
             // swapchain still holds every retained visible row; new rows live
@@ -541,7 +562,8 @@ class renderer_view_worker
     bool initialize_renderer()
     {
         LOG2("render thread start");
-        if (presenter_.initialize(window_, initial_dpi_, text_, config_, palette()) != d3d12ui::device_result::success)
+        if (presenter_.initialize(window_, initial_dpi_, initial_client_extent_, text_, palette(), transparent_) !=
+            d3d12ui::device_result::success)
         {
             LOG2("renderer initialization failed; reporting failure");
             stop_for_failure();
@@ -569,10 +591,31 @@ class renderer_view_worker
     void update_scroll_snapshot()
     {
         const auto next_scroll = provider_.provide_scroll_snapshot();
-        frame_scroll_changed_ = next_scroll.pixels != scroll_snapshot_.pixels ||
-                                next_scroll.history != scroll_snapshot_.history ||
-                                next_scroll.row_height != scroll_snapshot_.row_height;
-        frame_overlay_redraw_ = next_scroll.arrow_pressed != scroll_snapshot_.arrow_pressed;
+        const auto &previous_scroll = scroll_snapshot_;
+        frame_scroll_changed_ = next_scroll.pixels != previous_scroll.pixels ||
+                                next_scroll.history != previous_scroll.history ||
+                                next_scroll.row_height != previous_scroll.row_height;
+        const bool k_changed = next_scroll.k_active != previous_scroll.k_active;
+        bool window_changed = k_changed || next_scroll.history != previous_scroll.history ||
+                              next_scroll.row_height != previous_scroll.row_height;
+        if (frame_rows_ != 0)
+        {
+            if (next_scroll.k_active)
+            {
+                window_changed = window_changed || next_scroll.history_lock_top != previous_scroll.history_lock_top;
+            }
+            else
+            {
+                const auto next_visible =
+                    interop::scroll_visible_window(next_scroll.history_lock_top, next_scroll.history, frame_rows_);
+                const auto previous_visible = interop::scroll_visible_window(previous_scroll.history_lock_top,
+                                                                             previous_scroll.history, frame_rows_);
+                window_changed = window_changed || next_visible.top != previous_visible.top ||
+                                 next_visible.rows != previous_visible.rows;
+            }
+        }
+        frame_scroll_window_changed_ = window_changed;
+        frame_overlay_redraw_ = next_scroll.arrow_pressed != previous_scroll.arrow_pressed;
         scroll_snapshot_ = next_scroll;
     }
 
@@ -585,7 +628,7 @@ class renderer_view_worker
         }
         dark_ = next_dark;
         scheme_ = select_color_scheme(config_, dark_);
-        presenter_.set_palette(scheme_.palette);
+        presenter_.set_palette(scheme_.palette, transparent_);
         colors_valid_ = false;
         force_full_redraw = true;
         LOG2("renderer color scheme dark=%d", dark_ ? 1 : 0);
@@ -611,7 +654,7 @@ class renderer_view_worker
         scheme_.foreground = palette.default_foreground;
         scheme_.background = palette.default_background;
         scheme_.cursor = console::console_color_from_rgb(next.cursor);
-        presenter_.set_palette(palette);
+        presenter_.set_palette(palette, transparent_);
         force_full_redraw = true;
         LOG2("renderer terminal colors changed");
     }
@@ -624,7 +667,7 @@ class renderer_view_worker
             return;
         }
         transparent_ = next_transparent;
-        presenter_.set_transparent(transparent_);
+        presenter_.set_transparent(transparent_, scheme_.palette);
         force_full_redraw = true;
         LOG2("renderer transparent background=%d", transparent_ ? 1 : 0);
     }
@@ -638,7 +681,7 @@ class renderer_view_worker
     void sync_provider_if_needed(bool damage_pending, bool &force_pull, bool &cursor_dirty)
     {
         bool pulled{};
-        if (damage_pending || force_pull)
+        if (damage_pending || force_pull || frame_scroll_window_changed_)
         {
             pulled = sync_provider(provider_);
         }
@@ -687,14 +730,14 @@ class renderer_view_worker
         content_damage_.include_rows(selection_state_.dirty_rows(), content_rows_);
         if (content_damage_.partial())
         {
-            content_damage_.include_rows(content_painter_.transient_rows(), content_rows_);
+            content_damage_.include_rows(grid_painter_.transient_rows(), content_rows_);
         }
     }
 
     [[nodiscard]] bool has_presentable_surface() const noexcept
     {
         return content_damage_.full() || content_damage_.partial() || frame_scroll_changed_ ||
-               scrollbar_visual_.visual_changed();
+               frame_scroll_window_changed_ || scrollbar_visual_.visual_changed() || frame_client_extent_changed_;
     }
 
     [[nodiscard]] bool needs_overlay_only_present() const noexcept
@@ -729,8 +772,8 @@ class renderer_view_worker
 
     bool recover_from_device_loss()
     {
-        if (presenter_.recover_device(window_, view_.dpi(), text_, glyphs_, config_, palette(),
-                                      thread_host_.stop_event()))
+        if (presenter_.recover_device(window_, view_.dpi(), view_.client_size(), text_, glyphs_, palette(),
+                                      transparent_, thread_host_.stop_event()))
         {
             return true;
         }
@@ -869,6 +912,7 @@ class renderer_view_worker
     Provider &provider_;
     HWND window_{};
     UINT initial_dpi_{};
+    interop::window_extent initial_client_extent_{};
     win32::event_view damage_event_{};
 
     // Rendering resources.
@@ -897,15 +941,14 @@ class renderer_view_worker
     // Current frame geometry and sampled input.
     interop::window_extent frame_size_{};
     uitext::cell_metrics frame_metrics_{};
-    interop::scroll_render frame_row_height_{};
     interop::column_count frame_columns_{};
     interop::row_count frame_rows_{};
     interop::row_count content_rows_{};
-    interop::virtual_row_index content_top_{};
     interop::virtual_row_index slide_old_top_{};
     std::ptrdiff_t window_slide_delta_{};
     interop::row_count content_slide_chunk_{};
     bool content_geometry_changed_{};
+    bool content_scroll_window_active_{};
     std::vector<interop::virtual_row_index> frame_dirty_virtual_rows_;
     bool frame_dirty_virtual_full_{};
     bool window_slide_full_{};
@@ -920,7 +963,9 @@ class renderer_view_worker
     bool frame_changed_{};
     bool frame_dpi_changed_{};
     bool frame_resized_{};
+    bool frame_client_extent_changed_{};
     bool frame_scroll_changed_{};
+    bool frame_scroll_window_changed_{};
     bool frame_cursor_changed_{};
     bool frame_selection_changed_{};
     bool frame_focus_changed_{};

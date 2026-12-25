@@ -24,6 +24,7 @@ struct kernel_view_provider
     bool provide(corehost::window::renderer_view &view, corehost::window::renderer_composition_state &)
     {
         corehost::window::renderer_sync_input input{kernel->screen(), kernel->state()};
+        input.history_window = {0, corehost::interop::to_virtual_row_count(kernel->screen().history_size())};
         input.force_full = true;
         input.focused = true;
         input.client_size = {320, 200};
@@ -99,7 +100,7 @@ int main()
         std::fprintf(stderr, "renderer initial metrics differ from text engine\n");
         return 1;
     }
-    worker.start(source.handle(), 96);
+    worker.start(source.handle(), 96, corehost::interop::window_extent{320, 200});
     ::Sleep(200);
     worker.stop_and_join();
     source.stop_and_join();

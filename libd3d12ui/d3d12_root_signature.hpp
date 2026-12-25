@@ -17,9 +17,8 @@ class d3d12_root_signature final
     d3d12_root_signature(const d3d12_root_signature &) = delete;
     d3d12_root_signature &operator=(const d3d12_root_signature &) = delete;
 
-    device_result initialize(ID3D12Device *device, const D3D12_ROOT_SIGNATURE_DESC &desc)
+    device_result initialize(ID3D12Device &device, const D3D12_ROOT_SIGNATURE_DESC &desc)
     {
-        assert(device != nullptr);
         winrt::com_ptr<ID3DBlob> signature;
         winrt::com_ptr<ID3DBlob> error;
         if (const auto result = check_result(
@@ -28,7 +27,7 @@ class d3d12_root_signature final
         {
             return result;
         }
-        if (const auto result = check_result(device->CreateRootSignature(
+        if (const auto result = check_result(device.CreateRootSignature(
                 0, signature->GetBufferPointer(), signature->GetBufferSize(), IID_PPV_ARGS(root_signature_.put())));
             result != device_result::success)
         {
@@ -37,9 +36,10 @@ class d3d12_root_signature final
         return device_result::success;
     }
 
-    [[nodiscard]] ID3D12RootSignature *get() const noexcept
+    [[nodiscard]] ID3D12RootSignature &get() const noexcept
     {
-        return root_signature_.get();
+        assert(root_signature_ != nullptr);
+        return *root_signature_;
     }
 
     void reset() noexcept

@@ -70,7 +70,11 @@ namespace corehost::window
     {
         return true;
     }
-    const auto primary = value.text_unit();
+    const auto primary = value.primary();
+    if (uitext::is_ascii_printable(primary))
+    {
+        return false;
+    }
     return primary != u' ' && !uitext::box_drawing::contains(primary) && !uitext::is_safe_glyph_cache_key(primary);
 }
 

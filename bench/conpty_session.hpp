@@ -6,6 +6,8 @@
 
 #include "common.hpp"
 #include "libconpty/libconpty.hpp"
+#include "win32/hcon.hpp"
+#include "win32/process_information.hpp"
 #include "win32/wait.hpp"
 
 #include <condition_variable>
@@ -145,7 +147,8 @@ class conpty_session
         }
 
         constexpr COORD size{240, 40};
-        if (const HRESULT hr = ConptyCreatePseudoConsole(size, pty_input_read.get(), pty_output_write.get(), 0, &_hpc);
+        if (const HRESULT hr =
+                ConptyCreatePseudoConsole(size, pty_input_read.get(), pty_output_write.get(), 0, _hpc.put());
             FAILED(hr))
         {
             print_and_abort("ConptyCreatePseudoConsole failed: 0x%08lx\n", static_cast<unsigned long>(hr));
@@ -265,10 +268,9 @@ class conpty_session
             }
         }
 
-        if (_hpc)
+        if (_hpc.valid())
         {
-            ConptyClosePseudoConsole(_hpc);
-            _hpc = nullptr;
+            _hpc.clear();
         }
 
         _input_write.clear();
@@ -283,8 +285,8 @@ class conpty_session
     void start_child(std::u16string command)
     {
         win32::proc_thread_attribute_list<1> attributes;
-        if (!::UpdateProcThreadAttribute(attributes.get(), 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, _hpc, sizeof(_hpc),
-                                         nullptr, nullptr))
+        if (!::UpdateProcThreadAttribute(attributes.get(), 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, _hpc.get(),
+                                         sizeof(HPCON), nullptr, nullptr))
         {
             print_and_abort("UpdateProcThreadAttribute(PSEUDOCONSOLE) failed: %lu\n", ::GetLastError());
         }
@@ -294,24 +296,23 @@ class conpty_session
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         startup.lpAttributeList = attributes.get();
 
-        PROCESS_INFORMATION pi{};
+        win32::process_information pi{};
         if (!::CreateProcessW(nullptr, reinterpret_cast<wchar_t *>(command.data()), nullptr, nullptr, FALSE,
                               EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr,
-                              &startup.StartupInfo, &pi))
+                              &startup.StartupInfo, reinterpret_cast<PPROCESS_INFORMATION>(&pi)))
         {
             print_and_abort("CreateProcessW(cmd) failed: %lu\n", ::GetLastError());
         }
 
-        _process = win32::handle{pi.hProcess};
-        ::CloseHandle(pi.hThread);
+        _process = std::move(pi.h_process);
 
-        if (const HRESULT hr = ConptyReleasePseudoConsole(_hpc); FAILED(hr))
+        if (const HRESULT hr = ConptyReleasePseudoConsole(_hpc.get()); FAILED(hr))
         {
             print_and_abort("ConptyReleasePseudoConsole failed: 0x%08lx\n", static_cast<unsigned long>(hr));
         }
     }
 
-    HPCON _hpc = nullptr;
+    win32::hcon _hpc;
     win32::handle _input_write;
     win32::handle _output_read;
     win32::handle _process;
