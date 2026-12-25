@@ -26,23 +26,15 @@ jobs:
             -DCMAKE_C_COMPILER=cl `
             -DCMAKE_CXX_COMPILER=cl `
             -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=ProgramDatabase `
+            "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /INCREMENTAL:NO" `
             "-DCOREHOST_VERSION=$version" `
             -DBUILD_TESTS=OFF
 
-          # cmake --build build-release-x64 --target corehost
           cmake --build build-release-x64 --target msix
 
-          # if (!(Test-Path "build-release-x64/Release/corehost.exe")) {
-          #   echo "::error::x64 corehost.exe was not produced"
-          #   exit 1
-          # }
-          if (!(Test-Path "build-release-x64/Release/msix/CoreHost.msix")) {
-            echo "::error::x64 MSIX was not produced"
-            exit 1
-          }
-
-          # Copy-Item "build-release-x64/Release/corehost.exe" "corehost_x64.exe" -Force
           Copy-Item "build-release-x64/Release/msix/CoreHost.msix" "CoreHost_x64.msix" -Force
+          Copy-Item "build-release-x64/Release/corehostw.pdb" "corehostw_x64.pdb" -Force
 
       - name: Build ARM64
         shell: pwsh
@@ -53,24 +45,16 @@ jobs:
             -DCMAKE_C_COMPILER=cl `
             -DCMAKE_CXX_COMPILER=cl `
             -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=ProgramDatabase `
+            "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /INCREMENTAL:NO" `
             "-DCOREHOST_VERSION=$version" `
             -DLIBUNICODE_SIMD_IMPLEMENTATION=none `
             -DBUILD_TESTS=OFF
 
-          # cmake --build build-release-arm64 --target corehost
           cmake --build build-release-arm64 --target msix
 
-          # if (!(Test-Path "build-release-arm64/Release/corehost.exe")) {
-          #   echo "::error::ARM64 corehost.exe was not produced"
-          #   exit 1
-          # }
-          if (!(Test-Path "build-release-arm64/Release/msix/CoreHost.msix")) {
-            echo "::error::ARM64 MSIX was not produced"
-            exit 1
-          }
-
-          # Copy-Item "build-release-arm64/Release/corehost.exe" "corehost_arm64.exe" -Force
           Copy-Item "build-release-arm64/Release/msix/CoreHost.msix" "CoreHost_arm64.msix" -Force
+          Copy-Item "build-release-arm64/Release/corehostw.pdb" "corehostw_arm64.pdb" -Force
 
       - name: Upload to Release
         shell: pwsh
@@ -80,12 +64,7 @@ jobs:
             "Content-Type" = "application/octet-stream"
           }
 
-          foreach ($assetName in @("CoreHost_x64.msix", "CoreHost_arm64.msix")) {
-            if (!(Test-Path $assetName)) {
-              echo "::error::Release asset not found: ${assetName}"
-              exit 1
-            }
-
+          foreach ($assetName in @("CoreHost_x64.msix", "corehostw_x64.pdb", "CoreHost_arm64.msix", "corehostw_arm64.pdb")) {
             $url = "https://uploads.github.com/repos/${{ github.repository }}/releases/${{ github.event.release.id }}/assets?name=${assetName}"
             Invoke-RestMethod -Uri $url -Method POST -Headers $headers -InFile $assetName
           }
