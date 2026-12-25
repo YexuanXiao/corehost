@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "console_arguments.hpp"
+#include "startup_debug_delay.hpp"
 #include "libcoreio/process_registry.hpp"
 #include "libinterop/cell_geometry.hpp"
 #include "launch_target.hpp"
@@ -35,6 +36,7 @@ int __stdcall wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
     utility::suppress_crt_error_dialogs();
     corehost::log::initialize_log();
     LOG("corehost process start, cmdline=%ls", ::GetCommandLineW());
+    corehost::cli::apply_startup_debug_delay();
 
     const auto command_line = corehost::utility::as_u16(win32::wcstring_view{::GetCommandLineW()});
     const auto args = corehost::cli::console_arguments{command_line};
