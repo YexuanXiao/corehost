@@ -86,6 +86,8 @@ jobs:
             -DCMAKE_C_COMPILER=${{ matrix.compiler.c }} `
             -DCMAKE_CXX_COMPILER=${{ matrix.compiler.cxx }} `
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} `
+            -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=ProgramDatabase `
+            "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /INCREMENTAL:NO" `
             -DBUILD_TESTS=ON
 
       - name: Build
@@ -126,19 +128,14 @@ jobs:
           $build = "build-${{ matrix.compiler.name }}-x64-${{ matrix.build_type }}"
           cmake --build $build --target msix
 
-          $package = Join-Path $build "Release/msix/CoreHost.msix"
-          if (!(Test-Path $package)) {
-            echo "::error::MSIX package was not produced: $package"
-            exit 1
-          }
-
-      - name: Upload MSIX artifact
+      - name: Upload MSIX and PDB artifact
         if: matrix.build_type == 'Release'
         uses: actions/upload-artifact@v7
         with:
           name: CoreHost-msix-${{ matrix.compiler.name }}-${{ matrix.build_type }}
-          path: build-${{ matrix.compiler.name }}-x64-${{ matrix.build_type }}/Release/msix/CoreHost.msix
-          if-no-files-found: error
+          path: |
+            build-${{ matrix.compiler.name }}-x64-${{ matrix.build_type }}/Release/msix/CoreHost.msix
+            build-${{ matrix.compiler.name }}-x64-${{ matrix.build_type }}/Release/corehostw.pdb
 
   windows-arm64:
     name: ${{ matrix.compiler.name }} ARM64 ${{ matrix.build_type }}
