@@ -20,27 +20,27 @@ class d3d12_descriptor_heap final
     d3d12_descriptor_heap(const d3d12_descriptor_heap &) = delete;
     d3d12_descriptor_heap &operator=(const d3d12_descriptor_heap &) = delete;
 
-    device_result initialize(ID3D12Device *device, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT capacity, bool shader_visible)
+    device_result initialize(ID3D12Device &device, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT capacity, bool shader_visible)
     {
-        assert(device != nullptr);
         assert(capacity != 0);
         D3D12_DESCRIPTOR_HEAP_DESC desc{};
         desc.Type = type;
         desc.NumDescriptors = capacity;
         desc.Flags = shader_visible ? D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE : D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        if (const auto result = check_result(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(heap_.put())));
+        if (const auto result = check_result(device.CreateDescriptorHeap(&desc, IID_PPV_ARGS(heap_.put())));
             result != device_result::success)
         {
             return result;
         }
-        increment_ = device->GetDescriptorHandleIncrementSize(type);
+        increment_ = device.GetDescriptorHandleIncrementSize(type);
         capacity_ = capacity;
         return device_result::success;
     }
 
-    [[nodiscard]] ID3D12DescriptorHeap *get() noexcept
+    [[nodiscard]] ID3D12DescriptorHeap &get() noexcept
     {
-        return heap_.get();
+        assert(heap_ != nullptr);
+        return *heap_;
     }
 
     [[nodiscard]] UINT increment() const noexcept

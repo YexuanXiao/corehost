@@ -46,7 +46,8 @@ int main()
             !corehost::uitext::is_safe_glyph_cache_key(u'\u2800') ||
             !corehost::uitext::is_safe_glyph_cache_key(u'\u3300') ||
             corehost::uitext::is_safe_glyph_cache_key(u'\u0627') ||
-            corehost::uitext::is_safe_glyph_cache_key(u'\u0301'))
+            corehost::uitext::is_safe_glyph_cache_key(u'\u0301') ||
+            corehost::uitext::is_safe_glyph_cache_key(u'\u007F'))
         {
             std::fprintf(stderr, "safe glyph cache ranges failed\n");
             return EXIT_FAILURE;
@@ -157,11 +158,24 @@ int main()
         }
 
         std::vector<corehost::uitext::glyph_bitmap> glyphs;
-        const auto *bold = atlas.find_or_add_transient(u"M", corehost::uitext::font_style::bold);
-        const auto *bold_again = atlas.find_or_add_transient(u"M", corehost::uitext::font_style::bold);
+        const auto *bold = atlas.find_or_add_transient(u'M', corehost::uitext::font_style::bold);
+        const auto *bold_again = atlas.find_or_add_transient(u'M', corehost::uitext::font_style::bold);
         if (bold == nullptr || bold != bold_again || bold->width == 0 || bold->height == 0)
         {
             std::fprintf(stderr, "bold cell atlas failed\n");
+            return EXIT_FAILURE;
+        }
+        const auto *bold_text = atlas.find_or_add_transient(u"M", corehost::uitext::font_style::bold);
+        if (bold_text == nullptr || bold_text == bold)
+        {
+            std::fprintf(stderr, "transient text atlas incorrectly used scalar cache\n");
+            return EXIT_FAILURE;
+        }
+        const auto *box_transient = atlas.find_or_add_transient(u'\u2500');
+        const auto *box_cached = atlas.find_or_add(u'\u2500');
+        if (box_transient == nullptr || box_transient != box_cached)
+        {
+            std::fprintf(stderr, "scalar transient box mask path failed\n");
             return EXIT_FAILURE;
         }
 
@@ -245,6 +259,13 @@ int main()
         if (repeated_color_layers.size() != color_layer_count)
         {
             std::fprintf(stderr, "color glyph atlas returned stale layers\n");
+            return EXIT_FAILURE;
+        }
+        const auto monochrome_first = color_atlas.find_or_add(u"PlainText", {}, 0x445566);
+        const auto monochrome_second = color_atlas.find_or_add(u"PlainText", {}, 0x445566);
+        if (!monochrome_first.empty() || !monochrome_second.empty())
+        {
+            std::fprintf(stderr, "color glyph atlas did not record monochrome text\n");
             return EXIT_FAILURE;
         }
         const auto mixed_layers = color_atlas.find_or_add(u"\U0001F600A", {}, 0x112233);

@@ -23,7 +23,7 @@ class d3d12_upload_arena final
   public:
     struct allocation
     {
-        ID3D12Resource *resource{};
+        winrt::com_ptr<ID3D12Resource> resource;
         std::uint8_t *mapped{};
         D3D12_GPU_VIRTUAL_ADDRESS gpu_address{};
         std::uint64_t offset{};
@@ -39,36 +39,28 @@ class d3d12_upload_arena final
         reset();
     }
 
-    device_result initialize(ID3D12Device *device)
-    {
-        assert(device != nullptr);
-        device_ = device;
-        return device_result::success;
-    }
-
     void begin_frame() noexcept
     {
-        assert(device_ != nullptr);
         // The caller has already waited for the previous frame's fence.
         release_retired();
         offset_ = 0;
     }
 
-    device_result allocate(std::size_t bytes, std::size_t alignment, allocation &result)
+    device_result allocate(ID3D12Device &device, std::size_t bytes, std::size_t alignment, allocation &result)
     {
         assert(bytes != 0);
         assert(alignment != 0 && (alignment & (alignment - 1)) == 0);
         const auto aligned = align_up(offset_, alignment);
         if (!current_.resource || aligned > current_.capacity || bytes > current_.capacity - aligned)
         {
-            if (const auto status = grow(bytes, alignment); status != device_result::success)
+            if (const auto status = grow(device, bytes, alignment); status != device_result::success)
             {
                 return status;
             }
         }
         const auto offset = align_up(offset_, alignment);
         assert(offset <= current_.capacity && bytes <= current_.capacity - offset);
-        result.resource = current_.resource.get();
+        result.resource = current_.resource;
         result.mapped = current_.mapped + offset;
         result.gpu_address = current_.resource->GetGPUVirtualAddress() + offset;
         result.offset = offset;
@@ -86,7 +78,6 @@ class d3d12_upload_arena final
         }
         current_ = {};
         offset_ = 0;
-        device_ = nullptr;
     }
 
   private:
@@ -102,9 +93,8 @@ class d3d12_upload_arena final
         return (value + alignment - 1) & ~(alignment - 1);
     }
 
-    device_result grow(std::size_t bytes, std::size_t alignment)
+    device_result grow(ID3D12Device &device, std::size_t bytes, std::size_t alignment)
     {
-        assert(device_ != nullptr);
         const auto minimum = std::max<std::size_t>(bytes, alignment);
         const auto capacity = std::max<std::size_t>(minimum, std::max<std::size_t>(256 * 1024, current_.capacity * 2));
         D3D12_HEAP_PROPERTIES heap{};
@@ -118,9 +108,9 @@ class d3d12_upload_arena final
         desc.SampleDesc.Count = 1;
         desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         buffer replacement;
-        if (const auto result = check_result(
-                device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                                 nullptr, IID_PPV_ARGS(replacement.resource.put())));
+        if (const auto result = check_result(device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                                            D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                                            IID_PPV_ARGS(replacement.resource.put())));
             result != device_result::success)
         {
             return result;
@@ -154,7 +144,6 @@ class d3d12_upload_arena final
         retired_.clear();
     }
 
-    ID3D12Device *device_{};
     buffer current_;
     std::vector<buffer> retired_;
     std::size_t offset_{};

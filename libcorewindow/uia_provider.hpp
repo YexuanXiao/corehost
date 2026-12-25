@@ -5,6 +5,7 @@
 
 #include "cell_grid_layout.hpp"
 #include "libconsole/console_context.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 #include "libscreen/screen_buffer.hpp"
 #include "utility/log.hpp"
 #include "utility/raw_buffer.hpp"
@@ -101,7 +102,7 @@ struct uia_scroll_target
     void (*rows)(void *, double){};
     void (*select)(void *, std::size_t, std::size_t, std::size_t, std::size_t){};
     void (*presented_layout)(void *, cell_grid_layout &){};
-    void (*presented_scroll)(void *, interop::virtual_row_index &, interop::history_row_count &){};
+    void (*presented_scroll)(void *, interop::scroll_rows &, interop::history_row_count &){};
 };
 
 struct uia_text_snapshot
@@ -122,6 +123,83 @@ struct uia_document_metrics
     std::size_t visible_rows{};
     std::size_t width{};
 };
+
+// Caller holds the console lock.
+inline void fill_document_metrics(const corehost::console::console_context &context,
+                                  uia_document_metrics &result) noexcept
+{
+    const auto &screen = context.screen();
+    result.history = screen.history_size();
+    result.visible_rows = static_cast<std::size_t>(screen.height());
+    result.width = static_cast<std::size_t>(screen.width());
+}
+
+// Caller holds the console lock and has repaired any stale history layout.
+// The renderer selection, when present, is the active visual selection;
+// otherwise the console state's selection is exposed.
+inline void fill_text_snapshot(corehost::console::console_context &context,
+                               const corehost::console::selection_range *renderer_selection, uia_text_snapshot &result)
+{
+    const auto &screen = context.screen();
+    const auto &state = context.state();
+    const auto history = screen.history_size();
+    const auto visible_rows = static_cast<std::size_t>(screen.height());
+    const auto width = static_cast<std::size_t>(screen.width());
+    const auto rows = static_cast<std::size_t>(
+        interop::scroll_total_rows(interop::to_history_row_count(history), interop::to_row_count(visible_rows)));
+
+    result.text.clear();
+    result.row_offsets.clear();
+    result.row_lengths.clear();
+    result.row_offsets.reserve(rows);
+    result.row_lengths.reserve(rows);
+    result.history = history;
+    result.visible_rows = visible_rows;
+    result.width = width;
+
+    if (renderer_selection != nullptr)
+    {
+        result.selection = *renderer_selection;
+    }
+    else if (const auto &selection = state.selection(); selection.active)
+    {
+        result.selection = selection;
+        result.selection.anchor_y = interop::to_virtual_row_index(selection.anchor_y + history);
+        result.selection.caret_y = interop::to_virtual_row_index(selection.caret_y + history);
+    }
+    else
+    {
+        result.selection = {};
+    }
+    result.cursor = screen.cursor_position();
+
+    std::u16string line;
+    for (std::size_t y = 0; y < rows; ++y)
+    {
+        result.row_offsets.push_back(result.text.size());
+        screen.virtual_line_text_into(y, line);
+        while (!line.empty() && line.back() == u' ')
+        {
+            line.pop_back();
+        }
+        result.row_lengths.push_back(line.size());
+        result.text.append(line);
+        if (y + 1 < rows)
+        {
+            result.text.append(u"\r\n");
+        }
+    }
+
+    while (result.row_offsets.size() > 1 && result.row_lengths.back() == 0)
+    {
+        result.row_offsets.pop_back();
+        result.row_lengths.pop_back();
+        if (result.text.size() >= 2)
+        {
+            result.text.resize(result.text.size() - 2);
+        }
+    }
+}
 
 struct uia_document_target
 {
@@ -781,7 +859,7 @@ inline HRESULT uia_provider::SetScrollPercent(double horizontal_percent, double 
         return S_FALSE;
     }
     cell_grid_layout layout{};
-    interop::virtual_row_index row{};
+    interop::scroll_rows row{};
     interop::history_row_count history{};
     assert(scroll_.presented_layout != nullptr && scroll_.presented_scroll != nullptr);
     scroll_.presented_layout(scroll_.context, layout);
@@ -817,7 +895,7 @@ inline HRESULT uia_provider::get_VerticalScrollPercent(double *percent)
         return E_POINTER;
     }
     cell_grid_layout layout{};
-    interop::virtual_row_index row{};
+    interop::scroll_rows row{};
     interop::history_row_count history{};
     assert(scroll_.presented_layout != nullptr && scroll_.presented_scroll != nullptr);
     scroll_.presented_layout(scroll_.context, layout);
@@ -848,7 +926,8 @@ inline HRESULT uia_provider::get_VerticalViewSize(double *size)
     uia_document_metrics metrics{};
     assert(document_.metrics != nullptr);
     document_.metrics(document_.context, metrics);
-    const auto total = metrics.history + metrics.visible_rows;
+    const auto total = interop::scroll_total_rows(interop::to_history_row_count(metrics.history),
+                                                  interop::to_row_count(metrics.visible_rows));
     *size = total == 0 ? 100.0 : 100.0 * static_cast<double>(metrics.visible_rows) / static_cast<double>(total);
     return S_OK;
 }

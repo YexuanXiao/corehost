@@ -2,16 +2,16 @@
 
 #include "ntapi/consolecontrol.hpp"
 #include "ntapi/conwinuserrefs.h"
-#include "process_registry.hpp"
 
 #include <Windows.h>
 
-#include <cassert>
-#include <cstdlib>
-#include <cstdint>
-#include <cstddef>
 #include <array>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <span>
 
 namespace corehost::coreio
 {
@@ -71,11 +71,11 @@ class ctrl_delivery
         (void)control_(ConsoleEndTask, &task, sizeof(task));
     }
 
-    // 把事件投递给注册表里的每个客户端。调用方原本各写一遍同一个循环
-    // （后台进程、窗口模式、ConPTY 各一处），语义完全一样，收到这里统一。
-    void deliver_to_all(const process_registry &processes, DWORD event, HWND hwnd = nullptr) const noexcept
+    // Snapshot overload: the caller copies process ids under the console lock,
+    // releases it, then performs the potentially blocking delivery.
+    void deliver_to_processes(std::span<const std::int32_t> processes, DWORD event, HWND hwnd = nullptr) const noexcept
     {
-        for (const auto process : processes.processes())
+        for (const auto process : processes)
         {
             deliver(static_cast<DWORD>(process), event, hwnd);
         }

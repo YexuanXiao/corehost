@@ -19,7 +19,7 @@ namespace win32
 //
 // 设计要点：
 //   1. 零拷贝：所有解析出的参数连续存储在内部的 std::u16string 缓冲区中，
-//      迭代器返回的 std::u16string_view 指向该缓冲区，生命周期与解析器相同。
+//      迭代器返回的 win32::u16cstring_view 指向该缓冲区，生命周期与解析器相同。
 //   2. 惰性解析：构造函数不解析任何参数，迭代器首次解引用时才解析第一个参数，
 //      之后每次解引用解析下一个参数。若命令行为空，迭代器直接处于结束状态。
 //   3. 无状态迭代器：begin() 和 end() 返回完全相同的迭代器对象，
@@ -124,10 +124,10 @@ class command_line_view
     struct iterator
     {
         using iterator_category = std::input_iterator_tag;
-        using value_type = std::u16string_view;
+        using value_type = u16cstring_view;
         using difference_type = std::ptrdiff_t;
         using pointer = void; // 不提供 operator->
-        using reference = std::u16string_view;
+        using reference = u16cstring_view;
 
         explicit iterator(command_line_view *parent) noexcept : parent_(parent)
         {
@@ -192,17 +192,17 @@ class command_line_view
 
     // 返回剩余未解析的原始命令行片段（从 current_ 到末尾）
     // 用于--惯用法，直接输出后半部分避免解析再反转义
-    std::u16string_view remain() const noexcept
+    u16cstring_view remain() const noexcept
     {
         if (cmdline_.empty() || !current_)
             return {};
         const char16_t *end = cmdline_.data() + cmdline_.size();
         if (current_ == end)
             return {};
-        return std::u16string_view(current_, end - current_);
+        return u16cstring_view(current_, static_cast<std::size_t>(end - current_));
     }
 
-    std::u16string_view next()
+    u16cstring_view next()
     {
         if (last_ == buffer_.data()) // 尚未解析任何参数，表示第一次调用
         {
@@ -230,7 +230,7 @@ class command_line_view
     // CommandLineToArgvW 在 cmdline 为空字符串时返回 GetModuleFileNameW 的结果，
     // 这个行为非常奇怪因此不进行模拟
     // ------------------------------------------------------------------------
-    std::u16string_view parse_first()
+    u16cstring_view parse_first()
     {
         const char16_t *s = current_;
         const char16_t *end = cmdline_.data() + cmdline_.size();
@@ -260,7 +260,7 @@ class command_line_view
             ++s;
         current_ = s;
 
-        return std::u16string_view(buffer_.data() + token_offset, token_length);
+        return u16cstring_view(buffer_.data() + token_offset, token_length);
     }
 
     // ------------------------------------------------------------------------
@@ -280,7 +280,7 @@ class command_line_view
     // 注意：调用时 current_ 已经保证不指向空白字符（由 parse_first 或上一次 parse_next 保证），
     //       因此函数开头无需再跳过空白。
     // ------------------------------------------------------------------------
-    std::u16string_view parse_next()
+    u16cstring_view parse_next()
     {
         const char16_t *end = cmdline_.data() + cmdline_.size();
 
@@ -366,7 +366,7 @@ class command_line_view
             ++s;
         current_ = s;
 
-        return std::u16string_view(buffer_.data() + token_offset, token_length);
+        return u16cstring_view(buffer_.data() + token_offset, token_length);
     }
 };
 } // namespace win32

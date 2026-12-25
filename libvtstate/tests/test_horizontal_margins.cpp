@@ -155,12 +155,12 @@ int main()
         }
         h.buffer.set_cursor_position(3, 0);
         h.apply(u"\x1b[1@");
-        check(h.buffer.at(3, 0).primary() == u' ' && h.buffer.at(4, 0).primary() == u'd' &&
+        check(h.buffer.at(3, 0).text_unit() == u' ' && h.buffer.at(4, 0).primary() == u'd' &&
                   h.buffer.at(5, 0).primary() == u'e' && h.buffer.at(6, 0).primary() == u'g',
               "ICH shifts only inside the horizontal margins");
         h.apply(u"\x1b[1P");
         check(h.buffer.at(3, 0).primary() == u'd' && h.buffer.at(4, 0).primary() == u'e' &&
-                  h.buffer.at(5, 0).primary() == u' ' && h.buffer.at(6, 0).primary() == u'g',
+                  h.buffer.at(5, 0).text_unit() == u' ' && h.buffer.at(6, 0).primary() == u'g',
               "DCH shifts only inside the horizontal margins");
     }
 
@@ -173,13 +173,13 @@ int main()
         write_row(h.buffer, 2, u'C');
         h.buffer.set_cursor_position(2, 1);
         h.apply(u"\x1b[L");
-        check(h.buffer.at(1, 1).primary() == u' ' && h.buffer.at(1, 2).primary() == u'B' &&
+        check(h.buffer.at(1, 1).text_unit() == u' ' && h.buffer.at(1, 2).primary() == u'B' &&
                   h.buffer.at(4, 1).primary() == u'B' && h.buffer.at(3, 0).primary() == u'A',
               "IL scrolls only the horizontal margin area and preserves outside cells");
         check(h.buffer.cursor_x() == 1 && h.buffer.cursor_y() == 1, "IL homes the cursor to the left margin");
         h.apply(u"\x1b[M");
         check(h.buffer.at(1, 1).primary() == u'B' && h.buffer.at(1, 2).primary() == u'C' &&
-                  h.buffer.at(1, 3).primary() == u' ' && h.buffer.at(0, 1).primary() == u'B',
+                  h.buffer.at(1, 3).text_unit() == u' ' && h.buffer.at(0, 1).primary() == u'B',
               "DL shifts only inside the horizontal margins");
     }
 
@@ -193,11 +193,11 @@ int main()
         h.buffer.set_cursor_position(0, 0);
         h.apply(u"\x1b[1S");
         check(h.buffer.at(1, 0).primary() == u'B' && h.buffer.at(1, 1).primary() == u'C' &&
-                  h.buffer.at(1, 2).primary() == u' ' && h.buffer.at(0, 0).primary() == u'A' &&
+                  h.buffer.at(1, 2).text_unit() == u' ' && h.buffer.at(0, 0).primary() == u'A' &&
                   h.buffer.at(4, 2).primary() == u'C',
               "SU scrolls only the horizontal margin area");
         h.apply(u"\x1b[1T");
-        check(h.buffer.at(1, 0).primary() == u' ' && h.buffer.at(1, 1).primary() == u'B' &&
+        check(h.buffer.at(1, 0).text_unit() == u' ' && h.buffer.at(1, 1).primary() == u'B' &&
                   h.buffer.at(1, 2).primary() == u'C' && h.buffer.at(0, 2).primary() == u'C',
               "SD scrolls only the horizontal margin area");
     }
@@ -212,14 +212,14 @@ int main()
         h.buffer.set_cursor_position(2, 2);
         h.apply(u"\n");
         check(h.buffer.at(1, 0).primary() == u'B' && h.buffer.at(1, 1).primary() == u'C' &&
-                  h.buffer.at(1, 2).primary() == u' ' && h.buffer.at(0, 2).primary() == u'C',
+                  h.buffer.at(1, 2).text_unit() == u' ' && h.buffer.at(0, 2).primary() == u'C',
               "line feed scrolls only the horizontal margin area");
         check(h.buffer.cursor_x() == 1 && h.buffer.cursor_y() == 2,
               "line feed returns to the left margin when inside the margins");
 
         h.buffer.set_cursor_position(2, 0);
         h.apply(u"\x1bM");
-        check(h.buffer.at(1, 0).primary() == u' ' && h.buffer.at(1, 1).primary() == u'B' &&
+        check(h.buffer.at(1, 0).text_unit() == u' ' && h.buffer.at(1, 1).primary() == u'B' &&
                   h.buffer.at(1, 2).primary() == u'C' && h.buffer.at(0, 0).primary() == u'A',
               "reverse index scrolls only the horizontal margin area");
     }
@@ -246,7 +246,7 @@ int main()
         h.apply(u"abcd");
         check(h.buffer.at(1, 2).primary() == u'c' && h.buffer.at(2, 2).primary() == u'd',
               "text wraps into the bottom margin and scrolls it");
-        check(h.buffer.at(0, 3).primary() == u' ' && h.buffer.at(1, 3).primary() == u' ',
+        check(h.buffer.at(0, 3).text_unit() == u' ' && h.buffer.at(1, 3).text_unit() == u' ',
               "margin-wrapped text does not write below the bottom margin");
         check(h.buffer.cursor_x() == 3 && h.buffer.cursor_y() == 2,
               "margin-wrapped text keeps the cursor inside the scroll region");

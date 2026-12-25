@@ -21,17 +21,16 @@ class d3d12_command_queue final
     d3d12_command_queue(const d3d12_command_queue &) = delete;
     d3d12_command_queue &operator=(const d3d12_command_queue &) = delete;
 
-    device_result initialize(ID3D12Device *device)
+    device_result initialize(ID3D12Device &device)
     {
-        assert(device != nullptr);
         D3D12_COMMAND_QUEUE_DESC queue_desc{};
         queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        if (const auto result = check_result(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(queue_.put())));
+        if (const auto result = check_result(device.CreateCommandQueue(&queue_desc, IID_PPV_ARGS(queue_.put())));
             result != device_result::success)
         {
             return result;
         }
-        if (const auto result = check_result(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(fence_.put())));
+        if (const auto result = check_result(device.CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(fence_.put())));
             result != device_result::success)
         {
             return result;
@@ -41,9 +40,10 @@ class d3d12_command_queue final
         return device_result::success;
     }
 
-    [[nodiscard]] ID3D12CommandQueue *get() noexcept
+    [[nodiscard]] ID3D12CommandQueue &queue() noexcept
     {
-        return queue_.get();
+        assert(queue_ != nullptr);
+        return *queue_;
     }
 
     [[nodiscard]] std::uint64_t next_fence_value() const noexcept
@@ -51,10 +51,10 @@ class d3d12_command_queue final
         return fence_value_ + 1;
     }
 
-    void execute(ID3D12GraphicsCommandList *command_list) noexcept
+    void execute(ID3D12GraphicsCommandList &command_list) noexcept
     {
-        assert(queue_ != nullptr && command_list != nullptr);
-        ID3D12CommandList *lists[]{command_list};
+        assert(queue_ != nullptr);
+        ID3D12CommandList *lists[]{&command_list};
         queue_->ExecuteCommandLists(1, lists);
     }
 

@@ -2,7 +2,6 @@
 
 #include "d3d12_descriptor_allocator.hpp"
 #include "d3d12_descriptor_heap.hpp"
-#include "d3d12_frame_recorder.hpp"
 #include "d3d12_texture_upload.hpp"
 #include "d3d12_upload_arena.hpp"
 #include "libinterop/image_geometry.hpp"
@@ -17,8 +16,8 @@
 
 namespace corehost::d3d12ui
 {
-// Owns the two text atlas textures and their SRV slots. It records updates
-// through the frame recorder; descriptor slots are allocated from a shared
+// Owns the two text atlas textures and their SRV slots. Uploads record into the
+// current frame command list; descriptor slots are allocated from a shared
 // heap and never owned by a pipeline.
 class d3d12_text_atlas final
 {
@@ -47,40 +46,40 @@ class d3d12_text_atlas final
         return device_result::success;
     }
 
-    device_result upload_text(ID3D12Device *device, d3d12_frame_recorder &recorder, d3d12_texture_uploader &uploader,
-                              d3d12_upload_arena &arena, d3d12_descriptor_heap &heap,
-                              std::span<const std::uint8_t> alpha, interop::texture_extent size)
+    device_result upload_text(ID3D12Device &device, ID3D12GraphicsCommandList &command_list, d3d12_upload_arena &arena,
+                              d3d12_descriptor_heap &heap, std::span<const std::uint8_t> alpha,
+                              interop::texture_extent size)
     {
         assert(glyph_descriptor_valid_);
         bool reused = false;
         const auto result =
-            uploader.upload(device, recorder, arena, DXGI_FORMAT_R8_UNORM, 1, alpha, size, glyph_texture_, reused);
+            upload_texture(device, command_list, arena, DXGI_FORMAT_R8_UNORM, 1, alpha, size, glyph_texture_, reused);
         if (result != device_result::success)
         {
             return result;
         }
         if (!reused)
         {
-            write_srv(device, heap, glyph_descriptor_, glyph_texture_.get(), DXGI_FORMAT_R8_UNORM);
+            write_srv(device, heap, glyph_descriptor_, *glyph_texture_.get(), DXGI_FORMAT_R8_UNORM);
         }
         return device_result::success;
     }
 
-    device_result upload_color(ID3D12Device *device, d3d12_frame_recorder &recorder, d3d12_texture_uploader &uploader,
-                               d3d12_upload_arena &arena, d3d12_descriptor_heap &heap,
-                               std::span<const std::uint8_t> rgba, interop::texture_extent size)
+    device_result upload_color(ID3D12Device &device, ID3D12GraphicsCommandList &command_list, d3d12_upload_arena &arena,
+                               d3d12_descriptor_heap &heap, std::span<const std::uint8_t> rgba,
+                               interop::texture_extent size)
     {
         assert(color_descriptor_valid_);
         bool reused = false;
-        const auto result =
-            uploader.upload(device, recorder, arena, DXGI_FORMAT_R8G8B8A8_UNORM, 4, rgba, size, color_texture_, reused);
+        const auto result = upload_texture(device, command_list, arena, DXGI_FORMAT_R8G8B8A8_UNORM, 4, rgba, size,
+                                           color_texture_, reused);
         if (result != device_result::success)
         {
             return result;
         }
         if (!reused)
         {
-            write_srv(device, heap, color_descriptor_, color_texture_.get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+            write_srv(device, heap, color_descriptor_, *color_texture_.get(), DXGI_FORMAT_R8G8B8A8_UNORM);
         }
         return device_result::success;
     }
@@ -114,7 +113,7 @@ class d3d12_text_atlas final
     }
 
   private:
-    static void write_srv(ID3D12Device *device, d3d12_descriptor_heap &heap, UINT index, ID3D12Resource *texture,
+    static void write_srv(ID3D12Device &device, d3d12_descriptor_heap &heap, UINT index, ID3D12Resource &texture,
                           DXGI_FORMAT format) noexcept
     {
         D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
@@ -122,7 +121,7 @@ class d3d12_text_atlas final
         srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         srv.Texture2D.MipLevels = 1;
-        device->CreateShaderResourceView(texture, &srv, heap.cpu_handle(index));
+        device.CreateShaderResourceView(&texture, &srv, heap.cpu_handle(index));
     }
 
     winrt::com_ptr<ID3D12Resource> glyph_texture_;

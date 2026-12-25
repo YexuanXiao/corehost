@@ -2,6 +2,9 @@
 
 #include "renderer_content_window.hpp"
 
+#include <Windows.h>
+#include <d3d12.h>
+
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -19,14 +22,6 @@ namespace corehost::window
 class renderer_content_damage
 {
   public:
-    void clear() noexcept
-    {
-        full_ = false;
-        partial_ = false;
-        ranges_.clear();
-        bands_.clear();
-    }
-
     void reset_frame() noexcept
     {
         partial_ = false;
@@ -79,9 +74,10 @@ class renderer_content_damage
                              interop::row_count composition_old_row, bool composition_new_valid,
                              interop::row_count composition_new_row, interop::row_count content_rows) noexcept
     {
-        if (full)
+        if (full_ || full)
         {
             include_full();
+            return;
         }
         if (old_row_valid)
         {
@@ -106,6 +102,10 @@ class renderer_content_damage
                                std::ptrdiff_t slide_delta, interop::virtual_row_index old_window_top,
                                bool incremental_slide) noexcept
     {
+        if (full_)
+        {
+            return;
+        }
         const auto content_rows = window.window_rows();
         const auto content_top = window.window_top();
         if (!dirty_virtual_full)
@@ -132,6 +132,9 @@ class renderer_content_damage
     void include_full() noexcept
     {
         full_ = true;
+        partial_ = false;
+        ranges_.clear();
+        bands_.clear();
     }
 
     [[nodiscard]] bool full() const noexcept
@@ -149,7 +152,7 @@ class renderer_content_damage
         return ranges_;
     }
 
-    void build_row_bands(const renderer_content_window &window)
+    void build_row_bands(const renderer_content_window &window, UINT content_width)
     {
         bands_.clear();
         bands_.reserve(ranges_.size());
@@ -162,11 +165,12 @@ class renderer_content_damage
             const auto bottom = static_cast<std::uint32_t>(
                 std::clamp(std::ceil(static_cast<double>(end) * row_height - 0.5), 0.0, static_cast<double>(height)));
             assert(top < bottom);
-            bands_.emplace_back(top, bottom);
+            bands_.push_back(
+                D3D12_RECT{0, static_cast<LONG>(top), static_cast<LONG>(content_width), static_cast<LONG>(bottom)});
         }
     }
 
-    [[nodiscard]] std::span<const std::pair<UINT, UINT>> row_bands() const noexcept
+    [[nodiscard]] std::span<const D3D12_RECT> row_bands() const noexcept
     {
         return bands_;
     }
@@ -186,6 +190,6 @@ class renderer_content_damage
     bool full_{};
     bool partial_{};
     std::vector<std::pair<interop::row_count, interop::row_count>> ranges_;
-    std::vector<std::pair<UINT, UINT>> bands_;
+    std::vector<D3D12_RECT> bands_;
 };
 } // namespace corehost::window

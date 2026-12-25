@@ -103,22 +103,22 @@ static_assert(sizeof(color_glyph_bitmap) <= 32);
 class font_style_format
 {
   public:
-    void configure(IDWriteFactory6 *factory, IDWriteFontCollection2 *collection, IDWriteFontFallback *fallback,
+    void configure(IDWriteFactory6 &factory, IDWriteFontCollection2 &collection, IDWriteFontFallback &fallback,
                    const config::font_fallback &family, const std::array<config::font_axis, 5> &axes,
                    const std::u16string &locale_name, interop::dip pixel_size)
     {
         format_ = create_format(factory, collection, fallback, family, axes, locale_name, pixel_size);
     }
 
-    [[nodiscard]] IDWriteTextFormat *format() const noexcept
+    [[nodiscard]] IDWriteTextFormat &format() const noexcept
     {
         assert(format_ != nullptr);
-        return format_.get();
+        return *format_;
     }
 
   private:
     [[nodiscard]] static winrt::com_ptr<IDWriteTextFormat3> create_format(
-        IDWriteFactory6 *factory, IDWriteFontCollection2 *collection, IDWriteFontFallback *fallback,
+        IDWriteFactory6 &factory, IDWriteFontCollection2 &collection, IDWriteFontFallback &fallback,
         const config::font_fallback &family, const std::array<config::font_axis, 5> &axes,
         const std::u16string &locale_name, interop::dip pixel_size)
     {
@@ -126,11 +126,11 @@ class font_style_format
         const auto dwrite_axes = std::bit_cast<std::array<DWRITE_FONT_AXIS_VALUE, 5>>(axes);
         winrt::com_ptr<IDWriteTextFormat3> format;
         winrt::check_hresult(
-            factory->CreateTextFormat(reinterpret_cast<const wchar_t *>(family.family.c_str()), collection,
-                                      dwrite_axes.data(), static_cast<UINT32>(dwrite_axes.size()), pixel_size,
-                                      reinterpret_cast<const wchar_t *>(locale_name.c_str()), format.put()));
+            factory.CreateTextFormat(reinterpret_cast<const wchar_t *>(family.family.c_str()), &collection,
+                                     dwrite_axes.data(), static_cast<UINT32>(dwrite_axes.size()), pixel_size,
+                                     reinterpret_cast<const wchar_t *>(locale_name.c_str()), format.put()));
         winrt::check_hresult(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
-        winrt::check_hresult(format->SetFontFallback(fallback));
+        winrt::check_hresult(format->SetFontFallback(&fallback));
         return format;
     }
 
@@ -230,9 +230,9 @@ class text_engine
         assert(!text.empty());
 
         winrt::com_ptr<IDWriteTextLayout> layout;
-        winrt::check_hresult(factory6_->CreateTextLayout(reinterpret_cast<const WCHAR *>(text.data()),
-                                                         static_cast<UINT32>(text.size()), style_format(style).format(),
-                                                         100000.0f, 100000.0f, layout.put()));
+        winrt::check_hresult(
+            factory6_->CreateTextLayout(reinterpret_cast<const WCHAR *>(text.data()), static_cast<UINT32>(text.size()),
+                                        &style_format(style).format(), 100000.0f, 100000.0f, layout.put()));
         if (italic)
         {
             winrt::check_hresult(layout->SetFontStyle(DWRITE_FONT_STYLE_OBLIQUE,
@@ -243,7 +243,7 @@ class text_engine
         {
             assert(span.length != 0);
             assert(span.offset + span.length <= text.size());
-            set_drawing_effect(layout.get(), DWRITE_TEXT_RANGE{span.offset, span.length}, span.color);
+            set_drawing_effect(*layout.get(), DWRITE_TEXT_RANGE{span.offset, span.length}, span.color);
         }
 
         winrt::check_hresult(layout->Draw(nullptr, mono_renderer_.get(), 0.0f, 0.0f));
@@ -276,14 +276,14 @@ class text_engine
         winrt::com_ptr<IDWriteTextLayout> layout;
         winrt::check_hresult(factory6_->CreateTextLayout(
             reinterpret_cast<const WCHAR *>(text.data()), static_cast<UINT32>(text.size()),
-            style_format(font_style::regular).format(), 100000.0f, 100000.0f, layout.put()));
+            &style_format(font_style::regular).format(), 100000.0f, 100000.0f, layout.put()));
 
-        set_drawing_effect(layout.get(), DWRITE_TEXT_RANGE{0, static_cast<UINT32>(text.size())}, foreground);
+        set_drawing_effect(*layout.get(), DWRITE_TEXT_RANGE{0, static_cast<UINT32>(text.size())}, foreground);
         for (const auto &span : colors)
         {
             assert(span.length != 0);
             assert(span.offset + span.length <= text.size());
-            set_drawing_effect(layout.get(), DWRITE_TEXT_RANGE{span.offset, span.length}, span.color);
+            set_drawing_effect(*layout.get(), DWRITE_TEXT_RANGE{span.offset, span.length}, span.color);
         }
 
         winrt::check_hresult(layout->Draw(nullptr, color_renderer_.get(), 0.0f, 0.0f));
@@ -404,10 +404,10 @@ class text_engine
 
     // The layout keeps its own reference to the drawing effect, so the local
     // COM object can be released as soon as SetDrawingEffect returns.
-    static void set_drawing_effect(IDWriteTextLayout *layout, DWRITE_TEXT_RANGE range, std::uint32_t color)
+    static void set_drawing_effect(IDWriteTextLayout &layout, DWRITE_TEXT_RANGE range, std::uint32_t color)
     {
         auto effect = winrt::make_self<drawing_effect>(color);
-        winrt::check_hresult(layout->SetDrawingEffect(effect.get(), range));
+        winrt::check_hresult(layout.SetDrawingEffect(effect.get(), range));
     }
 
     [[nodiscard]] font_style_format &style_format(font_style style) noexcept
@@ -451,7 +451,7 @@ class text_engine
 
             for (std::size_t style_index = 0; style_index < style_formats_.size(); ++style_index)
             {
-                style_formats_[style_index].configure(factory6_.get(), collection_.get(), fallback_.get(), family,
+                style_formats_[style_index].configure(*factory6_.get(), *collection_.get(), *fallback_.get(), family,
                                                       *style_axes[style_index], config_.font.lang_id, pixel_size());
             }
 
@@ -463,7 +463,7 @@ class text_engine
             winrt::com_ptr<IDWriteFontFace> base_face;
             winrt::check_hresult(font->CreateFontFace(base_face.put()));
             base_face_ = base_face;
-            return measure_face(base_face.get(), pixel_size());
+            return measure_face(*base_face.get(), pixel_size());
         }
 
         assert(false);
@@ -509,10 +509,10 @@ class text_engine
         return static_cast<std::uint8_t>(value * 255.0f + 0.5f);
     }
 
-    [[nodiscard]] static cell_metrics measure_face(IDWriteFontFace *face, interop::dip size)
+    [[nodiscard]] static cell_metrics measure_face(IDWriteFontFace &face, interop::dip size)
     {
         DWRITE_FONT_METRICS font_metrics{};
-        face->GetMetrics(&font_metrics);
+        face.GetMetrics(&font_metrics);
         const auto units_per_em = static_cast<float>(font_metrics.designUnitsPerEm);
         assert(units_per_em > 0.0f);
 
@@ -523,9 +523,9 @@ class text_engine
 
         const UINT32 sample = u'M';
         UINT16 glyph = 0;
-        winrt::check_hresult(face->GetGlyphIndices(&sample, 1, &glyph));
+        winrt::check_hresult(face.GetGlyphIndices(&sample, 1, &glyph));
         DWRITE_GLYPH_METRICS glyph_metrics{};
-        winrt::check_hresult(face->GetDesignGlyphMetrics(&glyph, 1, &glyph_metrics, FALSE));
+        winrt::check_hresult(face.GetDesignGlyphMetrics(&glyph, 1, &glyph_metrics, FALSE));
         metrics.advance = size * static_cast<float>(glyph_metrics.advanceWidth) / units_per_em;
         return metrics;
     }
@@ -563,7 +563,8 @@ class text_engine
     void rasterize_color_layer(const DWRITE_GLYPH_RUN &run, float origin_x, float origin_y, DWRITE_COLOR_F color,
                                UINT16 palette_index, std::uint32_t foreground)
     {
-        const auto render_mode = render_mode_for(run.fontFace);
+        assert(run.fontFace != nullptr);
+        const auto render_mode = render_mode_for(*run.fontFace);
         winrt::com_ptr<IDWriteGlyphRunAnalysis> analysis;
         winrt::check_hresult(factory6_->CreateGlyphRunAnalysis(
             &run, nullptr, render_mode.rendering_mode, DWRITE_MEASURING_MODE_NATURAL, render_mode.grid_fit_mode,
@@ -632,17 +633,17 @@ class text_engine
     // font size. For Cascadia at 16px this is NATURAL_SYMMETRIC +
     // GRID_FIT_ENABLED. The recommendation depends on face and size, so it is
     // cached per face and cleared whenever the size changes.
-    [[nodiscard]] glyph_render_mode render_mode_for(IDWriteFontFace *face)
+    [[nodiscard]] glyph_render_mode render_mode_for(IDWriteFontFace &face)
     {
         for (const auto &entry : face_modes_)
         {
-            if (entry.face.get() == face)
+            if (entry.face.get() == &face)
             {
                 return entry.mode;
             }
         }
         winrt::com_ptr<IDWriteFontFace3> face3;
-        winrt::check_hresult(face->QueryInterface(__uuidof(IDWriteFontFace3), face3.put_void()));
+        winrt::check_hresult(face.QueryInterface(__uuidof(IDWriteFontFace3), face3.put_void()));
         DWRITE_RENDERING_MODE1 recommended = DWRITE_RENDERING_MODE1_DEFAULT;
         DWRITE_GRID_FIT_MODE grid_fit = DWRITE_GRID_FIT_MODE_DEFAULT;
         const auto dpi = static_cast<float>(dpi_);
@@ -651,7 +652,7 @@ class text_engine
             DWRITE_MEASURING_MODE_NATURAL, rendering_params_.get(), &recommended, &grid_fit));
         const glyph_render_mode mode{recommended, grid_fit};
         face_mode_entry entry{};
-        entry.face.copy_from(face);
+        entry.face.copy_from(&face);
         entry.mode = mode;
         face_modes_.push_back(std::move(entry));
         return mode;
@@ -660,7 +661,8 @@ class text_engine
     void rasterize_run(const DWRITE_GLYPH_RUN &run, float origin_x = 0.0f, float origin_y = 0.0f,
                        std::uint32_t color = no_glyph_color)
     {
-        const auto render_mode = render_mode_for(run.fontFace);
+        assert(run.fontFace != nullptr);
+        const auto render_mode = render_mode_for(*run.fontFace);
         winrt::com_ptr<IDWriteGlyphRunAnalysis> analysis;
         winrt::check_hresult(factory6_->CreateGlyphRunAnalysis(
             &run, nullptr, render_mode.rendering_mode, DWRITE_MEASURING_MODE_NATURAL, render_mode.grid_fit_mode,

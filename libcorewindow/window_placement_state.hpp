@@ -25,10 +25,10 @@ class window_placement_state
         initial_size_ = size;
     }
 
-    void set_initial_title(std::u16string_view title)
+    void set_initial_title(win32::u16cstring_view title)
     {
-        initial_title_storage_.assign(title);
-        initial_title_ = {initial_title_storage_.data(), initial_title_storage_.size()};
+        initial_title_storage_.assign(title.data(), title.size());
+        initial_title_ = win32::u16cstring_view{initial_title_storage_.c_str(), initial_title_storage_.size()};
     }
 
     void set_minimum_track_size(int width, int height) noexcept

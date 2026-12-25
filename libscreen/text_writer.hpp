@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -176,6 +177,17 @@ struct grapheme_cluster
 {
     std::span<const char16_t> text;
     int width{};
+
+    [[nodiscard]] bool has_primary() const noexcept
+    {
+        return text.size() == 1;
+    }
+
+    [[nodiscard]] char16_t primary() const noexcept
+    {
+        assert(has_primary());
+        return text[0];
+    }
 };
 
 template <config::text_measurement Mode, bool AmbiguousIsWide = false>
@@ -197,13 +209,12 @@ class grapheme_iterator
 
     [[nodiscard]] value_type operator*() const noexcept
     {
-        const auto result = scan(offset_);
-        return value_type{std::span<const char16_t>{text_.data() + offset_, result.end - offset_}, result.width};
+        return scan(offset_);
     }
 
     grapheme_iterator &operator++() noexcept
     {
-        offset_ = scan(offset_).end;
+        offset_ += scan(offset_).text.size();
         return *this;
     }
 
@@ -220,13 +231,12 @@ class grapheme_iterator
     }
 
   private:
-    struct scan_result
+    [[nodiscard]] grapheme_cluster finish_scan(std::size_t start, std::size_t end, int width) const noexcept
     {
-        std::size_t end{};
-        int width{};
-    };
+        return grapheme_cluster{std::span<const char16_t>{text_.data() + start, end - start}, width};
+    }
 
-    [[nodiscard]] scan_result scan(std::size_t start) const noexcept
+    [[nodiscard]] grapheme_cluster scan(std::size_t start) const noexcept
     {
         if (start >= text_.size())
         {
@@ -248,14 +258,14 @@ class grapheme_iterator
         {
             if (cursor >= text_size)
             {
-                return scan_result{cursor, width > 2 ? 2 : width};
+                return finish_scan(start, cursor, width > 2 ? 2 : width);
             }
             const auto next = next_codepoint(text_, cursor);
             const auto next_properties = unicode::codepoint_properties::get(next.value);
             if (next_properties.grapheme_cluster_break == unicode::Grapheme_Cluster_Break::Other &&
                 !next_properties.is_extended_pictographic())
             {
-                return scan_result{cursor, width > 2 ? 2 : width};
+                return finish_scan(start, cursor, width > 2 ? 2 : width);
             }
         }
 
@@ -273,7 +283,7 @@ class grapheme_iterator
             cursor += next.units;
         }
 
-        return scan_result{cursor, width > 2 ? 2 : width};
+        return finish_scan(start, cursor, width > 2 ? 2 : width);
     }
 
     std::u16string_view text_{};

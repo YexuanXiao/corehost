@@ -2,7 +2,6 @@
 
 #include "glyph_atlas.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <flat_map>
 #include <span>
@@ -45,11 +44,6 @@ class permanent_cache
     void clear() noexcept
     {
         entries_.clear();
-    }
-
-    [[nodiscard]] std::size_t size() const noexcept
-    {
-        return entries_.size();
     }
 
   private:

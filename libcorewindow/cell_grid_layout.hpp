@@ -2,20 +2,19 @@
 
 #include "libinterop/cell_geometry.hpp"
 #include "libinterop/render_geometry.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 
 #include <algorithm>
-#include <cassert>
-#include <cmath>
 #include <cstddef>
-#include <limits>
 
 namespace corehost::window
 {
 using cell_coordinate = interop::cell_position;
 
-// Shared grid geometry used by both the renderer and the UI thread. All
-// pixel-to-cell and cell-extent calculations go through this type so hit
-// testing cannot drift from the rendered grid.
+// UI-side cell grid geometry for hit testing and cell-coordinate mapping. The
+// cross-module grid extent and client inverse are computed by
+// libinterop/window_geometry_calculations.hpp; this wrapper only adds the
+// UI-local cell coordinate mapping.
 class cell_grid_layout
 {
   public:
@@ -23,18 +22,10 @@ class cell_grid_layout
                                  interop::render content_height) noexcept
     {
         cell_grid_layout result;
-        result.cell_width_ = advance > 0.0f ? advance : 1.0f;
-        result.cell_height_ = line_height > 0.0f ? line_height : 1.0f;
-        const auto raw_columns = content_width / result.cell_width_;
-        const auto raw_rows = content_height / result.cell_height_;
-        assert(raw_columns >= 0.0f &&
-               raw_columns <= static_cast<interop::render>(std::numeric_limits<interop::column_count>::max()));
-        assert(raw_rows >= 0.0f &&
-               raw_rows <= static_cast<interop::render>(std::numeric_limits<interop::row_count>::max()));
-        result.columns_ = static_cast<interop::column_count>(raw_columns);
-        result.rows_ = static_cast<interop::row_count>(raw_rows);
-        result.columns_ = std::max<interop::column_count>(1, result.columns_);
-        result.rows_ = std::max<interop::row_count>(1, result.rows_);
+        result.cell_width_ = advance;
+        result.cell_height_ = line_height;
+        result.columns_ = interop::grid_columns(content_width, result.cell_width_);
+        result.rows_ = interop::grid_rows(content_height, result.cell_height_);
         return result;
     }
 

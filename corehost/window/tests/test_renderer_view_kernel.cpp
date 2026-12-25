@@ -12,6 +12,7 @@ namespace
 {
     corehost::window::renderer_view view{source.screen().buffer_size()};
     corehost::window::renderer_sync_input input{source.screen(), source.state()};
+    input.history_window = {0, corehost::interop::to_virtual_row_count(source.screen().history_size())};
     input.force_full = true;
     input.virtual_full = true;
     input.focused = focused;

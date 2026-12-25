@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "utility/abi_string.hpp"
+#include "win32/handle.hpp"
 #include "win32/string.hpp"
 
 namespace shell
@@ -69,14 +70,10 @@ class known_folder_path
 // Windows 商店应用的别名是一种特殊的重解析点
 inline bool file_exists(win32::u16cstring_view file_path) noexcept
 {
-    HANDLE hFile = ::CreateFileW(corehost::utility::as_win32_c_str(file_path), GENERIC_READ, FILE_SHARE_READ, nullptr,
-                                 OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (hFile != INVALID_HANDLE_VALUE)
-    {
-        ::CloseHandle(hFile);
-        return true;
-    }
-    return false;
+    const win32::handle file{::CreateFileW(corehost::utility::as_win32_c_str(file_path), GENERIC_READ, FILE_SHARE_READ,
+                                           nullptr, OPEN_EXISTING,
+                                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr)};
+    return file.valid();
 }
 
 inline get_shell_result get_shell() noexcept

@@ -97,7 +97,7 @@ inline void render_damage(byte_buffer &output, const screen::screen_buffer &buff
             while (end > begin)
             {
                 const auto &value = cells[end - 1];
-                if (value.is_continuation() || value.primary() != u' ')
+                if (value.is_continuation() || (!value.is_blank() && value.primary() != u' '))
                     break;
                 --end;
             }
@@ -143,7 +143,7 @@ inline void render_damage(byte_buffer &output, const screen::screen_buffer &buff
             }
             else
             {
-                append_utf16_unit(output, value.primary());
+                append_utf16_unit(output, value.text_unit());
             }
         }
     }
@@ -248,7 +248,7 @@ inline void render_viewport(byte_buffer &output, const screen::screen_buffer &bu
             }
             else
             {
-                append_utf16_unit(output, value.primary());
+                append_utf16_unit(output, value.text_unit());
             }
         }
     }

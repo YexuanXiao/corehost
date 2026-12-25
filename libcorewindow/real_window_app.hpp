@@ -15,12 +15,15 @@
 #include "libcoreio/input_payload.hpp"
 #include "libcorepty/console_connect.hpp"
 #include "libinterop/dpi.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 #include "window_initializer.hpp"
 #include "real_window_source.hpp"
 #include "window_scroll_repeat_state.hpp"
-#include "window_client_size_state.hpp"
+#include "window_scrollbar_input_state.hpp"
 #include "window_composition_input_state.hpp"
+#include "window_mouse_filter.hpp"
 #include "window_app_calculations.hpp"
+#include "window_input_translation.hpp"
 #include "window_selection.hpp"
 #include "libcoreui/renderer_composition_state.hpp"
 #include "libcoreui/renderer_view_worker.hpp"
@@ -39,16 +42,17 @@
 #include <atomic>
 #include <cassert>
 #include <cmath>
-#include <optional>
-#include <optional>
 #include <dwmapi.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <shared_mutex>
+#include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace corehost::window
 {
@@ -122,19 +126,16 @@ class real_window_app
     {
         bool closed = false;
         clipboard_action action = clipboard_action::none;
-        drag_motion_only_ = false;
         const auto mouse = event.type == window_input_event::kind::mouse
                                ? window_app_calculations::mouse_position_dip(event, render_model_.dpi())
                                : dip_point{};
 
-        // Scrollbar drag motion is renderer UI state only. It does not touch the
-        // console model, so avoid taking the console lock and avoid waking the
-        // renderer through the damage path; scroll_by_drag_pixels() wakes it
-        // directly.
-        if (event.type == window_input_event::kind::mouse && dragging_scrollbar_ && event.moved && event.button_down)
+        // Scrollbar drag motion bypasses the outer input lock, but the scroll
+        // wrapper still takes the console lock to publish F into screen_buffer
+        // before waking the renderer.
+        if (event.type == window_input_event::kind::mouse && scrollbar_.dragging() && event.moved && event.button_down)
         {
-            const auto delta = drag_last_y_ - mouse.y;
-            drag_last_y_ = mouse.y;
+            const auto delta = scrollbar_.drag_delta(mouse.y);
             if (delta != 0)
             {
                 scroll_by_drag_pixels(delta);
@@ -149,12 +150,8 @@ class real_window_app
             pending_clipboard_ = clipboard_action::none;
             session_.complete_pending();
             sync_scroll_content(false);
-            if (!drag_motion_only_)
-            {
-                shared_.bump_damage();
-                submit_view(event.type != window_input_event::kind::mouse);
-            }
-            drag_motion_only_ = false;
+            shared_.bump_damage();
+            submit_view(event.type != window_input_event::kind::mouse);
         }
 
         // 锁已释放：这里才可以碰剪贴板。
@@ -164,13 +161,19 @@ class real_window_app
 
     void scroll_by_wheel(int delta) noexcept
     {
-        render_model_.scroll_by_wheel(delta);
+        {
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            apply_wheel_scroll(delta);
+        }
         renderer_.wake();
     }
 
     void scroll_by_drag_pixels(interop::scroll_render pixels) noexcept
     {
-        render_model_.scroll_by_drag_pixels(pixels);
+        {
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            apply_drag_scroll(pixels);
+        }
         renderer_.wake();
     }
 
@@ -182,13 +185,19 @@ class real_window_app
 
     void scroll_by_rows(interop::scroll_rows rows) noexcept
     {
-        render_model_.scroll_by_rows(rows);
+        {
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            apply_row_scroll(rows);
+        }
         renderer_.wake();
     }
 
     void set_scroll_row(interop::virtual_row_index history_row) noexcept
     {
-        render_model_.set_scroll_row(history_row);
+        {
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            apply_scroll_row(history_row);
+        }
         renderer_.wake();
     }
 
@@ -210,6 +219,7 @@ class real_window_app
             if (pending_copy_text_.empty())
             {
                 std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+                ensure_history_layout_for_read();
                 selection_.text_into(context_, pending_copy_text_);
             }
             if (!pending_copy_text_.empty())
@@ -222,12 +232,12 @@ class real_window_app
         case clipboard_action::paste: {
             pending_copy_text_.clear();
             const auto text = read_clipboard();
-            if (!text)
+            if (text.empty())
             {
                 return;
             }
             std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-            apply_clipboard_text(*text);
+            apply_clipboard_text(text);
             session_.complete_pending();
             shared_.bump_damage();
             submit_view();
@@ -240,6 +250,7 @@ class real_window_app
     void select_cells(std::size_t anchor_x, std::size_t anchor_y, std::size_t caret_x, std::size_t caret_y)
     {
         std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+        ensure_history_layout_for_read();
         selection_.select_virtual_range(context_, anchor_x, anchor_y, caret_x, caret_y,
                                         corehost::console::selection_mode::block);
         shared_.bump_damage();
@@ -258,7 +269,8 @@ class real_window_app
         // Create the hidden window at zero size. The real client area is set
         // only after the monitor DPI is known.
         window_.set_initial_size(SIZE{0, 0});
-        window_.set_initial_title(std::u16string_view{context_.state().title.data(), context_.state().title.size()});
+        window_.set_initial_title(
+            win32::u16cstring_view{context_.state().title.c_str(), context_.state().title.size()});
         window_.start();
         const auto dpi = ::GetDpiForWindow(window_.handle());
         assert(dpi != 0);
@@ -269,7 +281,10 @@ class real_window_app
         LOG2("app window created dpi=%u", dpi);
         {
             const auto client = window_.client_size();
-            set_client_size(static_cast<std::uint32_t>(client.cx), static_cast<std::uint32_t>(client.cy), dpi);
+            assert(client.cx >= 0 && client.cy >= 0);
+            render_model_.update_viewport(interop::window_extent{static_cast<interop::window_dimension>(client.cx),
+                                                                 static_cast<interop::window_dimension>(client.cy)},
+                                          dpi);
         }
 
         const auto dark = window_app_calculations::resolved_dark(config_, window_.app_theme());
@@ -294,7 +309,7 @@ class real_window_app
         }
         // 渲染线程自己拉取状态：provider 在控制台锁内同步镜像，damage 事件
         // 是唯一的唤醒信号。
-        renderer_.start(window_.handle(), dpi);
+        renderer_.start(window_.handle(), dpi, render_model_.physical_client_size());
         // 等渲染器完成首帧初始化：无限等待，但同时监视 stop，避免渲染器
         // 初始化失败时永久挂起。
         if (!renderer_.wait_for_initial_grid())
@@ -390,7 +405,7 @@ class real_window_app
             window_app_calculations::append_command_line(line, command_line);
             screen.append_line(line, state.default_style, state.measurement, state.ambiguous_is_wide);
             sync_scroll_content(false);
-            set_scroll_row(0);
+            apply_scroll_row(0);
             shared_.bump_damage();
         }
 
@@ -584,7 +599,7 @@ class real_window_app
         if (!client_exited_.load(std::memory_order_relaxed))
         {
             LOG2("app delivering CTRL_CLOSE before stop");
-            deliver_ctrl_event(CTRL_CLOSE_EVENT);
+            deliver_ctrl_event_snapshot(CTRL_CLOSE_EVENT);
         }
     }
 
@@ -603,14 +618,19 @@ class real_window_app
     // damage_event，bump_damage 已经置位了它，重绘不需要额外动作。
     [[nodiscard]] bool handle(coreio::io_msg &message, win32::handle_view completion)
     {
-        std::optional<utility::raw_u16string> clipboard_write;
+        // Event presence is separate from payload text: an empty OSC 52 write
+        // clears the clipboard, and OSC 9/777 may legally carry empty fields.
+        utility::raw_u16string clipboard_write;
+        bool clipboard_write_pending = false;
         bool clipboard_read = false;
-        std::optional<utility::raw_u16string> notification_title;
-        std::optional<utility::raw_u16string> notification_body;
+        utility::raw_u16string notification_title;
+        utility::raw_u16string notification_body;
+        bool notification_pending = false;
         bool focused = false;
         {
             std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
             session_.handle_frame(message, completion);
+            selection_.synchronize_history_layout(context_);
             if (!context_.input().empty())
             {
                 session_.complete_pending();
@@ -623,6 +643,7 @@ class real_window_app
             {
                 clipboard_write = std::move(context_.state().clipboard_text);
                 context_.state().clipboard_text.clear();
+                clipboard_write_pending = true;
             }
             clipboard_read = context_.state().output.take_clipboard_read();
             if (context_.state().output.take_notification_changed())
@@ -631,52 +652,45 @@ class real_window_app
                 notification_body = std::move(context_.state().notification_body);
                 context_.state().notification_title.clear();
                 context_.state().notification_body.clear();
+                notification_pending = true;
             }
-            focused = focused_;
+            focused = window_.focused();
             sync_scroll_content(false);
             shared_.bump_damage();
         }
 
         // 剪贴板 API 可能阻塞，必须在 console lock 外执行。选择由用户配置的
         // clipboard policy 决定是否允许读写。
-        if (notification_title && config_.notification.enable &&
+        if (notification_pending && config_.notification.enable &&
             config_.notification.policy == config::clipboard_policy::allow &&
             (!config_.notification.only_when_unfocused || !focused))
         {
-            const std::u16string_view title =
-                notification_title->empty()
-                    ? std::u16string_view{u"CoreHost"}
-                    : std::u16string_view{notification_title->data(), notification_title->size()};
-            const std::u16string_view body =
-                notification_body && !notification_body->empty()
-                    ? std::u16string_view{notification_body->data(), notification_body->size()}
-                    : std::u16string_view{u""};
-            const win32::u16cstring_view body_view =
-                body.empty() ? win32::u16cstring_view{u""} : win32::u16cstring_view{body.data(), body.size()};
-            notification::send(win32::u16cstring_view{title.data(), title.size()}, body_view, {},
-                               config_.notification.sound);
+            const win32::u16cstring_view title =
+                notification_title.empty()
+                    ? win32::u16cstring_view{u"CoreHost"}
+                    : win32::u16cstring_view{notification_title.c_str(), notification_title.size()};
+            const win32::u16cstring_view body =
+                !notification_body.empty() ? win32::u16cstring_view{notification_body.c_str(), notification_body.size()}
+                                           : win32::u16cstring_view{};
+            notification::send(title, body, {}, config_.notification.sound);
             LOG2("desktop notification title=%zu body=%zu", title.size(), body.size());
         }
-        if (clipboard_write)
+        if (clipboard_write_pending)
         {
-            if (clipboard_write->empty())
+            if (clipboard_write.empty())
             {
                 (void)clipboard_.clear_text(window_.handle());
             }
             else
             {
                 (void)clipboard_.copy_text(window_.handle(),
-                                           std::u16string_view{clipboard_write->data(), clipboard_write->size()});
+                                           win32::u16cstring_view{clipboard_write.c_str(), clipboard_write.size()});
             }
-            LOG2("OSC 52 clipboard write length=%zu", clipboard_write->size());
+            LOG2("OSC 52 clipboard write length=%zu", clipboard_write.size());
         }
         if (clipboard_read)
         {
-            std::u16string clipboard_text;
-            if (auto value = clipboard_.read_text_for_clipboard_query(window_.handle()))
-            {
-                clipboard_text = std::move(*value);
-            }
+            const auto clipboard_text = clipboard_.read_text_for_clipboard_query(window_.handle());
             utility::raw_u16string response;
             vtserializer::append_osc52_clipboard_response(response, clipboard_text);
             std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
@@ -762,6 +776,7 @@ class real_window_app
 
     void prepare_selection_copy()
     {
+        ensure_history_layout_for_read();
         selection_.text_into(context_, pending_copy_text_);
         pending_clipboard_ = clipboard_action::copy;
         selection_.clear(context_, window_.handle());
@@ -833,8 +848,8 @@ class real_window_app
         }
 
         const auto dpi = event.type == window_input_event::kind::dpi ? event.dpi : render_model_.dpi();
-        set_client_size(static_cast<std::uint32_t>(event.size.width), static_cast<std::uint32_t>(event.size.height),
-                        dpi);
+        const auto old_visible = grid_ready_ ? current_visible_window() : interop::row_window{};
+        render_model_.update_viewport(event.size, dpi);
 
         if (!grid_ready_)
         {
@@ -851,17 +866,17 @@ class real_window_app
         {
             return;
         }
+        selection_.clear(context_, window_.handle());
         if (context_.screen().width() == columns && context_.screen().height() == rows)
         {
-            if (event.type == window_input_event::kind::dpi)
-            {
-                sync_scroll_content(true);
-            }
+            sync_scroll_content(true);
+            ensure_renderer_history_window();
             return;
         }
 
-        context_.resize(columns, rows);
+        context_.resize_window(columns, rows, old_visible);
         sync_scroll_content(true);
+        ensure_renderer_history_window();
         api_.on_screen_resize();
         LOG2("console resize after screen=%zux%zu cursor=(%d,%d)", context_.screen().width(),
              context_.screen().height(), context_.screen().cursor_x(), context_.screen().cursor_y());
@@ -934,75 +949,6 @@ class real_window_app
         return false;
     }
 
-    [[nodiscard]] std::uint32_t key_control_state(const window_input_event &event) const noexcept
-    {
-        std::uint32_t state = 0;
-        if (event.shift)
-        {
-            state |= SHIFT_PRESSED;
-        }
-        if (event.control)
-        {
-            if ((::GetKeyState(VK_LCONTROL) & 0x8000) != 0)
-            {
-                state |= LEFT_CTRL_PRESSED;
-            }
-            if ((::GetKeyState(VK_RCONTROL) & 0x8000) != 0)
-            {
-                state |= RIGHT_CTRL_PRESSED;
-            }
-            if ((state & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) == 0)
-            {
-                state |= LEFT_CTRL_PRESSED;
-            }
-        }
-        if (event.alt)
-        {
-            if ((::GetKeyState(VK_LMENU) & 0x8000) != 0)
-            {
-                state |= LEFT_ALT_PRESSED;
-            }
-            if ((::GetKeyState(VK_RMENU) & 0x8000) != 0)
-            {
-                state |= RIGHT_ALT_PRESSED;
-            }
-            if ((state & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)) == 0)
-            {
-                state |= LEFT_ALT_PRESSED;
-            }
-        }
-        if ((event.scan_code & 0x0100) != 0)
-        {
-            state |= ENHANCED_KEY;
-        }
-        if ((::GetKeyState(VK_CAPITAL) & 0x0001) != 0)
-        {
-            state |= CAPSLOCK_ON;
-        }
-        if ((::GetKeyState(VK_NUMLOCK) & 0x0001) != 0)
-        {
-            state |= NUMLOCK_ON;
-        }
-        if ((::GetKeyState(VK_SCROLL) & 0x0001) != 0)
-        {
-            state |= SCROLLLOCK_ON;
-        }
-        return state;
-    }
-
-    [[nodiscard]] console::key_input_event key_input_from_window(const window_input_event &event) const noexcept
-    {
-        console::key_input_event key;
-        key.virtual_key = event.virtual_key;
-        key.scan_code = static_cast<std::uint16_t>(event.scan_code & 0x00FFu);
-        key.character = event.character;
-        key.control_state = key_control_state(event);
-        key.repeat_count = event.repeat_count;
-        key.key_down = event.key_down;
-        key.key_repeat = event.key_repeat;
-        return key;
-    }
-
     [[nodiscard]] bool try_encode_window_key(const window_input_event &event)
     {
         utility::raw_u16string sequence;
@@ -1019,7 +965,7 @@ class real_window_app
 
     void handle_text_input(const window_input_event &event)
     {
-        scrollbar_focused_ = false;
+        scrollbar_.set_focused(false);
         stop_scroll_repeat();
         if (vt_input_active() && try_encode_window_key(event))
         {
@@ -1094,7 +1040,7 @@ class real_window_app
         }
         if (!event.control && !event.alt)
         {
-            scrollbar_focused_ = false;
+            scrollbar_.set_focused(false);
         }
         auto key = consoleinput::key_event{
             .key = static_cast<consoleinput::virtual_key>(key_code),
@@ -1110,17 +1056,6 @@ class real_window_app
 
     void handle_mouse_input(const window_input_event &event, dip_point mouse)
     {
-        if (dragging_scrollbar_ && event.moved && event.button_down)
-        {
-            const auto delta = drag_last_y_ - mouse.y;
-            drag_last_y_ = mouse.y;
-            if (delta != 0)
-            {
-                scroll_by_drag_pixels(delta);
-            }
-            drag_motion_only_ = true;
-            return;
-        }
         update_scrollbar_hover(mouse);
         if (handle_scrollbar_mouse(event, mouse))
         {
@@ -1133,11 +1068,14 @@ class real_window_app
         }
         if (event.button == window_input_event::mouse_button::left)
         {
-            if (quick_edit_active())
+            if (quick_edit_active() && (event.button_down || !event.moved))
             {
+                ensure_history_layout_for_read();
                 const auto layout = render_model_.presented_layout();
-                const auto presented = render_model_.scroll_snapshot();
-                selection_.on_mouse(context_, *this, layout, presented.current_row, presented.history, config_,
+                const auto presented =
+                    render_model_.scroll_snapshot(ui_scroll_anchor(), context_.screen().history_size());
+                scroll_target target{this};
+                selection_.on_mouse(context_, target, layout, presented.pixels, presented.history, config_,
                                     render_model_.client_size(), window_.handle(), mouse.x, mouse.y, event.button_down,
                                     event.moved);
             }
@@ -1167,26 +1105,30 @@ class real_window_app
     void handle_timer_input()
     {
         handle_scroll_timer();
+        if (selection_.auto_scroll_active())
+        {
+            ensure_history_layout_for_read();
+        }
         const auto layout = render_model_.presented_layout();
-        const auto presented = render_model_.scroll_snapshot();
-        selection_.on_auto_scroll_timer(context_, *this, layout, presented.current_row, presented.history, config_,
+        const auto presented = render_model_.scroll_snapshot(ui_scroll_anchor(), context_.screen().history_size());
+        scroll_target target{this};
+        selection_.on_auto_scroll_timer(context_, target, layout, presented.pixels, presented.history, config_,
                                         render_model_.client_size(), window_.handle());
     }
 
     void handle_focus_input(const window_input_event &event)
     {
-        focused_ = event.focused;
         consoleinput::push_focus_input(context_.input(), context_.state(), event.focused,
                                        event.focused ? u"\x1b[I" : u"\x1b[O");
-        if (!focused_)
+        if (!event.focused)
         {
             composition_.clear();
-            scrollbar_focused_ = false;
-            if (dragging_scrollbar_)
+            const bool was_dragging = scrollbar_.dragging();
+            scrollbar_.clear_focus_and_drag();
+            if (was_dragging)
             {
                 end_scroll_drag();
             }
-            dragging_scrollbar_ = false;
             stop_scroll_repeat();
         }
         submit_view();
@@ -1207,114 +1149,6 @@ class real_window_app
     }
 
   private:
-    [[nodiscard]] std::uint32_t pressed_mouse_buttons() const noexcept
-    {
-        std::uint32_t buttons = 0;
-        if ((::GetKeyState(VK_LBUTTON) & 0x8000) != 0)
-        {
-            buttons |= 0x0001u;
-        }
-        if ((::GetKeyState(VK_RBUTTON) & 0x8000) != 0)
-        {
-            buttons |= 0x0002u;
-        }
-        if ((::GetKeyState(VK_MBUTTON) & 0x8000) != 0)
-        {
-            buttons |= 0x0004u;
-        }
-        return buttons;
-    }
-
-    [[nodiscard]] static console::mouse_button to_mouse_button(window_input_event::mouse_button button) noexcept
-    {
-        switch (button)
-        {
-        case window_input_event::mouse_button::left:
-            return console::mouse_button::left;
-        case window_input_event::mouse_button::middle:
-            return console::mouse_button::middle;
-        case window_input_event::mouse_button::right:
-            return console::mouse_button::right;
-        }
-        std::unreachable();
-    }
-
-    void sync_mouse_filter_generation() noexcept
-    {
-        const auto generation = context_.state().mouse_tracking_generation();
-        if (generation == mouse_filter_generation_)
-        {
-            return;
-        }
-        mouse_filter_generation_ = generation;
-        mouse_last_cell_x_ = -1;
-        mouse_last_cell_y_ = -1;
-        mouse_last_was_move_ = false;
-    }
-
-    [[nodiscard]] console::mouse_input_event mouse_input_from_window(const window_input_event &event, std::int32_t x,
-                                                                     std::int32_t y) const noexcept
-    {
-        console::mouse_input_event input;
-        input.x = x;
-        input.y = y;
-        input.pressed_buttons = pressed_mouse_buttons();
-        input.shift = event.shift;
-        input.alt = event.alt;
-        input.control = event.control;
-        if (event.wheel_delta != 0)
-        {
-            if (event.wheel_horizontal)
-            {
-                input.action =
-                    event.wheel_delta > 0 ? console::mouse_action::wheel_right : console::mouse_action::wheel_left;
-            }
-            else
-            {
-                input.action =
-                    event.wheel_delta > 0 ? console::mouse_action::wheel_up : console::mouse_action::wheel_down;
-            }
-        }
-        else if (event.moved)
-        {
-            input.action = console::mouse_action::move;
-        }
-        else
-        {
-            input.button = to_mouse_button(event.button);
-            input.action = event.button_down ? console::mouse_action::press : console::mouse_action::release;
-        }
-        return input;
-    }
-
-    [[nodiscard]] bool mouse_filter_suppresses(const console::mouse_input_event &input) noexcept
-    {
-        const auto tracking = context_.state().tracking_mode();
-        if (input.action != console::mouse_action::move || tracking == console::mouse_tracking_mode::button)
-        {
-            return false;
-        }
-        if (tracking == console::mouse_tracking_mode::none)
-        {
-            return false;
-        }
-        sync_mouse_filter_generation();
-        return mouse_last_was_move_ && mouse_last_cell_x_ == input.x && mouse_last_cell_y_ == input.y;
-    }
-
-    void note_mouse_filter(const console::mouse_input_event &input) noexcept
-    {
-        const auto tracking = context_.state().tracking_mode();
-        if (tracking != console::mouse_tracking_mode::button_event && tracking != console::mouse_tracking_mode::any)
-        {
-            return;
-        }
-        sync_mouse_filter_generation();
-        mouse_last_cell_x_ = input.x;
-        mouse_last_cell_y_ = input.y;
-        mouse_last_was_move_ = input.action == console::mouse_action::move;
-    }
-
     [[nodiscard]] bool try_forward_vt_mouse(const window_input_event &event, dip_point mouse)
     {
         const auto client = render_model_.client_size();
@@ -1326,9 +1160,11 @@ class real_window_app
         const auto rows = context_.screen().height();
         const auto [cell_x, cell_y] =
             window_app_calculations::cell_at_mouse(mouse, render_model_.presented_layout(), columns, rows);
-        auto input =
-            mouse_input_from_window(event, static_cast<std::int32_t>(cell_x), static_cast<std::int32_t>(cell_y));
-        if (mouse_filter_suppresses(input))
+        auto input = mouse_input_from_window(event, static_cast<std::int32_t>(cell_x),
+                                             static_cast<std::int32_t>(cell_y), pressed_mouse_buttons());
+        const auto tracking = context_.state().tracking_mode();
+        const auto tracking_generation = context_.state().mouse_tracking_generation();
+        if (mouse_filter_.suppresses(input, tracking, tracking_generation))
         {
             return false;
         }
@@ -1337,7 +1173,7 @@ class real_window_app
         {
             return false;
         }
-        note_mouse_filter(input);
+        mouse_filter_.note(input, tracking, tracking_generation);
         context_.input().push(consoleinput::input_event{std::move(sequence)});
         return true;
     }
@@ -1351,7 +1187,7 @@ class real_window_app
             {
                 if (!event.wheel_horizontal && !context_.screen().alternate_active())
                 {
-                    scroll_by_wheel(event.wheel_delta);
+                    apply_wheel_scroll(event.wheel_delta);
                 }
                 return;
             }
@@ -1402,7 +1238,7 @@ class real_window_app
         {
             if (event.wheel_delta != 0 && !event.wheel_horizontal && !context_.screen().alternate_active())
             {
-                scroll_by_wheel(event.wheel_delta);
+                apply_wheel_scroll(event.wheel_delta);
             }
             return;
         }
@@ -1411,20 +1247,11 @@ class real_window_app
 
     void update_scrollbar_hover(dip_point mouse)
     {
-        bool hovered = false;
         const auto client = render_model_.client_size();
-        if (context_.screen().history_size() != 0 && !context_.screen().alternate_active() && client.width > 0.0f)
+        if (scrollbar_.update_hover(context_.screen().history_size(), context_.screen().alternate_active(),
+                                    client.width, client.height, mouse.x, mouse.y))
         {
-            hovered = mouse.x >= 0.0f && mouse.y >= 0.0f && mouse.x >= client.width - 20.0f && mouse.y < client.height;
-        }
-        if (dragging_scrollbar_)
-        {
-            hovered = true;
-        }
-        if (hovered != scrollbar_hovered_)
-        {
-            scrollbar_hovered_ = hovered;
-            LOG2("scrollbar hover=%d x=%.2f width=%.2f", hovered ? 1 : 0, static_cast<double>(mouse.x),
+            LOG2("scrollbar hover=%d x=%.2f width=%.2f", scrollbar_.hovered() ? 1 : 0, static_cast<double>(mouse.x),
                  static_cast<double>(client.width));
             submit_view(false);
         }
@@ -1445,16 +1272,16 @@ class real_window_app
         switch (scroll_repeat_.due_action(context_.screen().alternate_active()))
         {
         case window_scroll_repeat_state::action::line_up:
-            scroll_by_rows(1.0);
+            apply_row_scroll(1.0);
             return;
         case window_scroll_repeat_state::action::line_down:
-            scroll_by_rows(-1.0);
+            apply_row_scroll(-1.0);
             return;
         case window_scroll_repeat_state::action::page_up:
-            scroll_by_rows(static_cast<double>(std::max<std::size_t>(render_model_.grid_size().rows, 1)));
+            apply_row_scroll(static_cast<double>(std::max<std::size_t>(render_model_.grid_size().rows, 1)));
             return;
         case window_scroll_repeat_state::action::page_down:
-            scroll_by_rows(-static_cast<double>(std::max<std::size_t>(render_model_.grid_size().rows, 1)));
+            apply_row_scroll(-static_cast<double>(std::max<std::size_t>(render_model_.grid_size().rows, 1)));
             return;
         default:
             return;
@@ -1465,19 +1292,19 @@ class real_window_app
     {
         if (context_.screen().alternate_active())
         {
-            if (dragging_scrollbar_)
+            const bool was_dragging = scrollbar_.dragging();
+            scrollbar_.clear_focus_and_drag();
+            if (was_dragging)
             {
                 end_scroll_drag();
             }
-            dragging_scrollbar_ = false;
-            scrollbar_focused_ = false;
             stop_scroll_repeat();
             return false;
         }
         const auto client = render_model_.client_size();
         if (client.width <= 0.0f || client.height <= 0.0f)
         {
-            dragging_scrollbar_ = false;
+            scrollbar_.end_drag();
             return false;
         }
         const auto history = context_.screen().history_size();
@@ -1489,14 +1316,14 @@ class real_window_app
         }
         if (history == 0)
         {
-            if (dragging_scrollbar_)
+            if (scrollbar_.dragging())
             {
                 end_scroll_drag();
             }
-            dragging_scrollbar_ = false;
+            scrollbar_.end_drag();
             if (event.button == window_input_event::mouse_button::left && !event.moved && event.button_down)
             {
-                scrollbar_focused_ = false;
+                scrollbar_.set_focused(false);
             }
             return false;
         }
@@ -1505,22 +1332,15 @@ class real_window_app
             return false;
         }
 
-        const auto width = client.width;
-        const auto height = client.height;
-        const auto bar_width = scrollbar::default_width;
         const auto rows = std::max<std::size_t>(render_model_.grid_size().rows, 1);
-        const auto scroll_row = std::min<std::size_t>(static_cast<std::size_t>(render_model_.scroll_row()), history);
-        const auto top = static_cast<double>(history - scroll_row);
-        const scrollbar::state state{interop::to_virtual_row_count(history + rows), interop::to_row_count(rows), top};
-        const auto geometry =
-            scrollbar::compute(width - bar_width, 0.0f, bar_width, height, state, scrollbar::track_inset);
+        const auto geometry = render_model_.scrollbar_geometry(ui_scroll_anchor(), history);
         const auto hit = scrollbar::hit_test(geometry, mouse.x, mouse.y);
 
         if (event.button == window_input_event::mouse_button::left && !event.moved && event.button_down)
         {
             return handle_scrollbar_press(event, mouse, geometry, hit, history, rows);
         }
-        if (dragging_scrollbar_)
+        if (scrollbar_.dragging())
         {
             handle_scrollbar_drag(event, mouse);
             return true;
@@ -1531,56 +1351,34 @@ class real_window_app
     bool handle_scrollbar_press(const window_input_event &event, dip_point mouse, const scrollbar::geometry &geometry,
                                 scrollbar::hit_target hit, std::size_t history, std::size_t rows)
     {
-        if (hit == scrollbar::hit_target::none)
+        const auto action = scrollbar_.press(hit, event.shift, mouse.y);
+        stop_scroll_repeat();
+        switch (action)
         {
-            scrollbar_focused_ = false;
-            dragging_scrollbar_ = false;
-            stop_scroll_repeat();
+        case window_scrollbar_input_state::press_action::none:
             return false;
-        }
-        scrollbar_focused_ = true;
-        if (hit == scrollbar::hit_target::thumb)
-        {
-            dragging_scrollbar_ = true;
-            drag_last_y_ = mouse.y;
-            stop_scroll_repeat();
+        case window_scrollbar_input_state::press_action::drag:
             return true;
-        }
-        if (hit == scrollbar::hit_target::arrow_up)
-        {
+        case window_scrollbar_input_state::press_action::line_up:
             set_scrollbar_arrow_pressed(0);
-            scroll_by_rows(1.0);
+            apply_row_scroll(1.0);
             start_scroll_repeat(window_scroll_repeat_state::action::line_up);
             return true;
-        }
-        if (hit == scrollbar::hit_target::arrow_down)
-        {
+        case window_scrollbar_input_state::press_action::line_down:
             set_scrollbar_arrow_pressed(1);
-            scroll_by_rows(-1.0);
+            apply_row_scroll(-1.0);
             start_scroll_repeat(window_scroll_repeat_state::action::line_down);
             return true;
-        }
-        if (event.shift)
-        {
-            const auto travel = std::max(1.0f, geometry.track_height - geometry.thumb_height);
-            const auto fraction =
-                std::clamp((mouse.y - geometry.track_y - geometry.thumb_height * 0.5f) / travel, 0.0f, 1.0f);
-            const auto jump_top = static_cast<double>(fraction) * static_cast<double>(history);
-            const auto jump_row = static_cast<std::size_t>(std::llround(static_cast<double>(history) - jump_top));
-            set_scroll_row(interop::to_virtual_row_index(std::min(jump_row, history)));
-            stop_scroll_repeat();
-            return true;
-        }
-        if (hit == scrollbar::hit_target::above_thumb)
-        {
-            scroll_by_rows(static_cast<double>(rows));
+        case window_scrollbar_input_state::press_action::page_up:
+            apply_row_scroll(static_cast<double>(rows));
             start_scroll_repeat(window_scroll_repeat_state::action::page_up);
             return true;
-        }
-        if (hit == scrollbar::hit_target::below_thumb)
-        {
-            scroll_by_rows(-static_cast<double>(rows));
+        case window_scrollbar_input_state::press_action::page_down:
+            apply_row_scroll(-static_cast<double>(rows));
             start_scroll_repeat(window_scroll_repeat_state::action::page_down);
+            return true;
+        case window_scrollbar_input_state::press_action::track_jump:
+            apply_row_scroll(render_model_.scrollbar_track_rows(ui_scroll_anchor(), history, geometry, mouse.y));
             return true;
         }
         return true;
@@ -1590,7 +1388,7 @@ class real_window_app
     {
         if (!event.button_down)
         {
-            dragging_scrollbar_ = false;
+            scrollbar_.end_drag();
             update_scrollbar_hover(mouse);
             return;
         }
@@ -1598,42 +1396,42 @@ class real_window_app
         {
             return;
         }
-        const auto delta = drag_last_y_ - mouse.y;
-        drag_last_y_ = mouse.y;
+        const auto delta = scrollbar_.drag_delta(mouse.y);
         if (delta != 0)
         {
-            scroll_by_drag_pixels(delta);
+            apply_drag_scroll(delta);
         }
     }
 
     bool handle_scrollbar_key(const window_input_event &event)
     {
-        if (!scrollbar_focused_ || event.control || event.alt || context_.screen().history_size() == 0 ||
-            context_.screen().alternate_active())
+        const auto history = context_.screen().history_size();
+        const auto action = scrollbar_.key_action_for(event.virtual_key, event.control, event.alt, history,
+                                                      context_.screen().alternate_active());
+        if (action == window_scrollbar_input_state::key_action::none)
         {
             return false;
         }
         const auto rows = static_cast<double>(std::max<std::size_t>(render_model_.grid_size().rows, 1));
-        const auto key_code = event.virtual_key;
-        switch (key_code)
+        switch (action)
         {
-        case VK_UP:
-            scroll_by_rows(1.0);
+        case window_scrollbar_input_state::key_action::line_up:
+            apply_row_scroll(1.0);
             return true;
-        case VK_DOWN:
-            scroll_by_rows(-1.0);
+        case window_scrollbar_input_state::key_action::line_down:
+            apply_row_scroll(-1.0);
             return true;
-        case VK_PRIOR:
-            scroll_by_rows(rows);
+        case window_scrollbar_input_state::key_action::page_up:
+            apply_row_scroll(rows);
             return true;
-        case VK_NEXT:
-            scroll_by_rows(-rows);
+        case window_scrollbar_input_state::key_action::page_down:
+            apply_row_scroll(-rows);
             return true;
-        case VK_HOME:
-            set_scroll_row(interop::to_virtual_row_index(context_.screen().history_size()));
+        case window_scrollbar_input_state::key_action::home:
+            apply_scroll_row(interop::to_virtual_row_index(history));
             return true;
-        case VK_END:
-            set_scroll_row(0);
+        case window_scrollbar_input_state::key_action::end:
+            apply_scroll_row(0);
             return true;
         default:
             return false;
@@ -1647,11 +1445,28 @@ class real_window_app
         return context_.state().quick_edit_mode();
     }
 
+    // Caller holds the console lock.
     void deliver_ctrl_event(DWORD event) noexcept
     {
         LOG2("deliver ctrl event=%u processes=%zu", event, processes_.size());
         session_.cancel_pending_api();
-        control_.deliver(processes_, event, window_.handle());
+        control_.deliver(processes_.processes(), event, window_.handle());
+    }
+
+    // CTRL_CLOSE can be delivered while the client is still running and
+    // ConsoleControl may wait for it. Snapshot process ids under the console
+    // lock, release it, then perform the blocking delivery.
+    void deliver_ctrl_event_snapshot(DWORD event) noexcept
+    {
+        std::vector<std::int32_t> targets;
+        {
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            LOG2("deliver ctrl event=%u processes=%zu", event, processes_.size());
+            session_.cancel_pending_api();
+            const auto processes = processes_.processes();
+            targets.assign(processes.begin(), processes.end());
+        }
+        control_.deliver(std::span<const std::int32_t>{targets}, event, window_.handle());
     }
 
     // 锁外：真正的剪贴板写入。OpenClipboard 会被其它进程阻塞，不能在锁内。
@@ -1661,7 +1476,7 @@ class real_window_app
     }
 
     // 锁外：读剪贴板。OpenClipboard 会因其它进程占用而阻塞任意长，不能在锁内。
-    [[nodiscard]] std::optional<std::u16string> read_clipboard()
+    [[nodiscard]] std::u16string read_clipboard()
     {
         return clipboard_.read_text(window_.handle(), context_.screen().width() * context_.screen().height());
     }
@@ -1684,10 +1499,7 @@ class real_window_app
     {
         auto *self = static_cast<real_window_app *>(context);
         std::unique_lock<win32::srwlock> console_lock{self->shared_.lock()};
-        const auto &screen = self->context_.screen();
-        result.history = screen.history_size();
-        result.visible_rows = static_cast<std::size_t>(screen.height());
-        result.width = static_cast<std::size_t>(screen.width());
+        fill_document_metrics(self->context_, result);
     }
 
     static void uia_document_snapshot(void *context, uia_text_snapshot &result)
@@ -1696,65 +1508,13 @@ class real_window_app
         char16_t sample{};
         {
             std::unique_lock<win32::srwlock> console_lock{self->shared_.lock()};
-            const auto &screen = self->context_.screen();
-            const auto &state = self->context_.state();
-            const auto history = screen.history_size();
-            const auto visible_rows = static_cast<std::size_t>(screen.height());
-            const auto width = static_cast<std::size_t>(screen.width());
-            const auto rows = history + visible_rows;
-
-            result.text.clear();
-            result.row_offsets.clear();
-            result.row_lengths.clear();
-            result.row_offsets.reserve(rows);
-            result.row_lengths.reserve(rows);
-            result.history = history;
-            result.visible_rows = visible_rows;
-            result.width = width;
-
-            if (const auto *selection = self->selection_.renderer_override(); selection != nullptr)
-            {
-                result.selection = *selection;
-            }
-            else if (const auto &selection = state.selection(); selection.active)
-            {
-                result.selection = selection;
-                result.selection.anchor_y = interop::to_virtual_row_index(selection.anchor_y + history);
-                result.selection.caret_y = interop::to_virtual_row_index(selection.caret_y + history);
-            }
-            result.cursor = screen.cursor_position();
-
-            std::u16string line;
-            for (std::size_t y = 0; y < rows; ++y)
-            {
-                result.row_offsets.push_back(result.text.size());
-                screen.virtual_line_text_into(y, line);
-                while (!line.empty() && line.back() == u' ')
-                {
-                    line.pop_back();
-                }
-                result.row_lengths.push_back(line.size());
-                result.text.append(line);
-                if (y + 1 < rows)
-                {
-                    result.text.append(u"\r\n");
-                }
-            }
-
-            sample = visible_rows > 0 && width > 0 ? screen.at(0, 0).primary() : char16_t{};
+            self->ensure_history_layout_for_read();
+            fill_text_snapshot(self->context_, self->selection_.renderer_override(), result);
+            sample =
+                result.visible_rows > 0 && result.width > 0 ? self->context_.screen().at(0, 0).primary() : char16_t{};
         }
-
         LOG2("uia snapshot history=%zu height=%zu width=%zu text=%zu sample=%04x", result.history, result.visible_rows,
              result.width, result.text.size(), static_cast<unsigned>(sample));
-        while (result.row_offsets.size() > 1 && result.row_lengths.back() == 0)
-        {
-            result.row_offsets.pop_back();
-            result.row_lengths.pop_back();
-            if (result.text.size() >= 2)
-            {
-                result.text.resize(result.text.size() - 2);
-            }
-        }
     }
 
     // UIA 的滚动动作落到 UI-owned scroll model（正数 = 向历史滚动）。
@@ -1777,12 +1537,13 @@ class real_window_app
         layout = self->render_model_.presented_layout();
     }
 
-    static void uia_presented_scroll(void *context, interop::virtual_row_index &row,
-                                     interop::history_row_count &history)
+    static void uia_presented_scroll(void *context, interop::scroll_rows &row, interop::history_row_count &history)
     {
         auto *self = static_cast<real_window_app *>(context);
-        const auto snapshot = self->render_model_.scroll_snapshot();
-        row = snapshot.current_row;
+        std::shared_lock<win32::srwlock> console_lock{self->shared_.lock()};
+        auto &screen = self->context_.screen();
+        const auto snapshot = self->render_model_.scroll_snapshot(self->ui_scroll_anchor(), screen.history_size());
+        row = interop::scroll_row_from_bottom(snapshot.pixels, snapshot.row_height);
         history = snapshot.history;
     }
 
@@ -1796,13 +1557,14 @@ class real_window_app
              screen.cursor_y());
 
         renderer_sync_input input{screen, state};
-        input.focused = focused_;
-        input.client_size = client_size_.extent();
+        input.history_window = current_renderer_window();
+        input.focused = window_.focused();
+        input.client_size = render_model_.physical_client_size();
         input.dpi = render_model_.dpi();
         input.selection_override = selection_.renderer_override();
 
         const bool changed = view.sync_from(input);
-        view.set_scrollbar_hovered(scrollbar_hovered_);
+        view.set_scrollbar_hovered(scrollbar_.hovered());
         if (changed)
         {
             LOG2("renderer sync changed epoch=%llu history=%zu",
@@ -1828,7 +1590,9 @@ class real_window_app
 
     [[nodiscard]] window_scroll_snapshot provide_scroll_snapshot() noexcept
     {
-        return render_model_.renderer_scroll_snapshot();
+        std::shared_lock<win32::srwlock> console_lock{shared_.lock()};
+        auto &screen = context_.screen();
+        return render_model_.renderer_scroll_snapshot(screen.history_lock_top(), screen.history_size());
     }
 
     [[nodiscard]] bool provide_dark() const noexcept
@@ -1842,35 +1606,183 @@ class real_window_app
     }
 
   private:
+    struct scroll_target
+    {
+        real_window_app *owner{};
+
+        void scroll_by_rows(interop::scroll_rows rows) noexcept
+        {
+            owner->apply_row_scroll(rows);
+        }
+    };
+
+    // Caller holds the console lock. F is authoritative in screen_buffer. The
+    // alternate page has no history viewport, so UI-side history scroll reads
+    // use F=0 while alternate is active and otherwise the current screen F.
+    [[nodiscard]] interop::history_row_count ui_scroll_anchor() noexcept
+    {
+        auto &screen = context_.screen();
+        return screen.alternate_active() ? interop::history_row_count{} : screen.history_lock_top();
+    }
+
+    // Caller holds the console lock. This is the old visible window passed to
+    // screen_buffer for the UI-only visible-history resize path.
+    [[nodiscard]] interop::row_window current_visible_window() noexcept
+    {
+        auto &screen = context_.screen();
+        if (screen.alternate_active())
+        {
+            return {};
+        }
+        const auto visible_rows = screen.height();
+        return interop::scroll_visible_window(screen.history_lock_top(),
+                                              interop::to_history_row_count(screen.history_size()), visible_rows);
+    }
+
+    // Caller holds the console lock. The renderer's bounded history mirror
+    // follows the UI's pixel display window when K is inactive, including the
+    // extra partially visible row created by a sub-row residual; once K is
+    // active the retained history window must cover the same shared capacity as
+    // the row cache. Extra N+2 cache slots outside V are intentionally not pulled.
+    [[nodiscard]] interop::row_window current_renderer_window() noexcept
+    {
+        auto &screen = context_.screen();
+        const auto visible_rows = screen.height();
+        assert(visible_rows != 0);
+        const auto lock_top = screen.history_lock_top();
+        const auto scroll = render_model_.renderer_scroll_snapshot(lock_top, screen.history_size());
+        if (lock_top == 0 || !scroll.k_active)
+        {
+            return interop::scroll_display_window(scroll.history_lock_top, scroll.history, scroll.residual,
+                                                  visible_rows);
+        }
+        const auto client = render_model_.physical_client_size();
+        const auto max_rows =
+            interop::scroll_window_max_rows(visible_rows, static_cast<double>(client.width), scroll.row_height);
+        const auto total_rows =
+            interop::scroll_total_rows(interop::to_history_row_count(screen.history_size()), visible_rows);
+        return interop::scroll_window(visible_rows, max_rows, lock_top, total_rows);
+    }
+
+    void apply_wheel_scroll(int delta) noexcept
+    {
+        ensure_history_layout_for_read();
+        sync_scroll_content(false);
+        const auto new_lock = render_model_.scroll_by_wheel(ui_scroll_anchor(), delta);
+        context_.screen().set_history_lock_top(new_lock);
+        assert_scroll_k_current();
+    }
+
+    void apply_drag_scroll(interop::scroll_render pixels) noexcept
+    {
+        ensure_history_layout_for_read();
+        sync_scroll_content(false);
+        const auto new_lock = render_model_.scroll_by_drag_pixels(ui_scroll_anchor(), pixels);
+        context_.screen().set_history_lock_top(new_lock);
+        assert_scroll_k_current();
+    }
+
+    void apply_row_scroll(interop::scroll_rows rows) noexcept
+    {
+        ensure_history_layout_for_read();
+        sync_scroll_content(false);
+        const auto new_lock = render_model_.scroll_by_rows(ui_scroll_anchor(), rows);
+        context_.screen().set_history_lock_top(new_lock);
+        assert_scroll_k_current();
+    }
+
+    void apply_scroll_row(interop::virtual_row_index history_row) noexcept
+    {
+        ensure_history_layout_for_read();
+        sync_scroll_content(false);
+        const auto new_lock = render_model_.set_scroll_row(ui_scroll_anchor(), history_row);
+        context_.screen().set_history_lock_top(new_lock);
+        assert_scroll_k_current();
+    }
+
+    // 调用方持有 console 锁。K_active 只会在 H current 时建立；UI resize 会
+    // reset K，其他拥有者为保持历史 current 必须修复或全量重排。这里是该
+    // 不变量的 debug 断言，不是 release 分支。
+#ifndef NDEBUG
+    void assert_scroll_k_current() noexcept
+    {
+        auto &screen = context_.screen();
+        if (screen.alternate_active())
+        {
+            return;
+        }
+        const auto snapshot = render_model_.renderer_scroll_snapshot(screen.history_lock_top(), screen.history_size());
+        assert(!snapshot.k_active || !screen.history_has_stale_rows());
+    }
+#else
+    void assert_scroll_k_current() noexcept
+    {
+    }
+#endif
+
     // 调用方持有 console 锁。滚动模型自己持锁，renderer 只读其快照。
     void sync_scroll_content(bool resized) noexcept
     {
-        render_model_.update_scroll_content(context_.screen().history_size(), context_.screen().alternate_active(),
-                                            context_.screen().height(), resized);
+        auto &screen = context_.screen();
+        render_model_.update_scroll_content(screen.history_lock_top(), screen.history_size(), screen.alternate_active(),
+                                            screen.height(), resized);
+        assert_scroll_k_current();
     }
 
-    void set_client_size(std::uint32_t width, std::uint32_t height, UINT dpi) noexcept
+    // 调用方持有 console 锁。selection/UIA/用户滚动进入历史是历史内容拥有者；
+    // 渲染器不负责在读取前触发 H 重建，由这里把 stale H 修复并同步滚动/窗口状态。
+    void ensure_history_layout_for_read()
     {
-        assert(width <= std::numeric_limits<interop::window_dimension>::max());
-        assert(height <= std::numeric_limits<interop::window_dimension>::max());
-        assert(dpi != 0);
-        client_size_.set(interop::window_extent{static_cast<interop::window_dimension>(width),
-                                                static_cast<interop::window_dimension>(height)});
-        render_model_.update_viewport(interop::window_extent{static_cast<interop::window_dimension>(width),
-                                                             static_cast<interop::window_dimension>(height)},
-                                      dpi);
+        auto &screen = context_.screen();
+        if (!screen.history_has_stale_rows())
+        {
+            return;
+        }
+        const auto old_history = screen.history_size();
+        screen.ensure_history_layout();
+        selection_.synchronize_history_layout(context_);
+        sync_scroll_content(false);
+        shared_.bump_damage();
+        LOG2("history access repaired history rows=%zu -> %zu", static_cast<std::size_t>(old_history),
+             static_cast<std::size_t>(screen.history_size()));
     }
+
+    // 窗口 resize 后渲染器会读取其有界历史窗口；若该窗口覆盖 stale H，
+    // 由 UI 拥有者先修复。窗口不覆盖历史时保持历史 lazy。
+    void ensure_renderer_history_window()
+    {
+        auto &screen = context_.screen();
+        if (!screen.history_has_stale_rows())
+        {
+            return;
+        }
+        const auto window = current_renderer_window();
+        const auto history = screen.history_size();
+        const auto first = static_cast<std::size_t>(window.top);
+        const auto end = std::min(history, first + static_cast<std::size_t>(window.rows));
+        for (std::size_t index = first; index < end; ++index)
+        {
+            if (screen.history_row_stale(index))
+            {
+                ensure_history_layout_for_read();
+                return;
+            }
+        }
+    }
+
     void submit_view(bool notify_text_change = true)
     {
         sync_scroll_content(false);
-        const auto bell_count = context_.state().bell_count;
-        if (bell_count != bell_count_)
+        if (context_.state().output.take_bell_changed())
         {
-            bell_count_ = bell_count;
             window_.notify_bell(config_.bell.mode);
         }
 
-        if (!config_.title.force_corehost)
+        if (config_.title.force_corehost)
+        {
+            (void)context_.state().output.take_title_changed();
+        }
+        else
         {
             auto &state = context_.state();
             if (exit_notice_printed_)
@@ -1892,20 +1804,16 @@ class real_window_app
             LOG2("cwd notification applied length=%zu", context_.state().cwd.size());
         }
 
-        const bool alternate = context_.screen().alternate_active();
-        if (alternate != alternate_active_)
+        if (scrollbar_.update_alternate(context_.screen().alternate_active()))
         {
-            alternate_active_ = alternate;
-            scrollbar_hovered_ = false;
-            scrollbar_focused_ = false;
-            if (dragging_scrollbar_)
+            const bool was_dragging = scrollbar_.clear();
+            if (was_dragging)
             {
                 end_scroll_drag();
             }
-            dragging_scrollbar_ = false;
             stop_scroll_repeat();
-            selection_.on_alternate_screen_changed(window_.handle());
         }
+        selection_.sync_alternate_screen(context_, window_.handle());
 
         if (config_.accessibility.uia_enable && notify_text_change)
         {
@@ -1914,24 +1822,13 @@ class real_window_app
             window_.notify_text_changed(shared_.damage_epoch());
         }
 
-        RECT client{};
-        if (::GetClientRect(window_.handle(), &client) == TRUE && context_.screen().width() > 0 &&
-            context_.screen().height() > 0)
+        const auto client = render_model_.physical_client_size();
+        const auto &screen = context_.screen();
+        if (client.width != 0 && client.height != 0 && screen.width() > 0 && screen.height() > 0)
         {
-            const auto cell_width = (client.right - client.left) / static_cast<LONG>(context_.screen().width());
-            const auto cell_height = (client.bottom - client.top) / static_cast<LONG>(context_.screen().height());
-            const auto cursor = context_.screen().cursor_position();
-            RECT caret{static_cast<LONG>(cursor.x) * cell_width, static_cast<LONG>(cursor.y) * cell_height,
-                       static_cast<LONG>(cursor.x + 1) * cell_width, static_cast<LONG>(cursor.y + 1) * cell_height};
-            POINT origin{0, 0};
-            if (::ClientToScreen(window_.handle(), &origin) != FALSE)
-            {
-                caret.left += origin.x;
-                caret.top += origin.y;
-                caret.right += origin.x;
-                caret.bottom += origin.y;
-            }
-            window_.set_caret_rect(caret);
+            const auto cursor = screen.cursor_position();
+            window_.set_caret_rect_client(window_app_calculations::caret_cell_rect(
+                client, interop::cell_position{cursor.x, cursor.y}, screen.width(), screen.height()));
         }
     }
 
@@ -1973,23 +1870,12 @@ class real_window_app
     std::u16string title_;
     window_clipboard clipboard_;
     window_selection selection_;
-    std::uint64_t bell_count_{};
-    interop::dip drag_last_y_{};
-    bool drag_motion_only_{};
-    bool focused_{true};
-    bool alternate_active_{};
+    window_scrollbar_input_state scrollbar_;
     bool grid_ready_{};
-    bool scrollbar_hovered_{};
-    bool scrollbar_focused_{};
-    bool dragging_scrollbar_{};
-    std::uint32_t mouse_filter_generation_{};
-    std::int32_t mouse_last_cell_x_{-1};
-    std::int32_t mouse_last_cell_y_{-1};
-    bool mouse_last_was_move_{};
+    window_mouse_filter mouse_filter_;
     clipboard_action pending_clipboard_{clipboard_action::none};
     std::u16string pending_copy_text_{};
     window_scroll_repeat_state scroll_repeat_;
-    window_client_size_state client_size_;
     renderer_view_worker<real_window_app> renderer_;
     window_composition_input_state composition_;
     std::atomic_bool client_exited_{};

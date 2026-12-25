@@ -4,6 +4,7 @@
 #include "libconsole/console_context.hpp"
 #include "cell_grid_layout.hpp"
 #include "libinterop/cell_geometry.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 #include "selection_auto_scroll.hpp"
 #include "utility/log.hpp"
 
@@ -29,7 +30,7 @@ class window_selection final
 
     template <typename ScrollTarget>
     void on_mouse(corehost::console::console_context &context, ScrollTarget &scroll, const cell_grid_layout &layout,
-                  interop::virtual_row_index presented_row, interop::history_row_count presented_history,
+                  interop::scroll_render presented_pixels, interop::history_row_count presented_history,
                   const config::corehost_config &config, interop::dip_extent client_size, HWND window, interop::dip x,
                   interop::dip y, bool button_down, bool moved)
     {
@@ -40,6 +41,7 @@ class window_selection final
             stop_auto_scroll(window);
             return;
         }
+        synchronize_history_layout(context);
 
         const auto columns = context.screen().width();
         const auto rows = context.screen().height();
@@ -50,10 +52,12 @@ class window_selection final
         const auto cell_y =
             static_cast<std::int32_t>(std::min<std::size_t>(static_cast<std::size_t>(rows) - 1, cell.y));
 
-        const auto scroll_row = std::min(presented_row, presented_history);
-        const auto view_top = presented_history - scroll_row;
-        const auto virtual_y = std::min<std::size_t>(static_cast<std::size_t>(presented_history) + rows - 1,
-                                                     static_cast<std::size_t>(view_top) + cell_y);
+        const auto cell_height = std::max(1.0f, layout.cell_height());
+        const auto view_top = interop::scroll_view_top(presented_history, presented_pixels, cell_height);
+        const auto total_rows = interop::scroll_total_rows(presented_history, rows);
+        const auto max_virtual_y = static_cast<double>(total_rows) - 1;
+        const auto virtual_y = static_cast<std::size_t>(std::clamp(
+            std::floor(view_top + static_cast<double>(std::max(0.0f, y)) / cell_height), 0.0, max_virtual_y));
 
         if (button_down && !moved && !selecting_)
         {
@@ -128,7 +132,7 @@ class window_selection final
 
     template <typename ScrollTarget>
     void on_auto_scroll_timer(corehost::console::console_context &context, ScrollTarget &scroll,
-                              const cell_grid_layout &layout, interop::virtual_row_index presented_row,
+                              const cell_grid_layout &layout, interop::scroll_render presented_pixels,
                               interop::history_row_count presented_history, const config::corehost_config &config,
                               interop::dip_extent client_size, HWND window)
     {
@@ -137,7 +141,7 @@ class window_selection final
             return;
         }
         const auto previous_direction = auto_scroll_direction_;
-        on_mouse(context, scroll, layout, presented_row, presented_history, config, client_size, window,
+        on_mouse(context, scroll, layout, presented_pixels, presented_history, config, client_size, window,
                  selection_mouse_x_, selection_mouse_y_, true, true);
         if (auto_scroll_timer_ == 0 || auto_scroll_direction_ == selection_auto_scroll_direction::none)
         {
@@ -151,29 +155,58 @@ class window_selection final
         }
     }
 
-    void on_alternate_screen_changed(HWND window) noexcept
+    void sync_alternate_screen(corehost::console::console_context &context, HWND window) noexcept
     {
+        const auto alternate = context.screen().alternate_active();
+        if (alternate == alternate_active_)
+        {
+            return;
+        }
+        alternate_active_ = alternate;
         stop_auto_scroll(window);
     }
 
     void clear(corehost::console::console_context &context, HWND window) noexcept
     {
-        context.state().clear_selection();
-        virtual_selection_.active = false;
-        selecting_ = false;
-        click_count_ = 0;
+        invalidate(context);
+        selection_history_generation_ = context.screen().history_layout_generation();
         stop_auto_scroll(window);
     }
 
-    [[nodiscard]] bool has_selection(const corehost::console::console_context &context) const noexcept
+    [[nodiscard]] bool has_selection(corehost::console::console_context &context) noexcept
     {
+        synchronize_history_layout(context);
         // A selection can live only in virtual coordinates when it includes
         // scrollback; the console state can only represent visible rows.
         return virtual_selection_.active || context.state().selection().active;
     }
 
-    void text_into(corehost::console::console_context &context, std::u16string &text) const
+    [[nodiscard]] bool auto_scroll_active() const noexcept
     {
+        return auto_scroll_timer_ != 0 && auto_scroll_direction_ != selection_auto_scroll_direction::none;
+    }
+
+    // History layout changes invalidate virtual selection coordinates. The
+    // owner calls this under the console lock before selection/UIA reads and
+    // when console history may have reflowed. Do not KillTimer here: this may
+    // run from a UIA callback or the console reader thread.
+    void synchronize_history_layout(corehost::console::console_context &context) noexcept
+    {
+        const auto generation = context.screen().history_layout_generation();
+        if (generation == selection_history_generation_)
+        {
+            return;
+        }
+        selection_history_generation_ = generation;
+        if (virtual_selection_.active || context.state().selection().active)
+        {
+            invalidate(context);
+        }
+    }
+
+    void text_into(corehost::console::console_context &context, std::u16string &text)
+    {
+        synchronize_history_layout(context);
         text.clear();
         if (virtual_selection_.active)
         {
@@ -197,18 +230,20 @@ class window_selection final
     void select_virtual_range(corehost::console::console_context &context, std::size_t anchor_x, std::size_t anchor_y,
                               std::size_t caret_x, std::size_t caret_y, corehost::console::selection_mode mode) noexcept
     {
+        synchronize_history_layout(context);
         const auto columns = static_cast<std::size_t>(context.screen().width());
         const auto rows = static_cast<std::size_t>(context.screen().height());
         assert(columns != 0 && rows != 0);
         const auto history = context.screen().history_size();
         if (columns == 0 || rows == 0)
         {
-            context.state().clear_selection();
-            virtual_selection_.active = false;
+            invalidate(context);
             return;
         }
         const auto max_x = columns - 1;
-        const auto max_y = history + rows - 1;
+        const auto max_y = static_cast<std::size_t>(interop::scroll_total_rows(interop::to_history_row_count(history),
+                                                                               interop::to_row_count(rows))) -
+                           1;
         virtual_selection_ = {.active = true,
                               .mode = mode,
                               .anchor_x = interop::to_column_count(std::min(anchor_x, max_x)),
@@ -289,6 +324,15 @@ class window_selection final
         }
     }
 
+    void invalidate(corehost::console::console_context &context) noexcept
+    {
+        context.state().clear_selection();
+        virtual_selection_.active = false;
+        selecting_ = false;
+        click_count_ = 0;
+        auto_scroll_direction_ = selection_auto_scroll_direction::none;
+    }
+
     void sync_to_kernel(corehost::console::console_context &context) noexcept
     {
         const auto history = context.screen().history_size();
@@ -348,7 +392,9 @@ class window_selection final
     static constexpr UINT_PTR selection_auto_scroll_timer_id = 2;
 
     corehost::console::selection_range virtual_selection_{};
+    corehost::screen::history_layout_generation_value selection_history_generation_{};
     bool selecting_{};
+    bool alternate_active_{};
     interop::dip selection_anchor_x_{};
     interop::dip selection_anchor_y_{};
     interop::dip selection_mouse_x_{};

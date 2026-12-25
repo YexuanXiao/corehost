@@ -66,8 +66,6 @@ inline void append_arrows(renderer_quad_cache &quads, renderer_glyph_cache &glyp
     const auto arrow_width = scrollbar::arrow_visual_width * scale;
     const auto arrow_height = scrollbar::arrow_visual_height * scale;
     const auto arrow_margin = scrollbar::arrow_visual_margin * scale;
-    const auto arrow_color = color;
-    const auto pressed_arrow_color = pressed_color;
     const auto *up =
         glyphs.find_mask(scrollbar::arrow_up_mask_key, scrollbar::mask_size, scrollbar::mask_size, up_mask);
     const auto *down =
@@ -96,10 +94,10 @@ inline void append_arrows(renderer_quad_cache &quads, renderer_glyph_cache &glyp
         const auto v0 = static_cast<interop::render>(region->y) * atlas_scale;
         const auto base_y = i == 0 ? arrow_margin : height - arrow_margin - arrow_height;
         const auto draw_y = base_y + (arrow_height - draw_height) * 0.5f;
-        const auto color = pressed ? pressed_arrow_color : arrow_color;
+        const auto draw_color = pressed ? pressed_color : color;
         quads.add_text_mask(std::round(arrow_center - draw_width * 0.5f), std::round(draw_y), draw_width, draw_height,
                             u0, v0, static_cast<interop::render>(region->x + scrollbar::mask_size) * atlas_scale,
-                            static_cast<interop::render>(region->y + scrollbar::mask_size) * atlas_scale, color,
+                            static_cast<interop::render>(region->y + scrollbar::mask_size) * atlas_scale, draw_color,
                             pressed ? 1.0f : scrollbar::thumb_alpha * expand);
     }
 }
@@ -137,13 +135,12 @@ inline void append(renderer_quad_cache &quads, renderer_glyph_cache &glyphs, con
     // 滑块与箭头用 scrollbar，和前景/背景的明暗无关。
     const auto track_color = scheme.scrollbar_background;
     const auto thumb_color = scheme.scrollbar;
-    const auto pressed_arrow_color = scheme.scrollbar;
     detail::append_track(quads, width, scrollbar_width, height, sample, expand, track_color);
     detail::append_thumb(quads, glyphs, geometry, thumb_x, thumb_width, scale, atlas_scale, sample, thumb_color);
     if (expand > 0.01f)
     {
-        detail::append_arrows(quads, glyphs, thumb_color, pressed_arrow_color, width, height, scale, atlas_scale,
-                              expand, arrow_pressed);
+        detail::append_arrows(quads, glyphs, thumb_color, thumb_color, width, height, scale, atlas_scale, expand,
+                              arrow_pressed);
     }
 }
 

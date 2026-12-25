@@ -5,6 +5,7 @@
 
 #include "libscreen/image.hpp"
 #include "libscreen/screen_buffer.hpp"
+#include "libinterop/window_geometry_calculations.hpp"
 #include "libinterop/window_geometry.hpp"
 #include "libinterop/render_geometry.hpp"
 
@@ -35,6 +36,7 @@ struct renderer_sync_input
     bool focused{};
     interop::window_extent client_size{};
     UINT dpi{};
+    interop::row_window history_window{};
     const corehost::console::selection_range *selection_override{};
 
     renderer_sync_input(screen::screen_buffer &screen_value, corehost::console::console_state &state_value) noexcept
@@ -144,7 +146,35 @@ class renderer_view
     }
     [[nodiscard]] interop::history_row_count history_size() const noexcept
     {
-        return static_cast<interop::history_row_count>(screen_.history_size());
+        return history_size_;
+    }
+
+    // Copies one full-history virtual row. Returns false when the row is outside
+    // the mirrored history slice or beyond history + active page; the row cache
+    // then paints a blank row.
+    [[nodiscard]] bool copy_virtual_row(interop::virtual_row_index virtual_row, screen::row_block &destination) const
+    {
+        if (virtual_row < history_size_)
+        {
+            if (virtual_row < history_base_ || virtual_row - history_base_ >= screen_.history_size())
+            {
+                return false;
+            }
+            destination = screen_.copy_history_row(virtual_row - history_base_);
+            return true;
+        }
+        const auto screen_row = virtual_row - history_size_;
+        if (screen_row < screen_.height())
+        {
+            destination = screen_.block(screen_row);
+            return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] const screen::style_table &styles() const noexcept
+    {
+        return screen_.styles();
     }
 
     [[nodiscard]] interop::history_row_count history_trimmed_this_sync() const noexcept
@@ -257,6 +287,9 @@ class renderer_view
     UINT dpi_{};
     std::uint64_t history_appended_total_{};
     std::uint64_t history_trimmed_total_{};
+    screen::history_reflow_generation_value history_reflow_generation_{};
+    interop::history_row_count history_size_{};
+    interop::virtual_row_index history_base_{};
     interop::history_row_count history_trimmed_this_sync_{};
     bool history_rebuilt_this_sync_{};
 };
@@ -269,6 +302,7 @@ class renderer_view
     bool full = input.force_full;
     history_trimmed_this_sync_ = 0;
     history_rebuilt_this_sync_ = false;
+    dirty_virtual_rows_.clear();
     const bool dimensions_changed = width() != source.width() || height() != source.height();
     assert(input.dpi != 0);
     const bool dpi_changed = input.dpi != dpi_;
@@ -287,6 +321,8 @@ class renderer_view
         screen_ = screen::screen_buffer{interop::cell_extent{source.width(), source.height()}, history_limit};
         history_appended_total_ = 0;
         history_trimmed_total_ = 0;
+        history_size_ = 0;
+        history_base_ = 0;
         full = true;
     }
 
@@ -304,64 +340,85 @@ class renderer_view
     }
 
     // History is only appended at the source. The source exposes monotonic
-    // append/trim counters so the renderer can follow history without reading
-    // or clearing damage flags.
+    // append/trim/reflow counters so the renderer can follow history without
+    // reading or clearing damage flags, while only mirroring a bounded slice.
     const bool history_limit_changed = screen_.history_limit() != source.history_limit();
-    const auto previous_history = static_cast<interop::history_row_count>(screen_.history_size());
+    const auto previous_history = history_size_;
     const auto history = static_cast<interop::history_row_count>(source.history_size());
     const auto source_appended = source.history_appended_total();
     const auto source_trimmed = source.history_trimmed_total();
+    const auto source_reflow = source.history_reflow_generation();
     bool history_rebuilt = dimensions_changed || history_limit_changed || input.scrollback_cleared ||
-                           source_appended < history_appended_total_ || source_trimmed < history_trimmed_total_;
+                           source_appended < history_appended_total_ || source_trimmed < history_trimmed_total_ ||
+                           source_reflow != history_reflow_generation_;
     std::uint64_t trim_delta{};
     if (!history_rebuilt)
     {
         trim_delta = source_trimmed - history_trimmed_total_;
-        if (trim_delta > static_cast<std::uint64_t>(screen_.history_size()))
+    }
+
+    const auto requested = input.history_window;
+    const auto desired_base = static_cast<interop::history_row_count>(std::min<std::size_t>(requested.top, history));
+    const auto desired_end = static_cast<interop::history_row_count>(
+        std::min<std::size_t>(history, static_cast<std::size_t>(desired_base) + requested.rows));
+    const auto desired_count = static_cast<interop::history_row_count>(desired_end - desired_base);
+    const bool slice_changed = history_rebuilt || trim_delta != 0 || desired_base != history_base_ ||
+                               desired_count != static_cast<interop::history_row_count>(screen_.history_size());
+
+    std::vector<std::uint64_t> old_revisions;
+    if (!history_rebuilt && slice_changed)
+    {
+        const auto old_count = static_cast<std::size_t>(screen_.history_size());
+        old_revisions.reserve(old_count);
+        for (std::size_t index = 0; index < old_count; ++index)
         {
-            history_rebuilt = true;
+            old_revisions.push_back(screen_.history_row_revision(index));
         }
     }
+
     if (history_rebuilt)
     {
         screen_.set_history_limit(source.history_limit());
         screen_.clear_history();
-        for (auto index = interop::history_row_count{0}; index < history; ++index)
+        for (auto index = desired_base; index < desired_end; ++index)
         {
             screen_.append_history(source.copy_history_row(index));
         }
         history_rebuilt_this_sync_ = true;
     }
-    else
+    else if (slice_changed)
     {
+        screen_.clear_history();
+        for (auto index = desired_base; index < desired_end; ++index)
+        {
+            auto row = source.copy_history_row(index);
+            const bool in_old_slice = index >= history_base_;
+            const auto old_index = in_old_slice ? static_cast<std::size_t>(index - history_base_) : std::size_t{0};
+            const bool changed = old_revisions.empty() || !in_old_slice || old_index >= old_revisions.size() ||
+                                 old_revisions[old_index] != row.revision;
+            if (changed)
+            {
+                dirty_virtual_rows_.push_back(index);
+            }
+            screen_.append_history(std::move(row));
+        }
         if (trim_delta != 0)
         {
-            screen_.drop_history_front(static_cast<interop::history_row_count>(trim_delta));
             history_trimmed_this_sync_ = static_cast<interop::history_row_count>(trim_delta);
         }
-        if (static_cast<interop::history_row_count>(screen_.history_size()) > history)
-        {
-            screen_.clear_history();
-            history_rebuilt_this_sync_ = true;
-            history_trimmed_this_sync_ = 0;
-            for (auto index = interop::history_row_count{0}; index < history; ++index)
-            {
-                screen_.append_history(source.copy_history_row(index));
-            }
-        }
-        else
-        {
-            for (auto index = static_cast<interop::history_row_count>(screen_.history_size()); index < history; ++index)
-            {
-                screen_.append_history(source.copy_history_row(index));
-            }
-        }
     }
+    else if (trim_delta != 0)
+    {
+        history_trimmed_this_sync_ = static_cast<interop::history_row_count>(trim_delta);
+    }
+
+    history_size_ = history;
+    history_base_ = desired_base;
     history_appended_total_ = source_appended;
     history_trimmed_total_ = source_trimmed;
+    history_reflow_generation_ = source_reflow;
     const bool history_changed = history_rebuilt_this_sync_ || history_trimmed_this_sync_ != 0;
 
-    dirty_virtual_rows_.clear();
     dirty_virtual_full_ = dimensions_changed || history_rebuilt_this_sync_ || input.virtual_full || alternate_changed ||
                           screen_reversed_changed || (input.force_full && input.scrolled_rows == 0);
     if (!dirty_virtual_full_)
@@ -420,7 +477,8 @@ class renderer_view
 
     const auto next_cursor_position = source.cursor_position();
     assert(width() == source.width() && height() == source.height());
-    assert(screen_.history_size() == source.history_size());
+    assert(history_size_ == source.history_size());
+    assert(static_cast<std::size_t>(history_base_) + screen_.history_size() <= history_size_);
     const bool cursor_changed =
         screen_.cursor_position() != next_cursor_position || cursor_appearance_ != source_state.cursor();
     screen_.set_cursor_position(next_cursor_position);
@@ -449,15 +507,16 @@ class renderer_view
     const bool selection_changed = next_selection != selection_copy_;
     selection_copy_ = next_selection;
 
-    const bool client_changed = client_size_ != input.client_size;
+    // Client extent is sampled independently by the renderer worker. A
+    // client-only size change is not a content or cursor change and must not
+    // dirty rows or reset the blink origin.
     client_size_ = input.client_size;
     const bool focus_changed = focused_ != input.focused;
     focused_ = input.focused;
     alternate_active_ = source.alternate_active();
 
     return full || history_changed || !dirty_rows_.empty() || dirty_virtual_full_ || !dirty_virtual_rows_.empty() ||
-           cursor_changed || colors_changed || selection_changed || focus_changed || alternate_changed ||
-           client_changed || dpi_changed;
+           cursor_changed || colors_changed || selection_changed || focus_changed || alternate_changed || dpi_changed;
 }
 
 } // namespace corehost::window

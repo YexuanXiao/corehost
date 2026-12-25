@@ -54,7 +54,8 @@ int main()
     };
 
     apply(u"\x1b[2'}");
-    check(buffer.at(3, 1).primary() == u' ' && buffer.at(4, 1).primary() == u' ', "DECIC clears the inserted columns");
+    check(buffer.at(3, 1).text_unit() == u' ' && buffer.at(4, 1).text_unit() == u' ',
+          "DECIC clears the inserted columns");
     check(buffer.at(5, 1).primary() == u'B' && buffer.at(6, 1).primary() == u'B',
           "DECIC shifts the right side of row 1");
     check(buffer.at(5, 2).primary() == u'C' && buffer.at(6, 2).primary() == u'C',
@@ -66,7 +67,8 @@ int main()
     apply(u"\x1b[2'~");
     check(buffer.at(3, 1).primary() == u'B' && buffer.at(4, 1).primary() == u'B',
           "DECDC restores the right-side content");
-    check(buffer.at(5, 1).primary() == u' ' && buffer.at(6, 1).primary() == u' ', "DECDC clears the trailing columns");
+    check(buffer.at(5, 1).text_unit() == u' ' && buffer.at(6, 1).text_unit() == u' ',
+          "DECDC clears the trailing columns");
     check(buffer.at(0, 0).primary() == u'A' && buffer.at(3, 0).primary() == u'A',
           "DECDC leaves rows outside the vertical margins unchanged");
 

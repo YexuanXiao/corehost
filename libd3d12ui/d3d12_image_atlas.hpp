@@ -2,7 +2,6 @@
 
 #include "d3d12_descriptor_allocator.hpp"
 #include "d3d12_descriptor_heap.hpp"
-#include "d3d12_frame_recorder.hpp"
 #include "d3d12_texture_upload.hpp"
 #include "d3d12_upload_arena.hpp"
 #include "utility/log.hpp"
@@ -28,9 +27,9 @@ class d3d12_image_atlas final
     d3d12_image_atlas(const d3d12_image_atlas &) = delete;
     d3d12_image_atlas &operator=(const d3d12_image_atlas &) = delete;
 
-    device_result upload(ID3D12Device *device, d3d12_frame_recorder &recorder, d3d12_texture_uploader &uploader,
-                         d3d12_upload_arena &arena, d3d12_descriptor_heap &heap, d3d12_descriptor_allocator &allocator,
-                         std::uint32_t texture_id, std::span<const std::uint8_t> rgba, interop::image_extent size)
+    device_result upload(ID3D12Device &device, ID3D12GraphicsCommandList &command_list, d3d12_upload_arena &arena,
+                         d3d12_descriptor_heap &heap, d3d12_descriptor_allocator &allocator, std::uint32_t texture_id,
+                         std::span<const std::uint8_t> rgba, interop::image_extent size)
     {
         if (size.width == 0 || size.height == 0 ||
             rgba.size() < static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height) * 4)
@@ -57,8 +56,8 @@ class d3d12_image_atlas final
             texture = found->second.texture;
         }
         bool reused = false;
-        const auto upload_result = uploader.upload(device, recorder, arena, DXGI_FORMAT_R8G8B8A8_UNORM, 4, rgba,
-                                                   interop::texture_extent{size.width, size.height}, texture, reused);
+        const auto upload_result = upload_texture(device, command_list, arena, DXGI_FORMAT_R8G8B8A8_UNORM, 4, rgba,
+                                                  interop::texture_extent{size.width, size.height}, texture, reused);
         if (upload_result != device_result::success)
         {
             if (!existing)
@@ -75,7 +74,7 @@ class d3d12_image_atlas final
             srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
             srv.Texture2D.MipLevels = 1;
-            device->CreateShaderResourceView(texture.get(), &srv, heap.cpu_handle(descriptor_index));
+            device.CreateShaderResourceView(texture.get(), &srv, heap.cpu_handle(descriptor_index));
             textures_.insert_or_assign(texture_id, image_texture{std::move(texture), descriptor_index});
             LOG2("image upload id=%u size=%ux%u descriptor=%u", texture_id, size.width, size.height, descriptor_index);
         }

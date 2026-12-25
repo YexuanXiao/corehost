@@ -14,7 +14,7 @@ using namespace std::literals;
 namespace winrt_xml = winrt::Windows::Data::Xml::Dom;
 namespace winrt_toast = winrt::Windows::UI::Notifications;
 
-inline constexpr auto app_user_model_id = u"CoreHost"sv;
+inline constexpr win32::u16cstring_view app_user_model_id = u"CoreHost";
 
 void register_app_user_model_id()
 {

@@ -49,6 +49,20 @@ add_executable(test_window_tsf_input
 target_link_libraries(test_window_tsf_input PRIVATE libcorewindow)
 add_test(NAME Window.TsfDisabled COMMAND test_window_tsf_input)
 set_tests_properties(Window.TsfDisabled PROPERTIES LABELS "window" TIMEOUT 30)
+add_executable(test_window_scrollbar_input
+    test_window_scrollbar_input.cpp
+)
+target_link_libraries(test_window_scrollbar_input PRIVATE libcorewindow)
+add_test(NAME Window.ScrollbarInput COMMAND test_window_scrollbar_input)
+set_tests_properties(Window.ScrollbarInput PROPERTIES LABELS "window" TIMEOUT 30)
+
+add_executable(test_window_focus
+    test_window_focus.cpp
+)
+target_link_libraries(test_window_focus PRIVATE libcorewindow)
+add_test(NAME Window.FocusState COMMAND test_window_focus)
+set_tests_properties(Window.FocusState PROPERTIES LABELS "window" TIMEOUT 30)
+
 add_executable(test_window_tsf_enabled
     test_window_tsf_enabled.cpp
 )
@@ -80,6 +94,13 @@ add_executable(test_scroll_state_snap
 target_link_libraries(test_scroll_state_snap PRIVATE libcorewindow)
 add_test(NAME Window.ScrollStateSnap COMMAND test_scroll_state_snap)
 set_tests_properties(Window.ScrollStateSnap PROPERTIES LABELS "window" TIMEOUT 30)
+
+add_executable(test_window_geometry_calculations
+    test_window_geometry_calculations.cpp
+)
+target_link_libraries(test_window_geometry_calculations PRIVATE libinterop)
+add_test(NAME Interop.WindowGeometryCalculations COMMAND test_window_geometry_calculations)
+set_tests_properties(Interop.WindowGeometryCalculations PROPERTIES LABELS "interop" TIMEOUT 30)
 
 add_executable(test_log_no_side_effects
     test_log_no_side_effects.cpp
@@ -121,6 +142,27 @@ target_link_libraries(test_defterm_app_client PRIVATE libcorewindow libcorepty)
 target_include_directories(test_defterm_app_client PRIVATE ${CMAKE_SOURCE_DIR}/corehost/window ${CMAKE_SOURCE_DIR}/corehost)
 add_test(NAME Window.DeftermAppClient COMMAND test_defterm_app_client)
 set_tests_properties(Window.DeftermAppClient PROPERTIES LABELS "window;defterm" TIMEOUT 30)
+add_executable(test_window_app_calculations
+    test_window_app_calculations.cpp
+)
+target_link_libraries(test_window_app_calculations PRIVATE libcorewindow)
+add_test(NAME Window.AppCalculations COMMAND test_window_app_calculations)
+set_tests_properties(Window.AppCalculations PROPERTIES LABELS "window" TIMEOUT 30)
+
+add_executable(test_window_input_translation
+    test_window_input_translation.cpp
+)
+target_link_libraries(test_window_input_translation PRIVATE libcorewindow)
+add_test(NAME Window.InputTranslation COMMAND test_window_input_translation)
+set_tests_properties(Window.InputTranslation PROPERTIES LABELS "window" TIMEOUT 30)
+
+add_executable(test_window_mouse_filter
+    test_window_mouse_filter.cpp
+)
+target_link_libraries(test_window_mouse_filter PRIVATE libcorewindow)
+add_test(NAME Window.MouseFilter COMMAND test_window_mouse_filter)
+set_tests_properties(Window.MouseFilter PROPERTIES LABELS "window" TIMEOUT 30)
+
 add_executable(test_real_window_mouse
     test_real_window_mouse.cpp
 )

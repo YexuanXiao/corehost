@@ -123,6 +123,11 @@ class renderer_glyph_cache
         return atlas_.find_or_add(scalar, style);
     }
 
+    [[nodiscard]] const uitext::atlas_region *find_transient(char16_t scalar, uitext::font_style style)
+    {
+        return atlas_.find_or_add_transient(scalar, style);
+    }
+
     [[nodiscard]] const uitext::atlas_region *find_transient(std::u16string_view text, uitext::font_style style)
     {
         return atlas_.find_or_add_transient(text, style);

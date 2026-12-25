@@ -38,6 +38,13 @@ struct color_cache_key
     friend bool operator==(const color_cache_key &, const color_cache_key &) = default;
 };
 
+struct color_cache_key_view
+{
+    std::u16string_view text;
+    std::span<const text_color_span> colors;
+    std::uint32_t foreground{no_glyph_color};
+};
+
 [[nodiscard]] inline std::size_t mix_color_hash(std::size_t seed, std::size_t part) noexcept
 {
     return seed ^ (part + 0x9e3779b9u + (seed << 6) + (seed >> 2));
@@ -45,17 +52,72 @@ struct color_cache_key
 
 struct color_cache_key_hash
 {
+    using is_transparent = void;
+
     [[nodiscard]] std::size_t operator()(const color_cache_key &value) const noexcept
     {
-        auto result = std::hash<std::u16string>{}(value.text);
-        for (const auto &span : value.colors)
+        return hash_parts(value.text, value.colors, value.foreground);
+    }
+
+    [[nodiscard]] std::size_t operator()(const color_cache_key_view &value) const noexcept
+    {
+        return hash_parts(value.text, value.colors, value.foreground);
+    }
+
+  private:
+    [[nodiscard]] static std::size_t hash_parts(std::u16string_view text, std::span<const text_color_span> colors,
+                                                std::uint32_t foreground) noexcept
+    {
+        auto result = std::hash<std::u16string_view>{}(text);
+        for (const auto &span : colors)
         {
             result = mix_color_hash(result, std::hash<std::uint32_t>{}(span.offset));
             result = mix_color_hash(result, std::hash<std::uint32_t>{}(span.length));
             result = mix_color_hash(result, std::hash<std::uint32_t>{}(span.color));
         }
-        result = mix_color_hash(result, std::hash<std::uint32_t>{}(value.foreground));
+        result = mix_color_hash(result, std::hash<std::uint32_t>{}(foreground));
         return result;
+    }
+};
+
+struct color_cache_key_equal
+{
+    using is_transparent = void;
+
+    [[nodiscard]] bool operator()(const color_cache_key &left, const color_cache_key &right) const noexcept
+    {
+        return left == right;
+    }
+
+    [[nodiscard]] bool operator()(const color_cache_key &left, const color_cache_key_view &right) const noexcept
+    {
+        return left.text == right.text && left.foreground == right.foreground &&
+               std::equal(left.colors.begin(), left.colors.end(), right.colors.begin(), right.colors.end());
+    }
+
+    [[nodiscard]] bool operator()(const color_cache_key_view &left, const color_cache_key &right) const noexcept
+    {
+        return (*this)(right, left);
+    }
+};
+
+struct u16string_hash
+{
+    using is_transparent = void;
+
+    [[nodiscard]] std::size_t operator()(std::u16string_view value) const noexcept
+    {
+        return std::hash<std::u16string_view>{}(value);
+    }
+};
+
+struct u16string_equal
+{
+    using is_transparent = void;
+
+    [[nodiscard]] bool operator()(std::u16string_view left, std::u16string_view right) const noexcept
+    {
+        return left == right;
     }
 };
 
@@ -78,28 +140,17 @@ class color_cell_atlas
 
     void begin_frame() noexcept
     {
-        if (growth_requested_ && size_ < 4096)
+        if (growth_requested_)
         {
-            size_ *= 2;
-            pixels_.assign(static_cast<std::size_t>(size_) * size_ * 4, 0);
-            pixels_[0] = 0xFF;
-            pixels_[1] = 0xFF;
-            pixels_[2] = 0xFF;
-            pixels_[3] = 0xFF;
-            regions_.clear();
-            region_cache_.clear();
-            monochrome_.clear();
-            color_cache_.clear();
-            shelf_x_ = 0;
-            shelf_y_ = 1;
-            shelf_height_ = 0;
-            ++generation_;
-            growth_requested_ = false;
-            dirty_ = true;
-        }
-        else if (growth_requested_)
-        {
-            growth_requested_ = false;
+            if (size_ < 4096)
+            {
+                size_ *= 2;
+                reset_storage(true);
+            }
+            else
+            {
+                growth_requested_ = false;
+            }
         }
     }
 
@@ -110,21 +161,7 @@ class color_cell_atlas
 
     void reset() noexcept
     {
-        regions_.clear();
-        region_cache_.clear();
-        monochrome_.clear();
-        color_cache_.clear();
-        std::fill(pixels_.begin(), pixels_.end(), std::uint8_t{0});
-        pixels_[0] = 0xFF;
-        pixels_[1] = 0xFF;
-        pixels_[2] = 0xFF;
-        pixels_[3] = 0xFF;
-        shelf_x_ = 0;
-        shelf_y_ = 1;
-        shelf_height_ = 0;
-        growth_requested_ = false;
-        ++generation_;
-        dirty_ = true;
+        reset_storage(false);
     }
 
     [[nodiscard]] std::span<const color_atlas_region> find_or_add(std::u16string_view text,
@@ -139,20 +176,21 @@ class color_cell_atlas
         // Rasterizing every text run through the color path is expensive for
         // ordinary CJK/Indic/Arabic runs. Remember which complete strings have
         // no color layers so repeated row paints can skip that work.
-        color_cache_key key{std::u16string{text}, std::vector<text_color_span>{colors.begin(), colors.end()},
-                            foreground};
-        if (monochrome_.find(key.text) != monochrome_.end())
+        const color_cache_key_view key_view{text, colors, foreground};
+        if (monochrome_.find(text) != monochrome_.end())
         {
             return {};
         }
 
-        const auto cached_regions = region_cache_.find(key);
+        const auto cached_regions = region_cache_.find(key_view);
         if (cached_regions != region_cache_.end())
         {
             return cached_regions->second;
         }
 
-        const auto cached = color_cache_.find(key);
+        color_cache_key key{std::u16string{text}, std::vector<text_color_span>{colors.begin(), colors.end()},
+                            foreground};
+        const auto cached = color_cache_.find(key_view);
         if (cached != color_cache_.end())
         {
             scratch_.clear();
@@ -328,6 +366,32 @@ class color_cell_atlas
     }
 
   private:
+    void reset_storage(bool resize_pixels) noexcept
+    {
+        if (resize_pixels)
+        {
+            pixels_.assign(static_cast<std::size_t>(size_) * size_ * 4, 0);
+        }
+        else
+        {
+            std::fill(pixels_.begin(), pixels_.end(), std::uint8_t{0});
+        }
+        pixels_[0] = 0xFF;
+        pixels_[1] = 0xFF;
+        pixels_[2] = 0xFF;
+        pixels_[3] = 0xFF;
+        regions_.clear();
+        region_cache_.clear();
+        monochrome_.clear();
+        color_cache_.clear();
+        shelf_x_ = 0;
+        shelf_y_ = 1;
+        shelf_height_ = 0;
+        growth_requested_ = false;
+        ++generation_;
+        dirty_ = true;
+    }
+
     [[nodiscard]] std::span<const color_atlas_region> rollback_color_layers(std::size_t first_region,
                                                                             std::uint32_t shelf_x,
                                                                             std::uint32_t shelf_y,
@@ -384,9 +448,11 @@ class color_cell_atlas
     std::vector<std::uint8_t> pixels_;
     std::vector<color_atlas_region> regions_;
     std::vector<color_glyph_bitmap> scratch_;
-    std::unordered_set<std::u16string> monochrome_;
-    std::unordered_map<color_cache_key, std::vector<cached_color_layer>, color_cache_key_hash> color_cache_;
-    std::unordered_map<color_cache_key, std::vector<color_atlas_region>, color_cache_key_hash> region_cache_;
+    std::unordered_set<std::u16string, u16string_hash, u16string_equal> monochrome_;
+    std::unordered_map<color_cache_key, std::vector<cached_color_layer>, color_cache_key_hash, color_cache_key_equal>
+        color_cache_;
+    std::unordered_map<color_cache_key, std::vector<color_atlas_region>, color_cache_key_hash, color_cache_key_equal>
+        region_cache_;
     std::uint32_t shelf_x_{};
     std::uint32_t shelf_y_{1};
     std::uint32_t shelf_height_{};

@@ -42,10 +42,14 @@ void test_cell()
 
     const cell blank = cell::blank(style7, link9);
     check(blank.is_blank(), "blank cell");
-    check(blank.primary() == u' ', "blank primary");
+    check(blank.primary() == u'\0' && blank.text_unit() == u' ', "blank primary");
     check(blank.style() == style7, "blank style");
     check(blank.hyperlink() == link9, "blank hyperlink");
     check(blank.type() == cell_type::blank, "blank type");
+
+    const cell defaulted{};
+    check(defaulted.is_blank() && defaulted.primary() == u'\0' && defaulted.text_unit() == u' ',
+          "default cell is blank");
 
     const cell scalar = cell::scalar(u'A', style3, cell_width::narrow, link11, flags12);
     check(!scalar.is_blank(), "scalar not blank");
@@ -233,6 +237,370 @@ void test_reflow_scroll_wrap()
     }
 }
 
+void test_partial_reflow_visible_anchor()
+{
+    using namespace corehost::screen;
+    using namespace corehost;
+
+    screen_buffer anchor{corehost::interop::to_cell_extent(8, 6), 10};
+    for (std::size_t y = 0; y < 6; ++y)
+    {
+        (void)anchor.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style0);
+    }
+    anchor.add_flags(1, line_flag::wrap);
+    anchor.add_flags(2, line_flag::wrapped);
+    anchor.resize(corehost::interop::to_cell_extent(8, 2), style0);
+    anchor.set_cursor_position(0, 0);
+    anchor.set_history_lock_top(3);
+    anchor.resize_with_visible_history(corehost::interop::to_cell_extent(4, 2), style0,
+                                       corehost::interop::row_window{2, 2});
+    check(anchor.history_lock_top() == 2, "mid-line V anchor maps to its logical line start");
+    check(anchor.history_size() == 3, "mid-line V reflow keeps the prefix and tail rows");
+    check(anchor.history_row_stale(0), "prefix before the V logical line remains stale");
+    check(!anchor.history_row_stale(1) && !anchor.history_row_stale(2),
+          "the V logical line and following V rows are rebuilt");
+    check(anchor.history_has_stale_rows(), "partial V reflow marks hidden history stale");
+    anchor.set_history_limit(0);
+    check(anchor.history_size() == 0, "zero history limit trims H to empty");
+    check(anchor.history_lock_top() == 0, "empty H clears F");
+    check(!anchor.history_has_stale_rows(), "empty H has no stale rows");
+
+    screen_buffer expand{corehost::interop::to_cell_extent(4, 6), 10};
+    for (std::size_t y = 0; y < 6; ++y)
+    {
+        (void)expand.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style0);
+    }
+    expand.add_flags(0, line_flag::wrap);
+    expand.add_flags(1, line_flag::wrapped);
+    expand.resize(corehost::interop::to_cell_extent(4, 2), style0);
+    expand.set_cursor_position(0, 0);
+    expand.resize_with_visible_history(corehost::interop::to_cell_extent(8, 2), style0,
+                                       corehost::interop::row_window{0, 2});
+    check(expand.history_lock_top() == 1, "width growth keeps the V logical line at the viewport top");
+    check(expand.history_size() == 3, "V accumulation consumes a following H logical line");
+    check(!expand.history_row_stale(0) && !expand.history_row_stale(1), "the V rows accumulated from H are current");
+    check(expand.history_row_stale(2), "H after the accumulated V rows remains stale");
+    check(expand.at(0, 0).primary() == u'E' && expand.at(0, 1).primary() == u'F',
+          "M is rebuilt independently of the V segment");
+
+    screen_buffer repair{corehost::interop::to_cell_extent(8, 4), 10};
+    for (std::size_t x = 0; x < 6; ++x)
+    {
+        (void)repair.write_scalar(x, 0, u'A', style0);
+    }
+    for (std::size_t y = 1; y < 4; ++y)
+    {
+        for (std::size_t x = 0; x < 4; ++x)
+        {
+            (void)repair.write_scalar(x, y, static_cast<char16_t>(u'B' + y - 1), style0);
+        }
+    }
+    repair.resize(corehost::interop::to_cell_extent(8, 2), style0);
+    repair.set_history_lock_top(2);
+    repair.resize_with_visible_history(corehost::interop::to_cell_extent(4, 2), style0,
+                                       corehost::interop::row_window{1, 2});
+    check(repair.history_size() == 2 && repair.history_lock_top() == 2, "partial repair setup keeps the B line at F");
+    repair.ensure_history_layout();
+    check(repair.history_size() == 3, "full history repair may change the H row count");
+    check(repair.history_lock_top() == 3, "full history repair maps F to the same logical line");
+    check(repair.history_line(2).size() == 4 && repair.history_line(2)[0].primary() == u'B',
+          "F points at the repaired B line");
+}
+
+void test_lazy_history_resize()
+{
+    screen_buffer screen{corehost::interop::to_cell_extent(4, 6), 10};
+    for (std::size_t y = 0; y < 6; ++y)
+    {
+        (void)screen.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style0);
+    }
+    screen.resize(corehost::interop::to_cell_extent(4, 2), style0);
+    check(screen.history_size() == 4, "lazy setup leaves four history rows");
+    const auto revision0 = screen.copy_history_row(0).revision;
+    const auto revision1 = screen.copy_history_row(1).revision;
+    const auto revision2 = screen.copy_history_row(2).revision;
+    const auto revision3 = screen.copy_history_row(3).revision;
+    const auto partial_reflow_before = screen.history_reflow_generation();
+    screen.set_history_lock_top(2);
+    screen.resize_with_visible_history(corehost::interop::to_cell_extent(6, 2), style0,
+                                       corehost::interop::row_window{1, 2});
+    check(screen.history_size() == 4, "visible-only resize preserves history size");
+    check(screen.history_reflow_generation() > partial_reflow_before,
+          "visible-only resize advances history reflow generation");
+    check(screen.history_lock_top() == 2, "visible-only resize preserves F when H count is unchanged");
+    check(screen.history_has_stale_rows(), "history stale flag is set after partial resize");
+    check(screen.history_row_stale(0), "history row before V stays stale");
+    check(!screen.history_row_stale(1) && !screen.history_row_stale(2), "history rows in V are rebuilt");
+    check(screen.history_row_stale(3), "history row after V stays stale");
+    check(screen.history_row_revision(0) == revision0 && screen.history_row_revision(3) == revision3,
+          "unreflowed history rows keep their revisions");
+    check(screen.copy_history_row(1).revision != revision1 && screen.copy_history_row(2).revision != revision2,
+          "reflowed history rows receive new revisions");
+    check(screen.history_line(1).size() == 6 && screen.history_line(2).size() == 6,
+          "rebuilt history rows use new width");
+    check(screen.at(0, 0).primary() == u'E' && screen.at(0, 1).primary() == u'F', "M is always rebuilt");
+    const auto ensure_reflow_before = screen.history_reflow_generation();
+    screen.ensure_history_layout();
+    check(!screen.history_has_stale_rows(), "ensure clears the history stale flag");
+    check(!screen.history_row_stale(0) && !screen.history_row_stale(3), "ensure repairs all stale history rows");
+    check(screen.history_line(0).size() == 6, "ensure uses current width");
+    check(screen.history_reflow_generation() > ensure_reflow_before, "first ensure advances reflow generation");
+    const auto repeated_ensure_reflow = screen.history_reflow_generation();
+    screen.ensure_history_layout();
+    check(!screen.history_has_stale_rows(), "repeated ensure uses the cached stale flag");
+    check(screen.history_reflow_generation() == repeated_ensure_reflow,
+          "repeated ensure does not advance reflow generation");
+
+    screen_buffer m_only_screen{corehost::interop::to_cell_extent(4, 4), 10};
+    for (std::size_t y = 0; y < 4; ++y)
+    {
+        (void)m_only_screen.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style0);
+    }
+    m_only_screen.resize(corehost::interop::to_cell_extent(4, 2), style0);
+    check(m_only_screen.history_size() == 2, "M-only setup has two history rows");
+    m_only_screen.resize_with_visible_history(corehost::interop::to_cell_extent(6, 2), style0,
+                                              corehost::interop::row_window{2, 2});
+    check(m_only_screen.history_size() == 2, "M-only visible resize keeps history size");
+    check(m_only_screen.history_lock_top() == 0, "M-only visible resize leaves F unlocked");
+    check(m_only_screen.history_has_stale_rows(), "hidden history sets stale flag");
+    check(m_only_screen.history_row_stale(0) && m_only_screen.history_row_stale(1),
+          "M-only visible resize leaves hidden history stale");
+    m_only_screen.ensure_history_layout();
+    check(!m_only_screen.history_has_stale_rows(), "M-only ensure clears stale flag");
+    check(!m_only_screen.history_row_stale(0) && !m_only_screen.history_row_stale(1),
+          "M-only stale history is repaired on access");
+}
+
+void test_lazy_history_tail_and_height()
+{
+    screen_buffer screen{corehost::interop::to_cell_extent(4, 4), 10};
+    const char16_t rows[4][4] = {
+        {u'A', u'A', u'A', u'A'},
+        {u'B', u'B', u'B', u'B'},
+        {u'C', u'D', u'E', u'F'},
+        {u'G', u'H', u'I', u'J'},
+    };
+    for (std::size_t y = 0; y < 4; ++y)
+    {
+        for (std::size_t x = 0; x < 4; ++x)
+        {
+            (void)screen.write_scalar(x, y, rows[y][x], style0);
+        }
+    }
+    screen.resize(corehost::interop::to_cell_extent(4, 2), style0);
+    check(screen.history_size() == 2, "tail setup creates two history rows");
+    screen.add_flags(0, line_flag::wrap);
+    screen.add_flags(1, line_flag::wrapped);
+    screen.set_cursor_position(2, 1);
+    screen.resize_with_visible_history(corehost::interop::to_cell_extent(8, 2), style0,
+                                       corehost::interop::row_window{2, 2});
+    check(screen.history_size() == 1, "M reflow shrinkage pulls one H row into M");
+    check(screen.history_has_stale_rows(), "width change marks remaining H stale");
+    check(screen.history_row_stale(0), "unpulled H rows remain stale");
+    check(screen.at(0, 0).primary() == u'B' && screen.at(0, 1).primary() == u'C', "M/H tail keeps active rows");
+    check(screen.at(7, 1).primary() == u'J', "wrapped active rows reflow at new width");
+    check(screen.cursor_x() == 6 && screen.cursor_y() == 1, "cursor follows wrapped row into active page");
+
+    screen_buffer height_screen{corehost::interop::to_cell_extent(4, 4), 10};
+    for (std::size_t y = 0; y < 4; ++y)
+    {
+        (void)height_screen.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style0);
+    }
+    height_screen.resize(corehost::interop::to_cell_extent(4, 2), style0);
+    height_screen.set_history_lock_top(1);
+    height_screen.set_cursor_position(0, 1);
+    height_screen.resize_with_visible_history(corehost::interop::to_cell_extent(4, 3), style0,
+                                              corehost::interop::row_window{2, 2});
+    check(height_screen.history_size() == 1, "height growth pulls H rows into M");
+    check(height_screen.history_lock_top() == 0, "H row-count change clears F");
+    check(!height_screen.history_has_stale_rows(), "height-only resize does not mark H stale");
+    check(height_screen.at(0, 0).primary() == u'B' && height_screen.at(0, 2).primary() == u'D',
+          "height growth keeps active page bottom-anchored");
+    check(height_screen.cursor_y() == 2, "height growth remaps cursor");
+}
+
+void test_height_shrink_keeps_cursor_row()
+{
+    screen_buffer prompt_screen{corehost::interop::to_cell_extent(20, 10), 100};
+    const std::u16string_view prompt{u"prompt>"};
+    for (std::size_t x = 0; x < prompt.size(); ++x)
+    {
+        (void)prompt_screen.write_scalar(x, 0, prompt[x], style0);
+    }
+    prompt_screen.set_cursor_position(prompt.size(), 0);
+    prompt_screen.resize_with_visible_history(corehost::interop::to_cell_extent(20, 5), style0,
+                                              corehost::interop::row_window{0, 10});
+    check(prompt_screen.history_size() == 0, "prompt-only height shrink keeps content out of history");
+    check(prompt_screen.at(0, 0).primary() == u'p' && prompt_screen.at(6, 0).primary() == u'>',
+          "prompt stays on the visible row");
+    check(prompt_screen.cursor_y() == 0, "cursor stays on the prompt row");
+
+    screen_buffer banner_screen{corehost::interop::to_cell_extent(20, 10), 100};
+    const std::u16string_view banner{u"BANNER"};
+    const std::u16string_view copyright{u"COPYRIGHT"};
+    for (std::size_t x = 0; x < banner.size(); ++x)
+    {
+        (void)banner_screen.write_scalar(x, 0, banner[x], style0);
+    }
+    for (std::size_t x = 0; x < copyright.size(); ++x)
+    {
+        (void)banner_screen.write_scalar(x, 1, copyright[x], style0);
+    }
+    banner_screen.set_cursor_position(copyright.size(), 1);
+    banner_screen.resize_with_visible_history(corehost::interop::to_cell_extent(20, 5), style0,
+                                              corehost::interop::row_window{0, 10});
+    check(banner_screen.history_size() == 0, "banner rows stay out of history on height shrink");
+    check(banner_screen.at(0, 0).primary() == u'B' && banner_screen.at(0, 1).primary() == u'C',
+          "all content above trailing blank rows stays visible");
+    check(banner_screen.cursor_y() == 1, "cursor row remains aligned with the banner");
+
+    screen_buffer history_prompt{corehost::interop::to_cell_extent(20, 10), 100};
+    (void)history_prompt.write_scalar(0, 0, u'H', style0);
+    history_prompt.scroll_up(1);
+    check(history_prompt.history_size() == 1, "history prompt setup has one history row");
+    for (std::size_t x = 0; x < prompt.size(); ++x)
+    {
+        (void)history_prompt.write_scalar(x, 0, prompt[x], style0);
+    }
+    history_prompt.set_cursor_position(prompt.size(), 0);
+    history_prompt.resize_with_visible_history(corehost::interop::to_cell_extent(20, 5), style0,
+                                               corehost::interop::row_window{1, 10});
+    check(history_prompt.history_size() == 0, "height shrink trims trailing blanks before repartition");
+    check(history_prompt.at(0, 0).primary() == u'H' && history_prompt.at(0, 1).primary() == u'p',
+          "history above the prompt becomes visible when content fits the new height");
+    check(history_prompt.cursor_y() == 1, "cursor follows the prompt row after repartition");
+
+    screen_buffer full_screen{corehost::interop::to_cell_extent(4, 4), 10};
+    for (std::size_t y = 0; y < 4; ++y)
+    {
+        (void)full_screen.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style0);
+    }
+    full_screen.set_cursor_position(0, 3);
+    full_screen.resize_with_visible_history(corehost::interop::to_cell_extent(4, 2), style0,
+                                            corehost::interop::row_window{0, 4});
+    check(full_screen.history_size() == 2, "full-height shrink moves top rows into history");
+    check(full_screen.at(0, 0).primary() == u'C' && full_screen.at(0, 1).primary() == u'D',
+          "full-height shrink keeps the bottom rows visible");
+    check(full_screen.cursor_y() == 1, "full-height shrink keeps the cursor on its content row");
+}
+
+void test_lazy_history_cross_boundary()
+{
+    screen_buffer screen{corehost::interop::to_cell_extent(4, 2), 10};
+    for (std::size_t x = 0; x < 4; ++x)
+    {
+        (void)screen.write_scalar(x, 0, static_cast<char16_t>(u'A' + x), style0);
+        (void)screen.write_scalar(x, 1, static_cast<char16_t>(u'E' + x), style0);
+    }
+    screen.add_flags(0, line_flag::wrap);
+    screen.scroll_up(1);
+    screen.add_flags(0, line_flag::wrapped);
+    for (std::size_t x = 0; x < 4; ++x)
+    {
+        (void)screen.write_scalar(x, 1, static_cast<char16_t>(u'I' + x), style0);
+    }
+    screen.set_history_lock_top(1);
+    screen.resize_with_visible_history(corehost::interop::to_cell_extent(8, 2), style0,
+                                       corehost::interop::row_window{0, 2});
+    check(screen.history_size() == 0, "cross-boundary group can be absorbed into M");
+    check(screen.history_lock_top() == 0, "cross-boundary H count change clears F");
+    check(!screen.history_has_stale_rows(), "empty history has no stale rows");
+    check(screen.at(0, 0).primary() == u'A' && screen.at(7, 0).primary() == u'H',
+          "cross-boundary wrapped group is rebuilt");
+    check(screen.at(0, 1).primary() == u'I' && screen.at(3, 1).primary() == u'L',
+          "following active group remains after the wrapped group");
+}
+
+void test_history_lock_state()
+{
+    screen_buffer screen{corehost::interop::to_cell_extent(4, 4), 10};
+    check(screen.history_lock_top() == 0, "F starts unlocked");
+    for (std::size_t y = 0; y < 4; ++y)
+    {
+        (void)screen.write_scalar(0, y, static_cast<char16_t>(u'A' + y), style0);
+    }
+
+    const auto generation_before = screen.history_layout_generation();
+    const auto reflow_before = screen.history_reflow_generation();
+    screen.resize(corehost::interop::to_cell_extent(4, 2), style0);
+    check(screen.history_size() == 2, "resize moves two rows into history");
+    check(!screen.history_has_stale_rows(), "full resize leaves history current");
+    check(screen.history_layout_generation() > generation_before, "resize advances layout generation");
+    check(screen.history_reflow_generation() > reflow_before, "resize advances history reflow generation");
+
+    screen.set_history_lock_top(1);
+    check(screen.history_lock_active() && screen.history_lock_top() == 1, "F stores top+1");
+    screen.resize(corehost::interop::to_cell_extent(4, 2), style0);
+    check(screen.history_lock_top() == 1, "F survives resize with unchanged history row count");
+    screen.ensure_history_layout();
+    check(screen.history_lock_top() == 1, "current history ensure is a no-op");
+
+    screen.resize(corehost::interop::to_cell_extent(4, 4), style0);
+    check(screen.history_size() == 0, "growing height empties history");
+    check(screen.history_lock_top() == 0, "H row-count change clears F");
+
+    screen_buffer append_screen{corehost::interop::to_cell_extent(4, 2), 10};
+    (void)append_screen.write_scalar(0, 0, u'A', style0);
+    const auto append_generation = append_screen.history_layout_generation();
+    const auto append_reflow_generation = append_screen.history_reflow_generation();
+    append_screen.scroll_up(1);
+    check(append_screen.history_size() == 1, "scroll creates history");
+    const auto first_append_revision = append_screen.copy_history_row(0).revision;
+    check(append_screen.history_layout_generation() == append_generation,
+          "bottom history append does not advance layout generation");
+    check(!append_screen.history_has_stale_rows(), "bottom history append keeps current rows");
+    append_screen.set_history_lock_top(1);
+    append_screen.scroll_up(1);
+    check(append_screen.history_size() == 2, "scroll appends at history bottom");
+    check(append_screen.copy_history_row(0).revision == first_append_revision &&
+              append_screen.copy_history_row(1).revision > first_append_revision,
+          "history rows receive monotonic revisions on insertion");
+    check(append_screen.history_layout_generation() == append_generation,
+          "second bottom history append does not advance layout generation");
+    check(append_screen.history_reflow_generation() == append_reflow_generation,
+          "bottom history append does not advance reflow generation");
+    check(append_screen.history_lock_top() == 1, "bottom history append preserves F");
+    check(!append_screen.history_has_stale_rows(), "appending current rows keeps cached stale false");
+
+    append_screen.set_history_limit(1);
+    check(append_screen.history_size() == 1, "history limit trims top rows");
+    check(append_screen.history_layout_generation() > append_generation, "history trim advances layout generation");
+    check(append_screen.history_reflow_generation() == append_reflow_generation,
+          "history trim does not advance reflow generation");
+    check(append_screen.history_lock_top() == 1, "history trim preserves F while it remains in H");
+
+    append_screen.set_history_lock_top(1);
+    append_screen.clear_history();
+    check(append_screen.history_lock_top() == 0, "clear history clears F");
+    check(append_screen.history_reflow_generation() > append_reflow_generation,
+          "clear history advances reflow generation");
+    check(!append_screen.history_has_stale_rows(), "clear history clears stale flag");
+
+    screen_buffer clamp_screen{corehost::interop::to_cell_extent(4, 2), 10};
+    (void)clamp_screen.write_scalar(0, 0, u'A', style0);
+    clamp_screen.scroll_up(1);
+    clamp_screen.scroll_up(1);
+    check(clamp_screen.history_size() == 2, "trim clamp setup has two history rows");
+    clamp_screen.set_history_lock_top(2);
+    clamp_screen.set_history_limit(1);
+    check(clamp_screen.history_size() == 1, "history limit trims H below F");
+    check(clamp_screen.history_lock_top() == 1, "trim clamps F to the new last history row");
+    clamp_screen.set_history_limit(0);
+    check(clamp_screen.history_size() == 0, "zero history limit trims remaining H");
+    check(clamp_screen.history_lock_top() == 0, "empty history clears F");
+    check(!clamp_screen.history_has_stale_rows(), "empty history cannot hold stale rows");
+
+    screen_buffer output_trim{corehost::interop::to_cell_extent(4, 2), 2};
+    (void)output_trim.write_scalar(0, 0, u'A', style0);
+    output_trim.scroll_up(1);
+    output_trim.scroll_up(1);
+    check(output_trim.history_size() == 2, "output trim setup reaches the history limit");
+    output_trim.set_history_lock_top(2);
+    output_trim.scroll_up(1);
+    check(output_trim.history_size() == 2, "output trim keeps history at its limit");
+    check(output_trim.history_lock_top() == 2, "output trim preserves F while H remains long enough");
+}
+
 void test_screen_buffer()
 {
     screen_buffer screen{corehost::interop::cell_extent{4, 3}, 2};
@@ -404,6 +772,12 @@ int main()
     test_line_flags_and_images();
     test_console_state();
     test_reflow_scroll_wrap();
+    test_partial_reflow_visible_anchor();
+    test_lazy_history_resize();
+    test_lazy_history_tail_and_height();
+    test_height_shrink_keeps_cursor_row();
+    test_lazy_history_cross_boundary();
+    test_history_lock_state();
     test_screen_buffer();
     std::cout << "libscreen tests passed\n";
     return 0;

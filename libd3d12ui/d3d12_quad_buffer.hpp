@@ -23,7 +23,8 @@ class d3d12_quad_buffer final
   public:
     using layer_span = std::span<const text_quad>;
 
-    device_result upload(d3d12_upload_arena &arena, std::span<const layer_span> layers, float width, float height)
+    device_result upload(ID3D12Device &device, d3d12_upload_arena &arena, std::span<const layer_span> layers,
+                         float width, float height)
     {
         assert(width > 0.0f && height > 0.0f);
         std::size_t count = 0;
@@ -40,7 +41,8 @@ class d3d12_quad_buffer final
         assert(count <= std::numeric_limits<UINT>::max() / sizeof(text_quad));
         const auto bytes = count * sizeof(text_quad);
         d3d12_upload_arena::allocation allocation;
-        if (const auto result = arena.allocate(bytes, alignof(text_quad), allocation); result != device_result::success)
+        if (const auto result = arena.allocate(device, bytes, alignof(text_quad), allocation);
+            result != device_result::success)
         {
             return result;
         }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common.hpp"
+#include "utility/file_handle.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -12,9 +13,10 @@ inline constexpr wchar_t powershell_type_input_file_name[] = L"corehost-bench-re
 
 inline void write_powershell_type_input_file(const std::filesystem::path &path)
 {
-    FILE *file = nullptr;
-    if (_wfopen_s(&file, path.c_str(), L"wb") != 0 || !file)
+    FILE *raw_file = nullptr;
+    if (_wfopen_s(&raw_file, path.c_str(), L"wb") != 0 || !raw_file)
         print_and_abort("create PowerShell type input file failed\n");
+    utility::file_handle file{raw_file};
 
     constexpr size_t line_count = 12000;
     for (size_t i = 0; i < line_count; ++i)
@@ -27,17 +29,16 @@ inline void write_powershell_type_input_file(const std::filesystem::path &path)
         else if (i % 7 == 0)
             prefix = "\x1b[36mcompile\x1b[0m ";
 
-        if (std::fprintf(file,
+        if (std::fprintf(file.get(),
                          "%sproject\\module\\target_%05zu.cpp : ASCII abcdefghijklmnopqrstuvwxyz 0123456789 "
                          "\x1b[1m喜欢你 核心终端性能测试\x1b[22m payload payload payload payload\r\n",
                          prefix, i) < 0)
         {
-            std::fclose(file);
             print_and_abort("write PowerShell type input file failed\n");
         }
     }
 
-    if (std::fclose(file) != 0)
+    if (!file.close())
         print_and_abort("close PowerShell type input file failed\n");
 }
 

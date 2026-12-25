@@ -2,6 +2,7 @@
 
 #include "libconfig/config.hpp"
 #include "libinterop/window_geometry.hpp"
+#include "window_input_event.hpp"
 #include "window_tsf_input.hpp"
 #include "window_placement_state.hpp"
 #include "window_theme_listener.hpp"
@@ -30,7 +31,6 @@
 #include <cstdint>
 #include <limits>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -43,60 +43,6 @@ inline constexpr UINT wm_app_shutdown_uia = WM_APP + 0x317;
 
 namespace corehost::window
 {
-
-struct window_input_event
-{
-    enum class kind : std::uint8_t
-    {
-        text,
-        key,
-        composition,
-        commit,
-        mouse,
-        resize,
-        dpi,
-        focus,
-        timer,
-        theme,
-        close,
-    };
-
-    enum class mouse_button : std::uint8_t
-    {
-        left,
-        right,
-        middle,
-    };
-
-    utility::raw_u16buffer text;
-    interop::window_extent size{};
-    std::uint32_t dpi{};
-    interop::window_offset mouse_x{};
-    interop::window_offset mouse_y{};
-    interop::window_offset wheel_delta{};
-    bool focused : 1 {};
-    bool button_down : 1 {};
-    bool moved : 1 {};
-    bool control : 1 {};
-    bool shift : 1 {};
-    bool alt : 1 {};
-    bool wheel_horizontal : 1 {};
-    bool key_down : 1 {true};
-    bool key_repeat : 1 {};
-    winrt::WindowsUdk::UI::Themes::VisualTheme visual_theme{};
-    char16_t character{};
-    std::uint16_t virtual_key{};
-    std::uint16_t scan_code{};
-    std::uint16_t repeat_count{1};
-    kind type{};
-    mouse_button button{};
-};
-
-// 断言字段顺序与紧凑性，而不是写死字节数：text 缓冲的大小取决于标准库配置
-// （Release 24 字节、Debug/ASan 32 字节），写死会在 Debug 构建里失败。
-static_assert(offsetof(window_input_event, text) == 0);
-static_assert(offsetof(window_input_event, size) == sizeof(utility::raw_u16buffer));
-static_assert(sizeof(window_input_event) <= sizeof(utility::raw_u16buffer) + 24 + alignof(window_input_event));
 
 // Real-window input source. It owns only the HWND message loop and emits input
 // events; TSF/UIA/clipboard and rendering stay in their own future modules.
@@ -126,7 +72,7 @@ class real_window_source
         (void)::SetWindowPos(hwnd_, nullptr, 0, 0, size.cx, size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
-    void set_initial_title(std::u16string_view title)
+    void set_initial_title(win32::u16cstring_view title)
     {
         placement_.set_initial_title(title);
     }
@@ -247,7 +193,11 @@ class real_window_source
     {
         return client_size_.get();
     }
-    void set_title(std::u16string_view title) noexcept
+    [[nodiscard]] bool focused() const noexcept
+    {
+        return focused_.load(std::memory_order_relaxed);
+    }
+    void set_title(win32::u16cstring_view title) noexcept
     {
         if (hwnd_ != nullptr)
         {
@@ -284,12 +234,14 @@ class real_window_source
         tsf_.shutdown();
     }
 
-    void set_caret_rect(RECT caret) noexcept
+    // Client-relative caret rectangle; TSF converts it to screen coordinates
+    // when GetTextExt asks for the caret.
+    void set_caret_rect_client(RECT caret) noexcept
     {
         std::unique_lock<win32::srwlock> lock{tsf_lock_};
         if (tsf_.active())
         {
-            tsf_.set_caret_rect(caret);
+            tsf_.set_caret_rect_client(caret);
         }
     }
 
@@ -674,6 +626,7 @@ class real_window_source
             window_input_event event;
             event.type = window_input_event::kind::focus;
             event.focused = message == WM_SETFOCUS;
+            self->focused_.store(event.focused, std::memory_order_relaxed);
             self->deliver(std::move(event));
             return 0;
         }
@@ -725,6 +678,7 @@ class real_window_source
     Receiver &receiver_;
     win32::basic_thread thread_;
     window_client_size_state client_size_;
+    std::atomic_bool focused_{};
     window_key_info_table key_info_;
 };
 

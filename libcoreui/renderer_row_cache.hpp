@@ -26,9 +26,7 @@ class renderer_row_cache
         rows_.resize(rows);
         for (auto &row : rows_)
         {
-            row.cells.assign(columns, screen::cell{});
-            row.state = {};
-            row.graphemes.clear();
+            row.reset(columns);
         }
         styles_ = {};
     }
@@ -75,27 +73,15 @@ class renderer_row_cache
 
   private:
     void copy_ring_row(const renderer_view &view, interop::virtual_row_index window_top, interop::row_count row_count,
-                       interop::row_count slot, screen::row_block &row, interop::row_count slot_shift)
+                       interop::row_count slot, screen::row_block &row, interop::row_count start_slot)
     {
         assert(row_count != 0 && slot < row_count);
-        const auto &screen = view.buffer();
-        const auto start_slot = (window_top % row_count + slot_shift % row_count) % row_count;
         const auto virtual_y = window_top + ((slot + row_count - start_slot) % row_count);
-        const auto history = static_cast<interop::history_row_count>(screen.history_size());
-        if (virtual_y < history)
+        if (view.copy_virtual_row(virtual_y, row))
         {
-            row = screen.copy_history_row(virtual_y);
             return;
         }
-        const auto screen_y = virtual_y - history;
-        if (screen_y < screen.height())
-        {
-            row = screen.block(screen_y);
-            return;
-        }
-        row.cells.assign(screen.width(), screen::cell{});
-        row.state = {};
-        row.graphemes.clear();
+        row.reset(view.width());
     }
 
     void copy_ring_row_range(const renderer_view &view, interop::virtual_row_index window_top,
@@ -103,15 +89,15 @@ class renderer_row_cache
                              interop::row_count slot_shift)
     {
         assert(slot_begin <= slot_end && slot_end <= row_count);
-        const auto &screen = view.buffer();
-        styles_ = screen.styles();
+        styles_ = view.styles();
         if (rows_.size() != row_count)
         {
             rows_.resize(row_count);
         }
+        const auto start_slot = (window_top % row_count + slot_shift % row_count) % row_count;
         for (interop::row_count slot = slot_begin; slot < slot_end; ++slot)
         {
-            copy_ring_row(view, window_top, row_count, slot, rows_[slot], slot_shift);
+            copy_ring_row(view, window_top, row_count, slot, rows_[slot], start_slot);
         }
     }
 

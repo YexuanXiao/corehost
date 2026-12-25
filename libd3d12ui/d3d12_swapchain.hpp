@@ -25,11 +25,9 @@ class d3d12_swapchain final
     d3d12_swapchain(const d3d12_swapchain &) = delete;
     d3d12_swapchain &operator=(const d3d12_swapchain &) = delete;
 
-    device_result initialize(ID3D12Device *device, d3d12_command_queue &queue, interop::window_extent size)
+    device_result initialize(ID3D12Device &device, d3d12_command_queue &queue, interop::window_extent size)
     {
-        assert(device != nullptr);
         assert(size.width > 0 && size.height > 0);
-        device_.copy_from(device);
 
         if (const auto result = rtv_heap_.initialize(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2, false);
             result != device_result::success)
@@ -51,28 +49,10 @@ class d3d12_swapchain final
         {
             return result;
         }
-        return create_rtvs();
+        return create_rtvs(device);
     }
 
-    device_result resize(interop::window_extent size)
-    {
-        if (!swapchain_ || size.width <= 0 || size.height <= 0)
-        {
-            return device_result::success;
-        }
-        valid_ = false;
-        backbuffers_[0] = {};
-        backbuffers_[1] = {};
-        if (const auto result = check_result(swapchain_->ResizeBuffers(
-                0, static_cast<UINT>(size.width), static_cast<UINT>(size.height), DXGI_FORMAT_UNKNOWN, 0));
-            result != device_result::success)
-        {
-            return result;
-        }
-        return create_rtvs();
-    }
-
-    device_result begin_frame(ID3D12GraphicsCommandList *command_list, D3D12_CPU_DESCRIPTOR_HANDLE &rtv, UINT &index)
+    device_result begin_frame(ID3D12GraphicsCommandList &command_list, D3D12_CPU_DESCRIPTOR_HANDLE &rtv, UINT &index)
     {
         assert(valid_);
         if (!valid_)
@@ -89,12 +69,12 @@ class d3d12_swapchain final
         barrier.Transition.StateBefore =
             initialized_[index] ? D3D12_RESOURCE_STATE_PRESENT : D3D12_RESOURCE_STATE_COMMON;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-        command_list->ResourceBarrier(1, &barrier);
+        command_list.ResourceBarrier(1, &barrier);
         rtv = rtv_heap_.cpu_handle(index);
         return device_result::success;
     }
 
-    void end_frame(ID3D12GraphicsCommandList *command_list, UINT index)
+    void end_frame(ID3D12GraphicsCommandList &command_list, UINT index)
     {
         D3D12_RESOURCE_BARRIER barrier{};
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -102,12 +82,12 @@ class d3d12_swapchain final
         barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-        command_list->ResourceBarrier(1, &barrier);
+        command_list.ResourceBarrier(1, &barrier);
     }
 
     // Composition-swapchain copy path. The persistent content texture is the
     // complete frame; the swapchain buffer is only a presentable copy target.
-    device_result begin_copy_frame(ID3D12GraphicsCommandList *command_list, ID3D12Resource *&buffer, UINT &index)
+    device_result begin_copy_frame(ID3D12GraphicsCommandList &command_list, UINT &index)
     {
         assert(valid_);
         if (!valid_)
@@ -124,12 +104,17 @@ class d3d12_swapchain final
         barrier.Transition.StateBefore =
             initialized_[index] ? D3D12_RESOURCE_STATE_PRESENT : D3D12_RESOURCE_STATE_COMMON;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
-        command_list->ResourceBarrier(1, &barrier);
-        buffer = target.get();
+        command_list.ResourceBarrier(1, &barrier);
         return device_result::success;
     }
 
-    void end_copy_frame(ID3D12GraphicsCommandList *command_list, UINT index)
+    [[nodiscard]] ID3D12Resource &back_buffer(UINT index) noexcept
+    {
+        assert(index < 2 && backbuffers_[index] != nullptr);
+        return *backbuffers_[index];
+    }
+
+    void end_copy_frame(ID3D12GraphicsCommandList &command_list, UINT index)
     {
         D3D12_RESOURCE_BARRIER barrier{};
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -137,7 +122,7 @@ class d3d12_swapchain final
         barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-        command_list->ResourceBarrier(1, &barrier);
+        command_list.ResourceBarrier(1, &barrier);
     }
 
     device_result present(UINT index, const RECT *dirty)
@@ -173,9 +158,10 @@ class d3d12_swapchain final
         return device_result::success;
     }
 
-    [[nodiscard]] IDXGISwapChain3 *get() noexcept
+    [[nodiscard]] const winrt::com_ptr<IDXGISwapChain3> &handle() const noexcept
     {
-        return swapchain_.get();
+        assert(swapchain_ != nullptr);
+        return swapchain_;
     }
 
     void reset() noexcept
@@ -187,7 +173,6 @@ class d3d12_swapchain final
         initialized_[0] = false;
         initialized_[1] = false;
         valid_ = false;
-        device_ = {};
     }
 
   private:
@@ -201,7 +186,7 @@ class d3d12_swapchain final
         }
         winrt::com_ptr<IDXGISwapChain1> created;
         if (const auto result =
-                check_result(factory->CreateSwapChainForComposition(queue.get(), &desc, nullptr, created.put()));
+                check_result(factory->CreateSwapChainForComposition(&queue.queue(), &desc, nullptr, created.put()));
             result != device_result::success)
         {
             return result;
@@ -210,7 +195,7 @@ class d3d12_swapchain final
         return device_result::success;
     }
 
-    device_result create_rtvs()
+    device_result create_rtvs(ID3D12Device &device)
     {
         valid_ = false;
         for (UINT index = 0; index < 2; ++index)
@@ -221,14 +206,13 @@ class d3d12_swapchain final
             {
                 return result;
             }
-            device_->CreateRenderTargetView(backbuffers_[index].get(), nullptr, rtv_heap_.cpu_handle(index));
+            device.CreateRenderTargetView(backbuffers_[index].get(), nullptr, rtv_heap_.cpu_handle(index));
             initialized_[index] = false;
         }
         valid_ = true;
         return device_result::success;
     }
 
-    winrt::com_ptr<ID3D12Device> device_;
     winrt::com_ptr<IDXGISwapChain3> swapchain_;
     d3d12_descriptor_heap rtv_heap_;
     winrt::com_ptr<ID3D12Resource> backbuffers_[2];

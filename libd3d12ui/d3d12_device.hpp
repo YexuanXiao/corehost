@@ -30,9 +30,10 @@ class d3d12_device final
         return device_result::success;
     }
 
-    [[nodiscard]] ID3D12Device *get() const noexcept
+    [[nodiscard]] ID3D12Device &device() noexcept
     {
-        return device_.get();
+        assert(device_ != nullptr);
+        return *device_;
     }
 
     void reset() noexcept

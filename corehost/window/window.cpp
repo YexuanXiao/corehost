@@ -66,8 +66,8 @@ void window_entry(win32::u16cstring_view title, std::u16string client_command_li
     LOG2("window_entry app done");
 
     // 这里原本又对 client.process_id() 投递一次 CTRL_CLOSE_EVENT，是错的：
-    // real_window_app 在自己的退出路径上已经用 deliver_to_all 通知了
-    // processes 里的全部客户端，这一处属于重复；而且它只覆盖初始
+    // real_window_app 在自己的退出路径上已经向 processes 里的全部客户端投递，
+    // 这一处属于重复；而且它只覆盖初始
     // shell 一个进程，shell 再启动的子进程同样连着这个控制台，却收不到事件。
     client.wait();
 }

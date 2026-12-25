@@ -17,11 +17,10 @@ class d3d12_pipeline_state final
     d3d12_pipeline_state(const d3d12_pipeline_state &) = delete;
     d3d12_pipeline_state &operator=(const d3d12_pipeline_state &) = delete;
 
-    device_result initialize(ID3D12Device *device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc)
+    device_result initialize(ID3D12Device &device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc)
     {
-        assert(device != nullptr);
         if (const auto result =
-                check_result(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(pipeline_state_.put())));
+                check_result(device.CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(pipeline_state_.put())));
             result != device_result::success)
         {
             return result;
@@ -29,9 +28,10 @@ class d3d12_pipeline_state final
         return device_result::success;
     }
 
-    [[nodiscard]] ID3D12PipelineState *get() const noexcept
+    [[nodiscard]] ID3D12PipelineState &get() const noexcept
     {
-        return pipeline_state_.get();
+        assert(pipeline_state_ != nullptr);
+        return *pipeline_state_;
     }
 
     void reset() noexcept

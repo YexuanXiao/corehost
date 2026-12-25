@@ -59,7 +59,7 @@ int main()
     h.apply(u"\x1b[2K");
     const auto &cleared = h.buffer.at(0, 0);
     const auto &cleared_style = h.buffer.styles().at(cleared.style());
-    check(cleared.primary() == u' ', "ERASE LINE must clear the line");
+    check(cleared.text_unit() == u' ', "ERASE LINE must clear the line");
     check(cleared_style.attributes == 0, "DECECM off must clear SGR modifiers");
     check(cleared_style.foreground == before.foreground && cleared_style.background == before.background,
           "DECECM off must preserve current colors");
@@ -87,7 +87,7 @@ int main()
     scroll.apply(u"\x1b[2L");
     const auto &scrolled = scroll.buffer.at(0, 0);
     const auto &scrolled_style = scroll.buffer.styles().at(scrolled.style());
-    check(scrolled.primary() == u' ' && scrolled_style.attributes == 0,
+    check(scrolled.text_unit() == u' ' && scrolled_style.attributes == 0,
           "insert-line blank fill must clear SGR modifiers");
     check(scrolled_style.foreground.kind == corehost::screen::color_kind::indexed &&
               scrolled_style.background.kind == corehost::screen::color_kind::indexed,

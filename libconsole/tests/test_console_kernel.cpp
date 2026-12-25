@@ -47,8 +47,10 @@ int main()
     // A C0 control inside a CSI sequence executes without ending the sequence.
     (void)kernel.api().output_processor().parse(u"\x1b[31\x07m");
     const auto &style = kernel.screen().styles().at(kernel.state().default_style);
-    if (kernel.state().bell_count != 1 || style.foreground.kind != corehost::screen::color_kind::indexed ||
-        style.foreground.value != 1)
+    const auto bell_changed = kernel.state().output.take_bell_changed();
+    const auto bell_changed_again = kernel.state().output.take_bell_changed();
+    if (kernel.state().bell_count != 1 || !bell_changed || bell_changed_again ||
+        style.foreground.kind != corehost::screen::color_kind::indexed || style.foreground.value != 1)
     {
         std::fprintf(stderr, "C0 inside CSI must execute and preserve the sequence\n");
         return EXIT_FAILURE;

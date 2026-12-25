@@ -10,7 +10,9 @@ namespace corehost::coreio
 {
 
 // Windows process ids are 32-bit values. Store the bit pattern in int32_t and
-// convert back to uint32_t at the ABI boundary.
+// convert back to uint32_t at the ABI boundary. The registry owns no lock:
+// callers must hold the console lock around every access, matching the
+// ownership boundary of the console shared state.
 class process_registry
 {
   public:
@@ -76,6 +78,17 @@ class process_registry
             }
         }
         return written;
+    }
+
+    // Returns the newest process ids first, matching GetConsoleProcessList.
+    [[nodiscard]] std::size_t copy_recent(std::span<std::uint32_t> output) const noexcept
+    {
+        const auto count = std::min(processes_.size(), output.size());
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            output[i] = static_cast<std::uint32_t>(processes_[processes_.size() - 1 - i]);
+        }
+        return count;
     }
 
     void clear() noexcept

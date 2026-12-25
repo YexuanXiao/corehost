@@ -23,6 +23,8 @@ class tsf_host final : public ITfContextOwner, public ITfContextOwnerComposition
 {
   public:
     using text_callback = void (*)(void *context, std::u16string_view text) noexcept;
+    // Returns a client-relative caret rectangle; tsf_host converts it to screen
+    // coordinates when GetTextExt is called.
     using caret_callback = RECT (*)(void *context) noexcept;
 
     struct callbacks
@@ -179,7 +181,7 @@ class tsf_host final : public ITfContextOwner, public ITfContextOwnerComposition
         if (rect)
         {
             assert(callbacks_.caret);
-            *rect = callbacks_.caret(callbacks_.context);
+            *rect = client_to_screen(callbacks_.caret(callbacks_.context));
             const auto shift = (rect->right - rect->left) * callbacks_.candidate_offset_cells;
             rect->left -= shift;
             rect->right -= shift;
@@ -504,20 +506,26 @@ class tsf_host final : public ITfContextOwner, public ITfContextOwnerComposition
                                std::u16string_view{composing_buffer_.data(), composing_buffer_.size()});
     }
 
+    [[nodiscard]] RECT client_to_screen(RECT rect) const noexcept
+    {
+        assert(window_ != nullptr);
+        POINT origin{};
+        const auto got_origin = ::ClientToScreen(window_, &origin);
+        assert(got_origin);
+        rect.left += origin.x;
+        rect.right += origin.x;
+        rect.top += origin.y;
+        rect.bottom += origin.y;
+        return rect;
+    }
+
     [[nodiscard]] RECT screen_rect() const noexcept
     {
         assert(window_);
         RECT client{};
         const auto got_client = ::GetClientRect(window_, &client);
         assert(got_client);
-        POINT origin{0, 0};
-        const auto got_origin = ::ClientToScreen(window_, &origin);
-        assert(got_origin);
-        client.left += origin.x;
-        client.right += origin.x;
-        client.top += origin.y;
-        client.bottom += origin.y;
-        return client;
+        return client_to_screen(client);
     }
 
     HWND window_{};

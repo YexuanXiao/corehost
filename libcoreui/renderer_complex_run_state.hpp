@@ -128,7 +128,7 @@ inline interop::column_count renderer_complex_run_state::scan_run_end(
     {
         const auto &value = rows.cell_at(x, y);
         if (is_composition_column(x, y, composition_x, composition_columns, composition_y) || value.has_image() ||
-            (value.is_scalar() && uitext::box_drawing::contains(value.text_unit())))
+            (value.is_scalar() && uitext::box_drawing::contains(value.primary())))
         {
             break;
         }
@@ -260,7 +260,7 @@ inline void renderer_complex_run_state::build(const config::corehost_config &con
     {
         const auto &cell = rows.cell_at(x, y);
         if (cell.is_continuation() || is_composition_column(x, y, composition_x, composition_columns, composition_y) ||
-            cell.has_image() || (cell.is_scalar() && uitext::box_drawing::contains(cell.text_unit())))
+            cell.has_image() || (cell.is_scalar() && uitext::box_drawing::contains(cell.primary())))
         {
             ++x;
             continue;

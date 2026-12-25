@@ -23,7 +23,6 @@
 #include <limits>
 #include <span>
 #include <utility>
-#include <vector>
 
 namespace corehost::window
 {
@@ -38,7 +37,6 @@ class renderer_content_painter
     {
         row_quads_.reset(0);
         content_quads_.clear();
-        transient_rows_.clear();
         glyph_scalar_generation_ = 0;
         glyph_color_generation_ = 0;
         configured_ = false;
@@ -46,6 +44,7 @@ class renderer_content_painter
         has_blinking_text_ = false;
         configured_extent_ = {};
         configured_bar_width_ = 0;
+        configured_client_ = {};
     }
 
     [[nodiscard]] const renderer_quad_cache &content_quads() const noexcept
@@ -63,23 +62,30 @@ class renderer_content_painter
         return visible_;
     }
 
+    [[nodiscard]] interop::window_extent configured_extent() const noexcept
+    {
+        return configured_extent_;
+    }
+
     [[nodiscard]] bool has_blinking_text() const noexcept
     {
         return has_blinking_text_;
     }
 
-    [[nodiscard]] std::span<const interop::row_count> transient_rows() const noexcept
-    {
-        return transient_rows_;
-    }
-
     d3d12ui::device_result update_on_surface(renderer_presenter &presenter, interop::window_extent client,
                                              interop::window_extent content_extent, unsigned bar_width,
-                                             bool &surface_changed)
+                                             bool &surface_changed, bool &client_changed)
     {
         surface_changed = false;
+        client_changed = false;
         if (configured_ && content_extent == configured_extent_ && bar_width == configured_bar_width_)
         {
+            if (client != configured_client_)
+            {
+                presenter.update_client_extent(client);
+                configured_client_ = client;
+                client_changed = true;
+            }
             return d3d12ui::device_result::success;
         }
         if (const auto result = presenter.configure_content(client, content_extent, bar_width);
@@ -89,6 +95,7 @@ class renderer_content_painter
         }
         configured_extent_ = content_extent;
         configured_bar_width_ = bar_width;
+        configured_client_ = client;
         configured_ = true;
         visible_ = false;
         surface_changed = true;
@@ -109,28 +116,30 @@ class renderer_content_painter
         }
         if (paint_full)
         {
-            const auto result = presenter.present_content(glyphs, content_quads_, cursor.quads(), {});
+            const auto result =
+                presenter.present_content(glyphs, content_quads_, cursor.quads(), {}, configured_extent_);
             if (result == d3d12ui::device_result::success)
             {
                 visible_ = true;
             }
             return result;
         }
-        return presenter.present_content(glyphs, content_quads_, cursor.quads(), damage.row_bands());
+        return presenter.present_content(glyphs, content_quads_, cursor.quads(), damage.row_bands(),
+                                         configured_extent_);
     }
 
     [[nodiscard]] d3d12ui::content_view_state make_content_view(const renderer_content_window &window,
-                                                                float client_width) const noexcept
+                                                                interop::window_extent client) const noexcept
     {
         assert(window.window_rows() != 0);
         return d3d12ui::content_view_state{
             .visible = visible_,
             .rows = window.window_rows(),
-            .row_height = static_cast<float>(window.row_height()),
-            .start_slot = static_cast<float>(window.start_slot()),
+            .row_height = static_cast<interop::render>(window.row_height()),
+            .start_slot = window.start_slot(),
             .offset_px = window.offset_px(),
-            .width = client_width,
-            .surface_height = static_cast<float>(window.surface_height_px()),
+            .client_extent = client,
+            .surface_height = static_cast<interop::render>(window.surface_height_px()),
         };
     }
 
@@ -196,8 +205,6 @@ class renderer_content_painter
             row_quads_.compose_ranges(content_quads_, damage.ranges());
         }
 
-        const auto current_transient = grid_painter.transient_rows();
-        transient_rows_.assign(current_transient.begin(), current_transient.end());
         if (paint_full)
         {
             has_blinking_text_ = any_blinking;
@@ -213,7 +220,7 @@ class renderer_content_painter
         }
         LOG2("content paint full=%d rows=%u ranges=%u transient=%u window_top=%u start_slot=%u offset_px=%d",
              paint_full ? 1 : 0, static_cast<unsigned>(rows), static_cast<unsigned>(damage.ranges().size()),
-             static_cast<unsigned>(transient_rows_.size()), static_cast<unsigned>(window.window_top()),
+             static_cast<unsigned>(grid_painter.transient_rows().size()), static_cast<unsigned>(window.window_top()),
              static_cast<unsigned>(window.start_slot()), static_cast<int>(window.offset_px()));
     }
 
@@ -303,10 +310,10 @@ class renderer_content_painter
 
     renderer_row_quad_cache row_quads_;
     renderer_quad_cache content_quads_;
-    std::vector<interop::row_count> transient_rows_;
     std::uint64_t glyph_scalar_generation_{};
     std::uint64_t glyph_color_generation_{};
     interop::window_extent configured_extent_{};
+    interop::window_extent configured_client_{};
     unsigned configured_bar_width_{};
     bool configured_{};
     bool visible_{};

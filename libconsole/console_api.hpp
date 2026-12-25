@@ -1070,6 +1070,8 @@ class console_api
     void echo_console_character(char16_t character) noexcept
     {
         const char16_t text[1]{character};
+        // Echo is best effort: with wrapping disabled the character may not fit
+        // at the current margin, and no state depends on the consumed count.
         (void)buffer_.write_text_lines(std::u16string_view{text, 1}, state_.measurement, state_.ambiguous_is_wide,
                                        state_.default_style, state_.auto_wrap(), state_.scroll_top(),
                                        state_.scroll_bottom(), character < 0x80, state_.default_hyperlink);
@@ -1522,13 +1524,9 @@ class console_api
                 ? 0
                 : std::min<std::size_t>(coreio::extra_out<CONSOLE_GETCONSOLEPROCESSLIST_MSG>(message), local) /
                       sizeof(std::uint32_t);
-        const auto count = std::min<std::size_t>(processes_.size(), capacity);
-        info->dwProcessCount = static_cast<ULONG>(count);
         auto *output = reinterpret_cast<std::uint32_t *>(coreio::api_out<CONSOLE_GETCONSOLEPROCESSLIST_MSG>(message));
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            output[i] = static_cast<std::uint32_t>(processes_.processes()[processes_.size() - 1 - i]);
-        }
+        const auto count = processes_.copy_recent(std::span<std::uint32_t>{output, capacity});
+        info->dwProcessCount = static_cast<ULONG>(count);
         coreio::prepare_completion_payload<CONSOLE_GETCONSOLEPROCESSLIST_MSG>(message, 0,
                                                                               count * sizeof(std::uint32_t));
         return;
@@ -2779,8 +2777,14 @@ class console_api
             static_cast<std::size_t>((static_cast<std::int64_t>(y) - region.Top) * static_cast<std::int64_t>(width) +
                                      (static_cast<std::int64_t>(clipped.x) - region.Left));
         auto *row = out + row_offset;
-        (void)buffer_.read_char_info_abi(interop::cell_rect{clipped.x, interop::to_row_count(y), clipped.width, 1},
-                                         std::span<interop::win32::char_info>{row, clipped.width});
+        const auto count =
+            buffer_.read_char_info_abi(interop::cell_rect{clipped.x, interop::to_row_count(y), clipped.width, 1},
+                                       std::span<interop::win32::char_info>{row, clipped.width});
+        assert(count == static_cast<std::size_t>(clipped.width));
+        if (count != static_cast<std::size_t>(clipped.width))
+        {
+            return;
+        }
     }
 
     // 把 WriteConsole 的文本按 VT 解释进 screen/state。终端查询的回应写回输入队列，
@@ -2868,33 +2872,66 @@ class console_api
         x = static_cast<std::int32_t>(rest % static_cast<std::size_t>(width));
         y = origin.y + 1 + static_cast<std::int32_t>(rest / static_cast<std::size_t>(width));
     }
-    // Draws one echo cluster at `column`, then advances it. A member instead of a
-    // capturing closure so the echo loop has no closure object to materialize.
-    void draw_echo_cluster(screen::coord origin, std::int32_t width, std::int32_t height, std::size_t &column,
-                           std::span<const char16_t> cluster, int cluster_width) const noexcept
+
+    [[nodiscard]] bool advance_echo_cluster(screen::coord origin, std::int32_t width, std::int32_t height,
+                                            std::size_t &column, int cluster_width, std::int32_t &x, std::int32_t &y,
+                                            screen::cell_width &cell_width) const noexcept
     {
         if (cluster_width <= 0)
         {
-            return;
+            return false;
         }
+        echo_position(origin, width, column, x, y);
+        if (x + cluster_width > width)
+        {
+            // A wide cluster cannot span the row boundary. Move it to the next
+            // row and keep the linear column mapping consistent with the wrap.
+            ++column;
+            echo_position(origin, width, column, x, y);
+        }
+        const bool fits = x + cluster_width <= width;
+        cell_width = cluster_width >= 2 ? screen::cell_width::wide : screen::cell_width::narrow;
+        column += static_cast<std::size_t>(std::max(cluster_width, 1));
+        return fits && y >= 0 && y < height;
+    }
+
+    // Draws one echo cluster at `column`, then advances it.
+    void draw_echo_cluster(screen::coord origin, std::int32_t width, std::int32_t height, std::size_t &column,
+                           std::span<const char16_t> cluster, int cluster_width) const noexcept
+    {
         std::int32_t x = 0;
         std::int32_t y = 0;
-        echo_position(origin, width, column, x, y);
-        if (y >= 0 && y < height)
+        screen::cell_width cell_width{};
+        if (!advance_echo_cluster(origin, width, height, column, cluster_width, x, y, cell_width))
         {
-            const auto cell_width = cluster_width >= 2 ? screen::cell_width::wide : screen::cell_width::narrow;
-            if (cluster.size() == 1)
-            {
-                (void)buffer_.write_scalar(static_cast<std::size_t>(x), static_cast<std::size_t>(y), cluster[0],
-                                           state_.default_style, cell_width, state_.default_hyperlink);
-            }
-            else
-            {
-                (void)buffer_.write_cluster(static_cast<std::size_t>(x), static_cast<std::size_t>(y), cluster,
-                                            state_.default_style, cell_width, state_.default_hyperlink);
-            }
+            return;
         }
-        column += static_cast<std::size_t>(std::max(cluster_width, 1));
+        const bool written = buffer_.write_cluster(static_cast<std::size_t>(x), static_cast<std::size_t>(y), cluster,
+                                                   state_.default_style, cell_width, state_.default_hyperlink);
+        assert(written);
+        if (!written)
+        {
+            return;
+        }
+    }
+
+    void draw_echo_cluster(screen::coord origin, std::int32_t width, std::int32_t height, std::size_t &column,
+                           char16_t primary, int cluster_width) const noexcept
+    {
+        std::int32_t x = 0;
+        std::int32_t y = 0;
+        screen::cell_width cell_width{};
+        if (!advance_echo_cluster(origin, width, height, column, cluster_width, x, y, cell_width))
+        {
+            return;
+        }
+        const bool written = buffer_.write_scalar(static_cast<std::size_t>(x), static_cast<std::size_t>(y), primary,
+                                                  state_.default_style, cell_width, state_.default_hyperlink);
+        assert(written);
+        if (!written)
+        {
+            return;
+        }
     }
 
     template <typename Range>
@@ -2909,7 +2946,14 @@ class console_api
                 cursor_column = column;
                 cursor_column_set = true;
             }
-            draw_echo_cluster(origin, width, height, column, cluster.text, cluster.width);
+            if (cluster.has_primary())
+            {
+                draw_echo_cluster(origin, width, height, column, cluster.primary(), cluster.width);
+            }
+            else
+            {
+                draw_echo_cluster(origin, width, height, column, cluster.text, cluster.width);
+            }
             drawn_units += cluster.text.size();
         }
     }
@@ -2973,8 +3017,14 @@ class console_api
             echo_position(origin, width, i, x, y);
             if (y >= 0 && y < height)
             {
-                (void)buffer_.write_scalar(static_cast<std::size_t>(x), static_cast<std::size_t>(y), u' ',
-                                           state_.default_style, screen::cell_width::narrow, state_.default_hyperlink);
+                const bool written =
+                    buffer_.write_scalar(static_cast<std::size_t>(x), static_cast<std::size_t>(y), u' ',
+                                         state_.default_style, screen::cell_width::narrow, state_.default_hyperlink);
+                assert(written);
+                if (!written)
+                {
+                    continue;
+                }
             }
         }
         echo_length = column;

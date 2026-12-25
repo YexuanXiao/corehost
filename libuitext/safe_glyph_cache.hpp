@@ -1,11 +1,12 @@
 #pragma once
 
-// Generated from glyph.txt (kSafeBmpPrintable) plus explicitly reviewed\n// ranges. Only characters in these
-// ranges may enter the persistent per-scalar glyph cache. The table excludes
-// combining marks and characters whose glyph depends on contextual shaping;
-// those must be rendered from transient shaped runs instead.
+// Only characters in these ranges may enter the persistent per-scalar glyph
+// cache.
+// The table excludes combining marks and characters whose glyph depends on
+// contextual shaping; those must be rendered from transient shaped runs instead.
 
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 
@@ -45,14 +46,32 @@ consteval std::array<std::uint64_t, 0x10000 / 64> make_safe_bmp_glyph_bits() noe
 
 inline constexpr auto safe_bmp_glyph_bits = make_safe_bmp_glyph_bits();
 
+[[nodiscard]] constexpr bool is_ascii_printable(char16_t scalar) noexcept
+{
+    const auto value = static_cast<std::uint16_t>(scalar);
+    return value >= 0x21 && value <= 0x7E;
+}
+
+[[nodiscard]] constexpr bool is_safe_non_ascii_glyph_cache_key(char16_t scalar) noexcept
+{
+    const auto value = static_cast<std::uint16_t>(scalar);
+    assert(value > 0x7F);
+    return (safe_bmp_glyph_bits[value >> 6] >> (value & 63)) & 1;
+}
+
 [[nodiscard]] constexpr bool is_safe_glyph_cache_key(char16_t scalar) noexcept
 {
     const auto value = static_cast<std::uint16_t>(scalar);
     // ASCII is the overwhelmingly common case; avoid touching the bitmap.
     if (value <= 0x7F)
     {
-        return value >= 0x21;
+        return is_ascii_printable(scalar);
     }
-    return (safe_bmp_glyph_bits[value >> 6] >> (value & 63)) & 1;
+    return is_safe_non_ascii_glyph_cache_key(scalar);
 }
+
+static_assert(is_safe_glyph_cache_key(u'\u0021'));
+static_assert(is_safe_glyph_cache_key(u'\u007E'));
+static_assert(!is_safe_glyph_cache_key(u'\u0020'));
+static_assert(!is_safe_glyph_cache_key(u'\u007F'));
 } // namespace corehost::uitext

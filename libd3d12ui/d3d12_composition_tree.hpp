@@ -1,6 +1,9 @@
 #pragma once
 
 #include "d3d12_result.hpp"
+#include "libinterop/cell_geometry.hpp"
+#include "libinterop/render_geometry.hpp"
+#include "libinterop/window_geometry.hpp"
 #include "utility/log.hpp"
 
 #include <Windows.h>
@@ -21,12 +24,19 @@ namespace corehost::d3d12ui
 struct content_view_state
 {
     bool visible{};
-    std::size_t rows{};
-    float row_height{};
-    float start_slot{};
-    int offset_px{};
-    float width{};
-    float surface_height{};
+    interop::row_count rows{};
+    interop::render row_height{};
+    interop::row_count start_slot{};
+    interop::window_coordinate offset_px{};
+    // The exact client extent participates in the composition cache. A sub-row
+    // height change moves the root clip even when content rows do not change.
+    interop::window_extent client_extent{};
+    interop::render surface_height{};
+
+    [[nodiscard]] bool shows_content() const noexcept
+    {
+        return visible && rows >= 2;
+    }
 
     [[nodiscard]] bool operator==(const content_view_state &) const noexcept = default;
 };
@@ -42,10 +52,11 @@ class d3d12_composition_tree final
     d3d12_composition_tree(const d3d12_composition_tree &) = delete;
     d3d12_composition_tree &operator=(const d3d12_composition_tree &) = delete;
 
-    device_result initialize(HWND window, IDXGISwapChain3 *content, IDXGISwapChain3 *track, IDXGISwapChain3 *thumb,
+    device_result initialize(HWND window, const winrt::com_ptr<IDXGISwapChain3> &content,
+                             const winrt::com_ptr<IDXGISwapChain3> &track, const winrt::com_ptr<IDXGISwapChain3> &thumb,
                              RECT client) noexcept
     {
-        assert(window != nullptr && content != nullptr && track != nullptr && thumb != nullptr);
+        assert(window != nullptr && content.get() != nullptr && track.get() != nullptr && thumb.get() != nullptr);
         if (const auto result =
                 check_result(::DCompositionCreateDevice3(nullptr, __uuidof(IDCompositionDevice), device_.put_void()));
             result != device_result::success)
@@ -121,25 +132,25 @@ class d3d12_composition_tree final
         return device_result::success;
     }
 
-    void adopt_swapchains(IDXGISwapChain3 *content, IDXGISwapChain3 *track, IDXGISwapChain3 *thumb, RECT client,
-                          unsigned bar_width) noexcept
+    void adopt_swapchains(const winrt::com_ptr<IDXGISwapChain3> &content, const winrt::com_ptr<IDXGISwapChain3> &track,
+                          const winrt::com_ptr<IDXGISwapChain3> &thumb, RECT client, unsigned bar_width) noexcept
     {
-        assert(content != nullptr && track != nullptr && thumb != nullptr);
+        assert(content.get() != nullptr && track.get() != nullptr && thumb.get() != nullptr);
         content_swapchain_ = content;
         track_swapchain_ = track;
         thumb_swapchain_ = thumb;
         if (content_showing_)
         {
-            content_visual_[0]->SetContent(content_swapchain_);
+            content_visual_[0]->SetContent(content_swapchain_.get());
             if (second_segment_visible_)
             {
-                content_visual_[1]->SetContent(content_swapchain_);
+                content_visual_[1]->SetContent(content_swapchain_.get());
             }
         }
         if (scrollbar_visible_)
         {
-            track_visual_->SetContent(track_swapchain_);
-            thumb_visual_->SetContent(thumb_swapchain_);
+            track_visual_->SetContent(track_swapchain_.get());
+            thumb_visual_->SetContent(thumb_swapchain_.get());
         }
         set_clip(client);
         set_scrollbar_x(static_cast<float>(client.right - client.left) - static_cast<float>(bar_width));
@@ -147,7 +158,7 @@ class d3d12_composition_tree final
 
     void set_content_view(const content_view_state &state) noexcept
     {
-        if (!state.visible || state.rows == 0 || state.rows < 2)
+        if (!state.shows_content())
         {
             if (content_showing_)
             {
@@ -162,15 +173,17 @@ class d3d12_composition_tree final
         }
         if (!content_showing_)
         {
-            content_visual_[0]->SetContent(content_swapchain_);
+            content_visual_[0]->SetContent(content_swapchain_.get());
             content_showing_ = true;
         }
-        const auto split = state.start_slot * state.row_height;
-        const auto full = D2D_RECT_F{0.0f, 0.0f, state.width, state.surface_height};
-        if (state.start_slot <= 0.0f)
+        const auto client_width = static_cast<interop::render>(state.client_extent.width);
+        const auto split = static_cast<interop::render>(state.start_slot) * state.row_height;
+        const auto full = D2D_RECT_F{0.0f, 0.0f, client_width, state.surface_height};
+        if (state.start_slot == 0)
         {
             update_clip(content_visual_[0], first_clip_, first_clip_valid_, full);
-            update_offset(content_visual_[0], first_offset_, first_offset_valid_, static_cast<float>(-state.offset_px));
+            update_offset(content_visual_[0], first_offset_, first_offset_valid_,
+                          static_cast<interop::render>(-state.offset_px));
             if (second_segment_visible_)
             {
                 content_visual_[1]->SetContent(nullptr);
@@ -180,18 +193,18 @@ class d3d12_composition_tree final
         }
         if (!second_segment_visible_)
         {
-            content_visual_[1]->SetContent(content_swapchain_);
+            content_visual_[1]->SetContent(content_swapchain_.get());
             second_segment_visible_ = true;
         }
-        const auto first_clip = D2D_RECT_F{0.0f, split, state.width, state.surface_height};
-        const auto second_clip = D2D_RECT_F{0.0f, 0.0f, state.width, split};
+        const auto first_clip = D2D_RECT_F{0.0f, split, client_width, state.surface_height};
+        const auto second_clip = D2D_RECT_F{0.0f, 0.0f, client_width, split};
         // DirectComposition resamples swapchain content for a fractional visual
         // offset, which blurs the glyph atlas pixels. Round the two segment
         // translations independently so the content stays pixel-aligned; the
         // clip rectangles remain at the exact ring row boundary.
-        const auto first_offset = std::round(static_cast<float>(-state.offset_px) - split);
-        const auto second_offset = std::round(static_cast<float>(-state.offset_px) +
-                                              (static_cast<float>(state.rows) * state.row_height - split));
+        const auto first_offset = std::round(static_cast<interop::render>(-state.offset_px) - split);
+        const auto second_offset = std::round(static_cast<interop::render>(-state.offset_px) +
+                                              (static_cast<interop::render>(state.rows) * state.row_height - split));
         update_clip(content_visual_[0], first_clip_, first_clip_valid_, first_clip);
         update_offset(content_visual_[0], first_offset_, first_offset_valid_, first_offset);
         update_clip(content_visual_[1], second_clip_, second_clip_valid_, second_clip);
@@ -224,6 +237,12 @@ class d3d12_composition_tree final
         thumb_visual_->SetOffsetX(x);
     }
 
+    void set_client_extent(RECT client, unsigned bar_width) noexcept
+    {
+        set_clip(client);
+        set_scrollbar_x(static_cast<float>(client.right - client.left) - static_cast<float>(bar_width));
+    }
+
     void set_scrollbar_visible(bool visible) noexcept
     {
         if (visible == scrollbar_visible_)
@@ -233,8 +252,8 @@ class d3d12_composition_tree final
         scrollbar_visible_ = visible;
         if (visible)
         {
-            track_visual_->SetContent(track_swapchain_);
-            thumb_visual_->SetContent(thumb_swapchain_);
+            track_visual_->SetContent(track_swapchain_.get());
+            thumb_visual_->SetContent(thumb_swapchain_.get());
         }
         else
         {
@@ -261,6 +280,11 @@ class d3d12_composition_tree final
     [[nodiscard]] bool scrollbar_visible() const noexcept
     {
         return scrollbar_visible_;
+    }
+
+    [[nodiscard]] interop::render thumb_y() const noexcept
+    {
+        return thumb_y_;
     }
 
     void reset() noexcept
@@ -320,9 +344,9 @@ class d3d12_composition_tree final
     std::array<winrt::com_ptr<IDCompositionVisual>, 2> content_visual_{};
     winrt::com_ptr<IDCompositionVisual> track_visual_;
     winrt::com_ptr<IDCompositionVisual> thumb_visual_;
-    IDXGISwapChain3 *content_swapchain_{};
-    IDXGISwapChain3 *track_swapchain_{};
-    IDXGISwapChain3 *thumb_swapchain_{};
+    winrt::com_ptr<IDXGISwapChain3> content_swapchain_;
+    winrt::com_ptr<IDXGISwapChain3> track_swapchain_;
+    winrt::com_ptr<IDXGISwapChain3> thumb_swapchain_;
     float thumb_x_{};
     float thumb_y_{};
     bool scrollbar_visible_{};

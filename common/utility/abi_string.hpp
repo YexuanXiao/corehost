@@ -10,9 +10,8 @@ namespace corehost::utility
 
 // Windows and corehost both use a 16-bit code unit. These helpers are pure
 // reinterpretation: no temporary string is allocated and no code-unit copy is
-// performed. Use as_win32_c_str only when the source view is NUL-terminated
-// (a std::u16string or a u"..." literal); use as_win32 for length-delimited
-// APIs and as_u16 for data returned by Win32 APIs.
+// performed. Use as_win32_c_str / as_u16 only when the source is
+// NUL-terminated; use as_win32 for length-delimited APIs.
 static_assert(sizeof(wchar_t) == sizeof(char16_t), "Win32 wchar_t and char16_t must have the same width");
 static_assert(alignof(wchar_t) == alignof(char16_t), "Win32 wchar_t and char16_t alignment must match");
 
@@ -26,9 +25,9 @@ static_assert(alignof(wchar_t) == alignof(char16_t), "Win32 wchar_t and char16_t
     return text.empty() ? L"" : reinterpret_cast<const wchar_t *>(text.data());
 }
 
-[[nodiscard]] inline std::u16string_view as_u16(std::wstring_view text) noexcept
+[[nodiscard]] inline win32::u16cstring_view as_u16(win32::wcstring_view text) noexcept
 {
-    return {reinterpret_cast<const char16_t *>(text.data()), text.size()};
+    return win32::u16cstring_view{reinterpret_cast<const char16_t *>(text.c_str()), text.size()};
 }
 
 } // namespace corehost::utility

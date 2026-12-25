@@ -2,6 +2,7 @@
 
 #include "libconfig/config.hpp"
 #include "ntapi/condrv.hpp"
+#include "shell/shell.hpp"
 #include "utility/abi_string.hpp"
 #include "win32/error.hpp"
 #include "win32/handle.hpp"
@@ -11,14 +12,12 @@
 #include "utility/env.hpp"
 
 #include <Windows.h>
-#include <ShlObj.h>
 
 #include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <utility>
 
 namespace corehost::window
@@ -28,14 +27,13 @@ namespace details
 {
 [[nodiscard]] inline std::u16string profile_directory()
 {
-    PWSTR raw = nullptr;
-    if (FAILED(::SHGetKnownFolderPath(FOLDERID_Profile, KF_FLAG_DEFAULT, nullptr, &raw)))
+    const shell::details::known_folder_path profile{FOLDERID_Profile};
+    if (profile.empty())
     {
         return {};
     }
-    std::u16string result{utility::as_u16(std::wstring_view{raw})};
-    ::CoTaskMemFree(raw);
-    return result;
+    const auto path = profile.view();
+    return std::u16string{path.data(), path.size()};
 }
 
 // 就地添加 \\?\ 前缀：先在原字符串上插入前缀，再按需把 \\server\share 改写成
