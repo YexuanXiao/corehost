@@ -20,7 +20,6 @@ namespace corehost::vtserializer
 // into the shared serializer buffer.
 inline void render_damage(byte_buffer &output, const screen::screen_buffer &buffer, screen::coord cursor,
                           const corehost::console::console_state *state = nullptr,
-                          std::size_t trim_trailing_blanks_from = static_cast<std::size_t>(-1),
                           bool include_cursor_visibility = true, bool move_cursor = true,
                           const vtstate::terminal_progress *progress = nullptr)
 {
@@ -92,18 +91,6 @@ inline void render_damage(byte_buffer &output, const screen::screen_buffer &buff
         first_rendered_row = false;
 
         const auto cells = buffer.row_cells(y);
-        if (y >= trim_trailing_blanks_from)
-        {
-            while (end > begin)
-            {
-                const auto &value = cells[end - 1];
-                if (value.is_continuation() || (!value.is_blank() && value.primary() != u' '))
-                    break;
-                --end;
-            }
-            if (begin >= end)
-                continue;
-        }
         last_rendered_row = static_cast<std::int32_t>(y);
         last_rendered_end = end;
         for (auto x = begin; x < end; ++x)

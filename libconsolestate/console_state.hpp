@@ -1,6 +1,7 @@
 #pragma once
 
 #include "libscreen/cell.hpp"
+#include "libscreen/whitespace.hpp"
 #include "libinterop/cell_geometry.hpp"
 #include "libinterop/text_geometry.hpp"
 #include "libinterop/virtual_geometry.hpp"
@@ -1112,7 +1113,7 @@ inline void selection_text_into(const screen::screen_buffer &buffer, const selec
             }
             continue;
         }
-        while (!scratch.empty() && scratch.back() == u' ')
+        while (!scratch.empty() && is_white_space(scratch.back()))
         {
             scratch.pop_back();
         }

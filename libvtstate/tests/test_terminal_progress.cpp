@@ -35,8 +35,7 @@ void check(bool condition, const char *what)
                                   corehost::screen::no_cell_hyperlink);
 
     corehost::vtserializer::byte_buffer output;
-    corehost::vtserializer::render_damage(output, buffer, buffer.cursor_position(), nullptr,
-                                          static_cast<std::size_t>(-1), true, true, progress);
+    corehost::vtserializer::render_damage(output, buffer, buffer.cursor_position(), nullptr, true, true, progress);
     return std::string{reinterpret_cast<const char *>(output.bytes().data()), output.bytes().size()};
 }
 } // namespace

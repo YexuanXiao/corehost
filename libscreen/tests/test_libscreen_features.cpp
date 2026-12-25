@@ -516,32 +516,24 @@ void test_scroll_region_preserves_cell_style()
     check(buffer.at(0, 1).style() == style1, "scroll region preserves style");
 }
 
-void test_resize_trims_trailing_spaces()
+void test_resize_preserves_trailing_spaces()
 {
     using namespace corehost::screen;
     using namespace corehost;
 
-    screen_buffer buffer{corehost::interop::cell_extent{10, 1}};
+    screen_buffer buffer{corehost::interop::cell_extent{4, 1}};
     (void)buffer.write_scalar(0, 0, u'A', style0);
-    (void)buffer.write_scalar(1, 0, u'B', style0);
-    (void)buffer.write_scalar(2, 0, u'C', style0);
-    for (std::size_t x = 3; x < 10; ++x)
+    for (std::size_t x = 1; x < 4; ++x)
     {
         (void)buffer.write_scalar(x, 0, u' ', style0);
     }
 
-    buffer.resize(corehost::interop::to_cell_extent(5, 1));
-    check(buffer.history_size() == 0, "resize trims trailing scalar spaces");
-    check(buffer.at(0, 0).primary() == u'A', "resize keeps content before spaces");
-
-    screen_buffer ideographic_space_buffer{corehost::interop::cell_extent{10, 1}};
-    (void)ideographic_space_buffer.write_scalar(0, 0, u'A', style0);
-    for (std::size_t x = 1; x < 10; ++x)
-    {
-        (void)ideographic_space_buffer.write_scalar(x, 0, u'\u3000', style0);
-    }
-    ideographic_space_buffer.resize(corehost::interop::to_cell_extent(5, 1));
-    check(ideographic_space_buffer.history_size() == 0, "resize trims trailing ideographic spaces");
+    buffer.resize(corehost::interop::to_cell_extent(2, 1));
+    check(buffer.history_size() == 1, "resize preserves trailing scalar spaces");
+    const auto history = buffer.history_line(0);
+    check(history[0].primary() == u'A' && history[1].primary() == u' ', "history row keeps explicit trailing spaces");
+    check(buffer.at(0, 0).primary() == u' ' && buffer.at(1, 0).primary() == u' ',
+          "wrapped trailing spaces remain visible");
 }
 
 void test_wrap_flags()
@@ -607,7 +599,7 @@ int main()
     test_alt_resize_defers_main();
     test_alt_history_repair_preserves_alt();
     test_scroll_region_preserves_cell_style();
-    test_resize_trims_trailing_spaces();
+    test_resize_preserves_trailing_spaces();
     test_wrap_flags();
     test_wide_pair_repair_ranges();
     test_clear_resets_row_storage();

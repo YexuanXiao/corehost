@@ -41,6 +41,7 @@
 6. 渲染器、选择、UIA 等消费者在读取 stale H 之前必须先完成布局修复；底层历史内容读取在 debug 断言当前宽度。
 7. 历史布局变化必须通过 `history_layout_generation`、`history_reflow_generation`、行 revision、appended/trimmed counters 发布。
 8. 渲染器不维护 H/M/F/K_active/滚动偏移/stale 的权威值，不解析 resize/scroll 消息，也不触发历史修复。
+9. resize/reflow 不裁剪任何显式空格字符，包括 ASCII `U+0020` 和全角空格 `U+3000`；只允许裁剪只含 blank/background cell 的尾部空位。所有显式空格都计入内容和 `used_columns`。
 
 ## 3. F、V、K 与 UI 滚动
 
@@ -121,7 +122,7 @@ UI 宽度 resize 使用的旧 V 是 resize 前的实际显示窗口：
 ### 4.1 H/M 分区
 
 - `M` 始终是总序列最后 `height` 行；高度变化时只重新划分 H/M：
-  - 高度缩小：先裁掉 M 尾部在最后内容/光标之后的空白行（保留 H；与宽度 reflow 的 trailing blank trim 一致），再让剩余的 M 顶部整行进入 H；这样顶部 prompt、欢迎信息等内容不会因为下方有空行而被推入 H，光标也不会落到空白 M。
+  - 高度缩小：先裁掉 M 尾部只含 blank/background cell、且在最后内容/光标之后的空白行（保留 H；与宽度 reflow 的 trailing blank trim 一致）；显式空格字符（ASCII `U+0020`、全角 `U+3000` 及其他 scalar 空格）按内容处理，不参与裁剪；再让剩余的 M 顶部整行进入 H。这样顶部 prompt、欢迎信息等内容不会因为下方只含 blank cell 的空行而被推入 H，光标也不会落到空白 M。
   - 高度增大：从 H 尾部取回整行；H 不足时补空白。
 - 宽度不变的 resize（同宽高度变化或同尺寸）走 repack 快路径：只移动 `row_block`、重新划分 H/M，不逐 cell 重排。
 - 宽度不变的 repack 和普通非 UI `resize()` 都没有旧 V 输入：H 行数不变时保留旧 F，H 行数变化时 F 清为 0。
@@ -281,8 +282,8 @@ UI 宽度 resize 使用的旧 V 是 resize 前的实际显示窗口：
 - 直接使用 `bizwen::deque<row_block>`；禁止 `using reflow_rows = ...` 之类的别名。
 - 禁止原地 rotation，禁止在历史中段使用 `insert`/`erase` 实现重排；段的前后拼接通过同一个 deque 的头/尾整段移动完成。
 - 禁止 reflow 实现中的 lambda，禁止引入中间结果 struct；结果通过参数和引用返回。
-- 源行只向前扫描一次；不得为了 trailing 内容再次反向前扫同一源行，不得重复重排同一源行。
-- 行在生成时完成 revision stamp，trailing 空行在当前逻辑行/段生成时就地裁剪；不得增加历史行二次扫描。
+- 源行只向前扫描一次；不得为了 trailing 空白内容再次反向前扫同一源行，不得重复重排同一源行。
+- 行在生成时完成 revision stamp，只含 blank/background cell 的 trailing 空行在当前逻辑行/段生成时就地裁剪；显式空格字符不裁剪，不得增加历史行二次扫描。
 - reflow 相关新增/改写函数和 page 的 hot path 函数，其函数体（`{` 到 `}`）不超过 30 行。
 - 内部不变量使用 `assert`：cursor 必须找到、内容行/段行范围、active rows 范围、current row 索引、history 行 revision 范围等。内部 bug 不靠 release fallback 掩盖。
 - 合法运行时条件（宽字符在 1 列宽度下的退化、grapheme store 容量、用户滚动位置、空白补齐等）保留正常分支，不改成断言。
@@ -320,7 +321,7 @@ UI 宽度 resize 使用的旧 V 是 resize 前的实际显示窗口：
 - 像素滚动：拖拽/高精度滚轮产生 residual 时，content window 使用小数 view_top；滚动条 thumb/命中、Quick Edit 鼠标行映射和 UIA percent 使用同一像素位置，输入停止后不自动吸附。
 - alternate screen：多次 resize、main 延后、切回 main、alt 激活时修复 main H。
 - 历史 limit 裁剪、generation/revision、cursor 映射、选择失效。
-- 高度缩小：顶部 prompt/欢迎信息且下方为空白时，尾部空白先被裁剪，内容与光标保持一致；完整内容缩小时仍将顶部整行移入 H；从底边单独缩小与右下角同时缩小宽高应走一致的 trailing blank 处理，避免欢迎信息在两种路径间进入/移出历史闪烁。
+- 高度缩小：顶部 prompt/欢迎信息且下方只有 blank/background cell 空行时，尾部空白先被裁剪，内容与光标保持一致；显式空格字符（含 ASCII 和全角空格）不裁剪；完整内容缩小时仍将顶部整行移入 H；从底边单独缩小与右下角同时缩小宽高应走一致的 trailing blank 处理，避免欢迎信息在两种路径间进入/移出历史闪烁。
 
 ## 11. 模块职责
 

@@ -3015,16 +3015,10 @@ class console_api
             std::int32_t x = 0;
             std::int32_t y = 0;
             echo_position(origin, width, i, x, y);
-            if (y >= 0 && y < height)
+            if (x >= 0 && x < width && y >= 0 && y < height)
             {
-                const bool written =
-                    buffer_.write_scalar(static_cast<std::size_t>(x), static_cast<std::size_t>(y), u' ',
-                                         state_.default_style, screen::cell_width::narrow, state_.default_hyperlink);
-                assert(written);
-                if (!written)
-                {
-                    continue;
-                }
+                buffer_.write_cell(static_cast<std::size_t>(x), static_cast<std::size_t>(y),
+                                   screen::cell::blank(state_.default_style, state_.default_hyperlink));
             }
         }
         echo_length = column;

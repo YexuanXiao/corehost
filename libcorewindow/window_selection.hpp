@@ -5,6 +5,7 @@
 #include "cell_grid_layout.hpp"
 #include "libinterop/cell_geometry.hpp"
 #include "libinterop/window_geometry_calculations.hpp"
+#include "libscreen/whitespace.hpp"
 #include "selection_auto_scroll.hpp"
 #include "utility/log.hpp"
 
@@ -356,10 +357,10 @@ class window_selection final
         {
             const auto line = context.screen().history_line(virtual_y);
             const auto cell = column < line.size() ? line[column] : screen::cell::blank(screen::default_cell_style);
-            return !cell.is_blank() && cell.primary() != u' ';
+            return !cell.is_blank() && !is_white_space(cell.primary());
         }
         const auto cell = context.screen().at(column, virtual_y - history);
-        return !cell.is_blank() && cell.primary() != u' ';
+        return !cell.is_blank() && !is_white_space(cell.primary());
     }
 
     void select_word(corehost::console::console_context &context, std::size_t x, std::size_t virtual_y)
