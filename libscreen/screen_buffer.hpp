@@ -342,7 +342,6 @@ class page
     bizwen::deque<row_block> rows_;
 };
 
-// resize 的中间产物：逻辑行折行所需的源行视图，以及折行后的结果。
 class screen_buffer
 {
   public:
