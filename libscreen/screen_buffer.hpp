@@ -3139,8 +3139,6 @@ inline void screen_buffer::append_reflow_cell(row_block &current, std::size_t &t
     {
         return;
     }
-    const bool source_content =
-        !source.cells[x].is_blank() && source.cells[x].primary() != u' ' && source.cells[x].primary() != u'\u3000';
     auto value = source.cells[x];
     auto columns = value.is_wide() ? std::size_t{2} : std::size_t{1};
     prepare_reflow_cell(current, target_columns, width, fill_style, base_flags, base_exit_code, value, columns, rows);
@@ -3148,7 +3146,7 @@ inline void screen_buffer::append_reflow_cell(row_block &current, std::size_t &t
     copy_reflow_cluster(current, value, source);
     write_reflow_cell(current, target_columns, width, value, columns, cursor_here, rows, cursor_found,
                       cursor_result_row, cursor_result_column);
-    if (cursor_here || source_content)
+    if (cursor_here || !source.cells[x].is_blank())
     {
         content_found = true;
         content_row = rows.size();
@@ -3446,19 +3444,12 @@ inline bool screen_buffer::row_has_reflow_content(const row_block &row) const no
     for (std::size_t x = 0; x < stop; ++x)
     {
         const auto &cell = row.cells[x];
-        if (cell.is_continuation())
-        {
-            continue;
-        }
         if (cell.is_blank())
         {
             continue;
         }
-        const auto primary = cell.primary();
-        if (primary != u' ' && primary != u'\u3000')
-        {
-            return true;
-        }
+        assert(!cell.is_continuation());
+        return true;
     }
     return false;
 }

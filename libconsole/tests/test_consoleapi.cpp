@@ -1155,6 +1155,34 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
+    corehost::screen::screen_buffer echo_clear_buffer{corehost::interop::cell_extent{4, 2}};
+    corehost::console::console_state echo_clear_state{4, 2};
+    win32::event echo_clear_queue_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_state echo_clear_queue_state;
+    corehost::consoleinput::input_channel echo_clear_queue{echo_clear_queue_state, echo_clear_queue_event.view()};
+    push_edit(echo_clear_queue, u'A');
+    push_edit(echo_clear_queue, u'B');
+    push_edit(echo_clear_queue, u'\b');
+    push_edit(echo_clear_queue, u'\r');
+    corehost::consoleapi::host_console_api echo_clear_api{
+        echo_clear_buffer, echo_clear_state, echo_clear_queue, test_objects,
+        test_window,       test_processes,   test_payload,     corehost::console::host_console_surface{}};
+    corehost::coreio::io_msg echo_clear_message{};
+    echo_clear_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
+    echo_clear_message.descriptor.OutputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 8 * sizeof(char16_t);
+    auto *echo_clear_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(echo_clear_message.body);
+    echo_clear_header->ApiNumber = ConsolepReadConsole;
+    auto *echo_clear_request =
+        reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(echo_clear_message.body + sizeof(CONSOLE_MSG_HEADER));
+    echo_clear_request->Unicode = TRUE;
+    echo_clear_api.handle(echo_clear_message);
+    if (echo_clear_buffer.at(0, 0).primary() != u'A' || !echo_clear_buffer.at(1, 0).is_blank())
+    {
+        std::fprintf(stderr, "read console backspace echo did not clear the tail cell\n");
+        return EXIT_FAILURE;
+    }
+
     corehost::screen::screen_buffer bottom_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state bottom_state{4, 2};
     win32::event bottom_queue_event{win32::create_tag, true, false};

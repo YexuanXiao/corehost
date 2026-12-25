@@ -7,6 +7,7 @@
 #include "libconsole/console_context.hpp"
 #include "libinterop/window_geometry_calculations.hpp"
 #include "libscreen/screen_buffer.hpp"
+#include "libscreen/whitespace.hpp"
 #include "utility/log.hpp"
 #include "utility/raw_buffer.hpp"
 
@@ -178,7 +179,7 @@ inline void fill_text_snapshot(corehost::console::console_context &context,
     {
         result.row_offsets.push_back(result.text.size());
         screen.virtual_line_text_into(y, line);
-        while (!line.empty() && line.back() == u' ')
+        while (!line.empty() && is_white_space(line.back()))
         {
             line.pop_back();
         }

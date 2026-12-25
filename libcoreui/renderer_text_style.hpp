@@ -4,6 +4,7 @@
 #include "libconfig/config.hpp"
 #include "libinterop/render_geometry.hpp"
 #include "libscreen/cell.hpp"
+#include "libscreen/whitespace.hpp"
 #include "libuitext/box_drawing_glyphs.hpp"
 #include "libuitext/safe_glyph_cache.hpp"
 #include "libuitext/text_engine.hpp"
@@ -75,7 +76,8 @@ namespace corehost::window
     {
         return false;
     }
-    return primary != u' ' && !uitext::box_drawing::contains(primary) && !uitext::is_safe_glyph_cache_key(primary);
+    return !is_white_space(primary) && !uitext::box_drawing::contains(primary) &&
+           !uitext::is_safe_glyph_cache_key(primary);
 }
 
 [[nodiscard]] inline config::console_color cell_foreground(const config::corehost_config &config,

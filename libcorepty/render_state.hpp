@@ -13,15 +13,6 @@
 namespace corehost::corepty
 {
 
-[[nodiscard]] inline std::size_t trim_row_for_scroll(const screen::screen_buffer &screen, std::size_t scroll_lines)
-{
-    if (scroll_lines == 0)
-        return static_cast<std::size_t>(-1);
-    const auto origin = screen.viewport_origin();
-    const auto size = screen.viewport_size();
-    return static_cast<std::size_t>(origin.y + size.rows - static_cast<std::int32_t>(scroll_lines));
-}
-
 inline void note_terminal_cursor(vtstate::terminal_progress &progress, const screen::screen_buffer &screen,
                                  screen::coord cursor) noexcept
 {
@@ -126,8 +117,7 @@ inline void render_snapshot_frame(const render_snapshot &snapshot, screen::scree
         }
         else
         {
-            vtserializer::render_damage(output, screen, cursor, &console, trim_row_for_scroll(screen, scroll_lines),
-                                        false, move_cursor, &progress);
+            vtserializer::render_damage(output, screen, cursor, &console, false, move_cursor, &progress);
         }
         screen.clear_damage();
         note_terminal_cursor(progress, screen, cursor);
@@ -143,9 +133,7 @@ inline void render_snapshot_frame(const render_snapshot &snapshot, screen::scree
     case render_frame_kind::incremental:
         if (snapshot.scroll_lines() != 0)
             vtserializer::append_scroll_up(output, static_cast<unsigned>(snapshot.scroll_lines()));
-        vtserializer::render_damage(output, screen, cursor, &console,
-                                    trim_row_for_scroll(screen, snapshot.scroll_lines()), false, move_cursor,
-                                    &progress);
+        vtserializer::render_damage(output, screen, cursor, &console, false, move_cursor, &progress);
         screen.clear_damage();
         note_terminal_cursor(progress, screen, cursor);
         break;

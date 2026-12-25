@@ -8,6 +8,7 @@
 #include "renderer_row_shaped_cache.hpp"
 #include "renderer_selection_span_state.hpp"
 #include "renderer_text_style.hpp"
+#include "libscreen/whitespace.hpp"
 #include "renderer_quad_cache.hpp"
 #include "renderer_quad_utils.hpp"
 #include "renderer_presenter.hpp"
@@ -871,7 +872,7 @@ inline void renderer_grid_painter::paint_text(renderer_glyph_cache &glyphs, inte
     const auto scalar = value.primary();
     const bool box_drawing = uitext::box_drawing::contains(scalar);
     assert(box_drawing || !is_complex_cell(value));
-    if (!box_drawing && scalar == u' ')
+    if (!box_drawing && is_white_space(scalar))
     {
         return;
     }
