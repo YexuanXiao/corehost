@@ -53,11 +53,14 @@ int main()
         check(config.launch.default_shell_title.empty(), "title ownership moved out of the config");
     }
 
-    // 3) 空命令行 + 空配置：回落到真实探测结果。
+    // 3) 空命令行 + 空配置：回落到真实探测结果，并给路径加引号。
     {
+        const auto detected = shell::get_shell();
         auto config = make_config();
         const auto target = launch_target{{}, std::move(config.launch), {}};
-        check(!target.command_line.empty(), "detected path is used");
+        std::u16string expected;
+        win32::append_quoted_argument(expected, detected.path);
+        check(target.command_line == expected, "detected shell path is quoted");
         check(!target.title.empty(), "detected name is used as title");
     }
 
@@ -93,12 +96,14 @@ int main()
         check(target.starting_directory == u"..\\src", "registry pwsh uses working directory override");
     }
 
-    // 8) 探测到默认 shell：命令行不加参，工作目录统一走进程创建。
+    // 8) 探测到默认 shell：路径加引号，工作目录统一走进程创建。
     {
         const auto detected = shell::get_shell();
         auto config = make_config();
         const auto target = launch_target{{}, std::move(config.launch), u"..\\src"};
-        check(target.command_line == detected.path, "detected shell command line unchanged");
+        std::u16string expected;
+        win32::append_quoted_argument(expected, detected.path);
+        check(target.command_line == expected, "detected shell path is quoted");
         check(target.starting_directory == u"..\\src", "detected shell uses working directory override");
     }
 

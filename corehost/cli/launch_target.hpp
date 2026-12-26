@@ -6,6 +6,7 @@
 
 #include "libconfig/config.hpp"
 #include "shell/shell.hpp"
+#include "win32/command_line.hpp"
 #include "win32/string.hpp"
 
 namespace corehost::cli
@@ -51,7 +52,10 @@ struct launch_target
         if (command_line.empty())
         {
             auto detected = shell::get_shell();
-            command_line = std::move(detected.path);
+            if (!detected.path.empty())
+            {
+                win32::append_quoted_argument(command_line, detected.path);
+            }
             if (title.empty())
             {
                 title.assign(detected.name.data(), detected.name.size());

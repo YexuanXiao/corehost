@@ -877,10 +877,12 @@ Parsed but unused.
 - **Implemented**: Yes
 - **Value name**: `launch.default_shell_path`
 - **Type**: text
-- **Allowed values**: a command line or executable path; empty means "not configured"
+- **Allowed values**: a Windows command line: an executable path, or an executable path with arguments; empty means "not configured"
 - **Default**: empty
 
-Command launched when CoreHost opens a new window.
+Command launched when CoreHost opens a new window. The value is passed as the process command line; it is not automatically quoted. If the executable path contains spaces, wrap it in double quotes. For example, `"C:\Program Files\PowerShell\7\pwsh.exe"` or `"C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo`. An unquoted executable path containing spaces is invalid.
+
+When it is empty, corehost looks for whether the pwsh.exe app execution alias exists, which is provided by the PowerShell MSIX package, then looks for Windows PowerShell 5.1's powershell.exe, and finally uses cmd.exe. These shells are launched by absolute path.
 
 ## default_shell_title
 
