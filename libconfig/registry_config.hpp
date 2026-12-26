@@ -523,6 +523,7 @@ inline corehost_config load_config_from_registry() noexcept
         std::array{std::pair{u"srgb"sv, colorspace_mode::srgb}, std::pair{u"bt2020"sv, colorspace_mode::bt2020}},
         config.render.colorspace);
     source.boolean(u"render.retro_effect", config.render.retro_effect);
+    source.boolean(u"render.use_warp", config.render.use_warp);
 
     source.boolean(u"ime.tsf_enabled", config.ime.tsf_enabled);
     source.dword(u"ime.candidate_offset_cells", config.ime.candidate_offset_cells);

@@ -562,8 +562,8 @@ class renderer_view_worker
     bool initialize_renderer()
     {
         LOG2("render thread start");
-        if (presenter_.initialize(window_, initial_dpi_, initial_client_extent_, text_, palette(), transparent_) !=
-            d3d12ui::device_result::success)
+        if (presenter_.initialize(window_, initial_dpi_, initial_client_extent_, text_, palette(), transparent_,
+                                  config_) != d3d12ui::device_result::success)
         {
             LOG2("renderer initialization failed; reporting failure");
             stop_for_failure();
@@ -773,7 +773,7 @@ class renderer_view_worker
     bool recover_from_device_loss()
     {
         if (presenter_.recover_device(window_, view_.dpi(), view_.client_size(), text_, glyphs_, palette(),
-                                      transparent_, thread_host_.stop_event()))
+                                      transparent_, config_, thread_host_.stop_event()))
         {
             return true;
         }
