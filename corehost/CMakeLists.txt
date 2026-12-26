@@ -17,6 +17,7 @@ target_sources(corehost
         FILE_SET HEADERS
             FILES
                 cli/console_arguments.hpp
+                cli/startup_debug_delay.hpp
                 defterm/connect_policy.hpp
                 defterm/defterm.hpp
                 defterm/defterm_app.hpp
@@ -75,6 +76,7 @@ target_sources(corehostw
         FILE_SET HEADERS
             FILES
                 cli/console_arguments.hpp
+                cli/startup_debug_delay.hpp
                 window/window_client_process.hpp
                 window/window.hpp
                 window/window_connected.hpp
