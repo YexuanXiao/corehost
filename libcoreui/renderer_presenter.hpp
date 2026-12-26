@@ -32,9 +32,9 @@ class renderer_presenter
 
     d3d12ui::device_result initialize(HWND window, UINT dpi, interop::window_extent client_extent,
                                       uitext::text_engine &text, const config::console_palette &palette,
-                                      bool transparent)
+                                      bool transparent, const config::corehost_config &config)
     {
-        const auto result = renderer_.initialize(window, dpi, client_extent);
+        const auto result = renderer_.initialize(window, dpi, client_extent, config);
         if (result != d3d12ui::device_result::success)
         {
             return result;
@@ -117,7 +117,7 @@ class renderer_presenter
     [[nodiscard]] bool recover_device(HWND window, UINT dpi, interop::window_extent client_extent,
                                       uitext::text_engine &text, renderer_glyph_cache &glyphs,
                                       const config::console_palette &palette, bool transparent,
-                                      win32::event_view stop_event)
+                                      const config::corehost_config &config, win32::event_view stop_event)
     {
         static constexpr std::array<DWORD, 4> retry_delays{0, 500, 2000, 8000};
         for (const auto delay : retry_delays)
@@ -133,7 +133,7 @@ class renderer_presenter
 
             LOG2("device lost recovery attempt delay=%u", static_cast<unsigned>(delay));
             renderer_.reset();
-            const auto init_result = renderer_.initialize(window, dpi, client_extent);
+            const auto init_result = renderer_.initialize(window, dpi, client_extent, config);
             if (init_result != d3d12ui::device_result::success)
             {
                 LOG2("device lost recovery failed delay=%u result=%u", static_cast<unsigned>(delay),

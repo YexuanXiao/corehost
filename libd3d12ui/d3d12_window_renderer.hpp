@@ -61,14 +61,15 @@ class d3d12_window_renderer
     d3d12_window_renderer(const d3d12_window_renderer &) = delete;
     d3d12_window_renderer &operator=(const d3d12_window_renderer &) = delete;
 
-    device_result initialize(HWND window, UINT dpi, interop::window_extent client_extent)
+    device_result initialize(HWND window, UINT dpi, interop::window_extent client_extent,
+                             const config::corehost_config &config)
     {
         assert(window != nullptr);
         assert(!initialized_);
         assert(dpi != 0);
         assert(client_extent.width > 0 && client_extent.height > 0);
 
-        if (const auto result = create_device(); result != device_result::success)
+        if (const auto result = create_device(config); result != device_result::success)
             return result;
         if (const auto result = queue_.initialize(device_.device()); result != device_result::success)
             return result;
@@ -405,9 +406,9 @@ class d3d12_window_renderer
         }
         return text_atlas_.upload_text(device_.device(), frame_.command_list(), upload_arena_, srv_heap_, pixels, size);
     }
-    device_result create_device()
+    device_result create_device(const config::corehost_config &config)
     {
-        return device_.initialize();
+        return device_.initialize(config);
     }
 
     device_result create_pipelines()

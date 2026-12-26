@@ -1039,6 +1039,16 @@ Parsed but the swap chain always uses the sRGB path.
 
 Parsed but no CRT effect is applied.
 
+## use_warp
+
+- **Implemented**: Yes
+- **Value name**: `render.use_warp`
+- **Type**: boolean
+- **Allowed values**: true / false
+- **Default**: false
+
+When true, the D3D12 device is created from the WARP (Windows Advanced Rasterization Platform) software adapter. The display adapter used by default is determined by Windows and can be changed in the Settings app / System / Display / Graphics.
+
 ---
 
 # IME

@@ -325,6 +325,7 @@ struct render_config
     std::uint32_t frame_rate_limit{};
     colorspace_mode colorspace{colorspace_mode::srgb};
     bool retro_effect{};
+    bool use_warp{};
 };
 
 struct ime_config

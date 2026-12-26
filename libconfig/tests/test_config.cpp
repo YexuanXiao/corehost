@@ -104,6 +104,12 @@ int main()
         return EXIT_FAILURE;
     }
 
+    if (config.render.use_warp)
+    {
+        std::fprintf(stderr, "render warp default mismatch\n");
+        return EXIT_FAILURE;
+    }
+
     if (config.color.mode != theme_mode::auto_mode || config.color.light.ansi[7].r != 0x60 ||
         config.color.light.ansi[7].g != 0x60 || config.color.light.ansi[7].b != 0x60 ||
         config.color.light.ansi[15].r != 0x73 || config.color.light.ansi[15].g != 0x73 ||

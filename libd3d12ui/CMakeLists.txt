@@ -101,6 +101,7 @@ target_include_directories(libd3d12ui INTERFACE
 target_link_libraries(libd3d12ui INTERFACE
     common
     libinterop
+    libconfig
     d3d12
     dcomp
     dxgi
