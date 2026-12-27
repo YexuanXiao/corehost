@@ -29,7 +29,7 @@ inline void submit_frame_completion(win32::handle_view server, coreio::io_msg &m
 {
     // WaitBlock::Notify ignores CompleteIo failure: the client pipe may already
     // be closed. Do the same for a pending notification.
-    (void)coreio::complete_io(server, message.complete);
+    coreio::complete_io(server, message.complete, coreio::completion_notification);
 }
 
 enum class pending_kind : std::uint8_t

@@ -62,7 +62,7 @@ inline void complete_first_connect(win32::handle_view server, coreio::io_msg &me
 {
     // CONNECT's completion failure is a dead-client path; the caller has already
     // published process/session state and cannot retry this message.
-    (void)coreio::complete_io(server, message.complete);
+    coreio::complete_io(server, message.complete, coreio::completion_notification);
 }
 
 template <typename Connection>

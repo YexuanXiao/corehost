@@ -169,9 +169,17 @@ inline bool read_exact(win32::handle_view p, void *b, DWORD s) noexcept
     return win32::read_exact(p, std::span{static_cast<std::byte *>(b), s});
 }
 
-// Returns false when the client side has already gone away. Notification of
-// awaiting reads must ignore this failure, matching WaitBlock::Notify; CONNECT
-// and object creation check it when ownership of a handle must be retained.
+// Tag for completing a request where a failed submission is an expected
+// disconnect/notification path and must be ignored. Checked completion is the
+// default overload; handle ownership transfers must not use the notify form.
+struct completion_notification_t
+{
+};
+
+inline constexpr completion_notification_t completion_notification{};
+
+// Returns false when the client side has already gone away. Callers that
+// transfer handle ownership must check this result before releasing a handle.
 [[nodiscard]] inline bool complete_io(win32::handle_view server, CD_IO_COMPLETE &comp)
 {
     DWORD r = 0;
@@ -181,6 +189,13 @@ inline bool read_exact(win32::handle_view p, void *b, DWORD s) noexcept
         return false;
     }
     return true;
+}
+
+// Notification completion: failure is expected when the client is gone and
+// must be ignored, matching conhost's WaitBlock::Notify path.
+inline void complete_io(win32::handle_view server, CD_IO_COMPLETE &comp, completion_notification_t)
+{
+    (void)complete_io(server, comp);
 }
 
 // 返回下一次 READ_IO 应携带的 completion：

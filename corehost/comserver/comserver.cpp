@@ -133,7 +133,7 @@ void complete_terminal_handoff(REFCLSID terminal_clsid, PCCONSOLE_PORTABLE_ATTAC
     win32::handle condrv_output;
     auto connect_io = make_connect_msg(attach_msg);
     coreio::accept_connection(condrv_server, connect_io, condrv_input, condrv_output);
-    (void)coreio::complete_io(condrv_server, connect_io.complete);
+    coreio::complete_io(condrv_server, connect_io.complete, coreio::completion_notification);
     LOG("ConDrv CONNECT accepted input=%p output=%p", condrv_input.get(), condrv_output.get());
 
     // signal_read 是 WT 写信号管道的 corehost 读端。它不能在 RPC 返回时关闭，

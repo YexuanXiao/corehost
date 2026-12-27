@@ -189,7 +189,7 @@ class io_state
         if (message.descriptor.InputSize < sizeof(CD_CREATE_OBJECT_INFORMATION))
         {
             prepare_completion(message, error::status_invalid_parameter);
-            (void)coreio::complete_io(connection_.server, message.complete);
+            coreio::complete_io(connection_.server, message.complete, coreio::completion_notification);
             return;
         }
 
@@ -208,42 +208,60 @@ class io_state
             }
         }
 
-        win32::handle created;
-        bool is_input = false;
-        bool is_output = false;
-        bool is_alternate = false;
-        const auto owner = static_cast<DWORD>(message.descriptor.Process);
+        complete_created_object(message, type, static_cast<DWORD>(message.descriptor.Process));
+    }
+
+    void complete_created_object(io_msg &message, std::uint32_t type, DWORD owner)
+    {
         switch (type)
         {
-        case CD_IO_OBJECT_TYPE_CURRENT_INPUT:
-            created = condrv::create_client_handle(connection_.server, u"\\Input");
-            input_ids_.push_back(reinterpret_cast<std::uintptr_t>(created.get()));
-            owned_handles_.push_back(owned_handle{reinterpret_cast<std::uintptr_t>(created.get()), owner});
-            is_input = true;
-            break;
-        case CD_IO_OBJECT_TYPE_CURRENT_OUTPUT:
-            created = condrv::create_client_handle(connection_.server, u"\\Output");
-            output_ids_.push_back(reinterpret_cast<std::uintptr_t>(created.get()));
-            owned_handles_.push_back(owned_handle{reinterpret_cast<std::uintptr_t>(created.get()), owner});
-            is_output = true;
-            break;
-        case CD_IO_OBJECT_TYPE_NEW_OUTPUT:
+        case CD_IO_OBJECT_TYPE_CURRENT_INPUT: {
+            win32::handle created = condrv::create_client_handle(connection_.server, u"\\Input");
+            const auto id = complete_created_handle(message, created);
+            if (id == 0)
+            {
+                return;
+            }
+            input_ids_.push_back(id);
+            owned_handles_.push_back(owned_handle{id, owner});
+            input_id_ = id;
+            return;
+        }
+        case CD_IO_OBJECT_TYPE_CURRENT_OUTPUT: {
+            win32::handle created = condrv::create_client_handle(connection_.server, u"\\Output");
+            const auto id = complete_created_handle(message, created);
+            if (id == 0)
+            {
+                return;
+            }
+            output_ids_.push_back(id);
+            owned_handles_.push_back(owned_handle{id, owner});
+            return;
+        }
+        case CD_IO_OBJECT_TYPE_NEW_OUTPUT: {
             // 单 screen buffer 模型：不创建独立 buffer，也不打开新的 console
             // object；只复制当前 output handle，所有别名指向同一个后端对象。
             // 返回值仍是独立 handle，CloseHandle 不会影响原始 output handle。
-            created = win32::duplicate_handle(connection_.output_handle());
-            output_ids_.push_back(reinterpret_cast<std::uintptr_t>(created.get()));
-            alternate_output_ids_.push_back(reinterpret_cast<std::uintptr_t>(created.get()));
-            owned_handles_.push_back(owned_handle{reinterpret_cast<std::uintptr_t>(created.get()), owner});
-            is_output = true;
-            is_alternate = true;
-            break;
-        default:
-            prepare_completion(message, error::status_invalid_parameter);
-            (void)coreio::complete_io(connection_.server, message.complete);
+            win32::handle created = win32::duplicate_handle(connection_.output_handle());
+            const auto id = complete_created_handle(message, created);
+            if (id == 0)
+            {
+                return;
+            }
+            output_ids_.push_back(id);
+            alternate_output_ids_.push_back(id);
+            owned_handles_.push_back(owned_handle{id, owner});
             return;
         }
+        default:
+            prepare_completion(message, error::status_invalid_parameter);
+            coreio::complete_io(connection_.server, message.complete, coreio::completion_notification);
+            return;
+        }
+    }
 
+    [[nodiscard]] std::uintptr_t complete_created_handle(coreio::io_msg &message, win32::handle &created)
+    {
         const auto id = reinterpret_cast<std::uintptr_t>(created.get());
         assert(id != 0);
         prepare_completion(message, 0, id);
@@ -251,27 +269,10 @@ class io_state
         // READ_IO；只有完成 IOCTL 成功后才把 handle 交给客户端。
         if (!coreio::complete_io(connection_.server, message.complete))
         {
-            if (is_input)
-            {
-                input_ids_.pop_back();
-            }
-            if (is_output)
-            {
-                output_ids_.pop_back();
-            }
-            if (is_alternate)
-            {
-                alternate_output_ids_.pop_back();
-            }
-            owned_handles_.pop_back();
-            return;
-        }
-
-        if (is_input)
-        {
-            input_id_ = id;
+            return 0;
         }
         created.release();
+        return id;
     }
 
     void handle_close_object(io_msg &message) noexcept
