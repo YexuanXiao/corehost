@@ -2,6 +2,7 @@
 
 #include "libconsole/console_output.hpp"
 #include "libconsole/console_context.hpp"
+#include "libconsole/console_shared_state.hpp"
 #include "render_state.hpp"
 #include "terminal_writer.hpp"
 #include "utility/log.hpp"
@@ -9,69 +10,67 @@
 
 #include "win32/event.hpp"
 #include "win32/io.hpp"
-#include "win32/overlapped_wait.hpp"
-#include "win32/srwlock.hpp"
 #include "win32/thread.hpp"
-#include "deque.hpp"
+#include "win32/overlapped_wait.hpp"
+#include "win32/wait.hpp"
+#include "win32/srwlock.hpp"
 
 #include <Windows.h>
 
 #include <cassert>
 #include <cstddef>
+#include <atomic>
+#include <mutex>
 #include <span>
 #include <string_view>
-#include <vector>
 
 namespace corehost::conptyio
 {
 
-// ConPTY output sink. Output is composed under the console lock and submitted by
-// an output worker by default, so pipe submission never blocks the console lock.
-// Callers that need deterministic blocking can explicitly choose synchronous
-// mode; it keeps the single front/back buffer model used by direct tests.
+// ConPTY output sink. The kernel serializes a neutral console_output on its
+// own thread into the existing terminal_writer buffer; a dedicated writer
+// thread drains the resulting bytes to vt_out. Exactly one buffer is in flight
+// at a time, so a slow terminal cannot grow memory.
 class terminal_sink
 {
   public:
-    terminal_sink(terminal_writer &writer, console::console_context &context, bool async = true)
-        : writer_{writer}, context_{context}, stop_event_{win32::create_tag, true, false},
-          closed_event_{win32::create_tag, true, false}, is_overlapped_{win32::handle_is_async(writer.output())},
-          async_{async}
+    terminal_sink(terminal_writer &writer, console::console_context &context, console::console_shared_state &shared,
+                  win32::event_view render_event, win32::event_view visibility_event,
+                  const std::atomic<bool> &visible_state)
+        : writer_{writer}, context_{context}, shared_{shared}, render_event_{render_event},
+          visibility_event_{visibility_event}, visible_state_{visible_state},
+          stop_event_{win32::create_tag, true, false}, closed_event_{win32::create_tag, true, false},
+          is_overlapped_{win32::handle_is_async(writer.output())}
     {
         if (is_overlapped_)
         {
             io_event_ = win32::event{win32::create_tag, true, false};
             overlapped_.hEvent = io_event_.get();
         }
-        if (async_)
-        {
-            thread_ = win32::basic_thread{&terminal_sink::thread_entry, this, {.name = u"corehost-terminal-writer"}};
-        }
     }
 
-    ~terminal_sink() noexcept
+    void start()
     {
-        stop_event_.set();
-        if (async_)
-        {
-            stop_writer();
-        }
-        else
-        {
-            drain_pending();
-        }
+        assert(!thread_.valid());
+        thread_ = win32::basic_thread{&terminal_sink::thread_entry, this, {.name = u"corehost-terminal-writer"}};
     }
 
     // Start one application output batch. Pending API-driven output is written
     // before the batch, then the output lock is retained so the whole batch is
-    // composed into the current back buffer and submitted once at end.
+    // composed into the existing writer buffer and written once at end.
     void begin_application_vt()
     {
         assert(!application_vt_batch_active_);
+        std::unique_lock<win32::srwlock> output_lock{output_mutex_};
         writer_.buffer().clear();
-        (void)compose(context_.take_output());
-        write_frame();
+        const auto bytes = compose(context_.take_output());
+        if (!bytes.empty())
+        {
+            write_frame(bytes);
+        }
         writer_.buffer().clear();
         application_vt_previous_cr_ = false;
+        application_output_lock_ = std::move(output_lock);
         application_vt_batch_active_ = true;
     }
 
@@ -80,6 +79,7 @@ class terminal_sink
     void append_application_vt(std::u16string_view sequence, bool understood, bool reset_shadow)
     {
         assert(application_vt_batch_active_);
+        assert(application_output_lock_.owns_lock());
         if (!sequence.empty())
         {
             if (context_.state().disable_newline_auto_return())
@@ -106,6 +106,7 @@ class terminal_sink
     void append_private_mode(console::private_mode mode, bool enabled)
     {
         assert(application_vt_batch_active_);
+        assert(application_output_lock_.owns_lock());
         vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
         application_vt_previous_cr_ = false;
     }
@@ -114,8 +115,9 @@ class terminal_sink
     void end_application_vt()
     {
         assert(application_vt_batch_active_);
+        assert(application_output_lock_.owns_lock());
         assert(!writer_.buffer().empty());
-        write_frame();
+        write_frame(writer_.buffer().bytes());
 
         auto output = context_.take_output();
         output.screen.clear_damage();
@@ -127,47 +129,46 @@ class terminal_sink
         {
             corepty::note_terminal_cursor(progress_, output.screen, output.screen.cursor_position());
         }
+        application_output_lock_.unlock();
         application_vt_batch_active_ = false;
     }
 
     void write_private_mode(console::private_mode mode, bool enabled)
     {
         assert(!application_vt_batch_active_);
+        std::unique_lock<win32::srwlock> output_lock{output_mutex_};
         writer_.buffer().clear();
         vtserializer::append_private_mode(writer_.buffer(), mode, enabled);
-        write_frame();
+        write_frame(writer_.buffer().bytes());
     }
 
     void write_mouse_input_mode(bool enabled)
     {
         assert(!application_vt_batch_active_);
+        std::unique_lock<win32::srwlock> output_lock{output_mutex_};
         writer_.buffer().clear();
         vtserializer::append_mouse_input_mode(writer_.buffer(), enabled);
-        write_frame();
-    }
-
-    void write_window_visibility(bool visible)
-    {
-        assert(!application_vt_batch_active_);
-        writer_.buffer().clear();
-        vtserializer::append_window_visibility(writer_.buffer(), visible);
-        write_frame();
+        write_frame(writer_.buffer().bytes());
     }
 
     // Flush pending API-driven output before an application/API mode sequence
-    // or raw VT. The caller holds the console lock.
+    // or raw VT. The caller holds the console lock, so the writer thread cannot
+    // compose a newer frame; the output lock waits for any in-flight frame.
     void flush_pending_output()
     {
         assert(!application_vt_batch_active_);
+        std::unique_lock<win32::srwlock> output_lock{output_mutex_};
         writer_.buffer().clear();
-        (void)compose(context_.take_output());
-        write_frame();
+        const auto bytes = compose(context_.take_output());
+        if (!bytes.empty())
+        {
+            write_frame(bytes);
+        }
     }
-
     terminal_sink(const terminal_sink &) = delete;
     terminal_sink &operator=(const terminal_sink &) = delete;
 
-    // 只生成字节，不碰写入状态：必须在持有 console lock 时调用。
+    // 只生成字节，不碰写线程的槽位：必须在持有 kernel_.lock() 时调用。
     [[nodiscard]] std::span<const char8_t> compose(const console::console_output &output)
     {
         writer_.buffer().clear();
@@ -215,306 +216,177 @@ class terminal_sink
         return closed_event_.view();
     }
 
-    void wait_enqueued_output()
+    void stop_and_join()
     {
-        if (!async_)
-        {
-            return;
-        }
-        std::unique_lock<win32::srwlock> lock{queue_mutex_};
-        const auto target = enqueued_frames_;
-        while (completed_frames_ < target)
-        {
-            queue_condition_.wait(lock);
-        }
-    }
-
-    void stop_and_join() noexcept
-    {
+        assert(thread_.valid());
         stop_event_.set();
-        if (async_)
-        {
-            stop_writer();
-        }
-        else
-        {
-            drain_pending();
-        }
+        thread_.join();
     }
 
   private:
     static DWORD WINAPI thread_entry(LPVOID self)
     {
-        static_cast<terminal_sink *>(self)->run_writer();
+        static_cast<terminal_sink *>(self)->run();
         return 0;
     }
 
-    [[nodiscard]] bool stop_requested() const noexcept
-    {
-        return win32::wait_one(stop_event_.view(), 0).signaled();
-    }
-
-    void enqueue_frame()
-    {
-        if (writer_.buffer().empty())
-        {
-            return;
-        }
-        vtserializer::byte_buffer frame;
-        frame.swap(writer_.buffer());
-        {
-            std::unique_lock<win32::srwlock> lock{queue_mutex_};
-            queued_frames_.emplace_back();
-            queued_frames_.back().swap(frame);
-            ++enqueued_frames_;
-            if (!free_frames_.empty())
-            {
-                writer_.buffer().swap(free_frames_.back());
-                free_frames_.pop_back();
-            }
-        }
-        queue_event_.set();
-    }
-
-    void recycle_frame(vtserializer::byte_buffer &frame) noexcept
-    {
-        frame.clear();
-        std::unique_lock<win32::srwlock> lock{queue_mutex_};
-        free_frames_.emplace_back();
-        free_frames_.back().swap(frame);
-        ++completed_frames_;
-        queue_condition_.notify_all();
-    }
-
-    void run_writer()
+    void run()
     {
         for (;;)
         {
-            const auto wait = win32::wait_any(queue_event_.view(), stop_event_.view(), INFINITE);
+            const auto wait = win32::wait_any(render_event_, stop_event_, visibility_event_, INFINITE);
             assert(wait.signaled());
             if (wait.index == 1)
             {
                 break;
             }
-            for (;;)
+            if (wait.index == 2)
             {
-                if (stop_requested())
+                const bool visible = visible_state_.load(std::memory_order_relaxed);
+                std::unique_lock<win32::srwlock> output_lock;
+                std::span<const char8_t> bytes;
                 {
-                    break;
+                    std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+                    output_lock = std::unique_lock<win32::srwlock>{output_mutex_};
+                    writer_.buffer().clear();
+                    vtserializer::append_window_visibility(writer_.buffer(), visible);
+                    bytes = writer_.buffer().bytes();
                 }
-                vtserializer::byte_buffer frame;
+                assert(!bytes.empty());
+                write_frame(bytes);
+                continue;
+            }
+            assert(wait.index == 0);
+
+            std::span<const char8_t> bytes;
+            std::unique_lock<win32::srwlock> output_lock;
+            {
+                std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+                bytes = compose(context_.take_output());
+                if (!bytes.empty())
                 {
-                    std::unique_lock<win32::srwlock> lock{queue_mutex_};
-                    if (queued_frames_.empty())
-                    {
-                        break;
-                    }
-                    frame.swap(queued_frames_.front());
-                    queued_frames_.pop_front();
-                }
-                if (!frame.empty())
-                {
-                    write_queued_frame(frame);
-                    recycle_frame(frame);
+                    output_lock = std::unique_lock<win32::srwlock>{output_mutex_};
                 }
             }
-            if (stop_requested())
+            if (bytes.empty())
             {
-                break;
+                continue;
+            }
+            write_frame(bytes);
+        }
+
+        std::span<const char8_t> bytes;
+        std::unique_lock<win32::srwlock> output_lock;
+        {
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            bytes = compose(context_.take_output());
+            if (!bytes.empty())
+            {
+                output_lock = std::unique_lock<win32::srwlock>{output_mutex_};
             }
         }
-        std::unique_lock<win32::srwlock> lock{queue_mutex_};
-        queued_frames_.clear();
-        free_frames_.clear();
-        completed_frames_ = enqueued_frames_;
-        queue_condition_.notify_all();
+        if (!bytes.empty())
+        {
+            write_frame(bytes);
+        }
     }
 
-    void write_queued_frame(vtserializer::byte_buffer &frame)
+    void write_frame(std::span<const char8_t> bytes)
     {
-        if (!is_overlapped_)
+        if (is_overlapped_)
         {
-            write_synchronous(frame.bytes());
+            write_overlapped(bytes);
             return;
         }
-        if (stop_requested())
-        {
-            return;
-        }
-        front_.swap(frame);
-        front_offset_ = 0;
-        write_front();
-        drain_pending();
-    }
-
-    void stop_writer() noexcept
-    {
-        if (!thread_.valid())
-        {
-            return;
-        }
-        if (!is_overlapped_)
-        {
-            for (;;)
-            {
-                const auto wait = win32::wait_any(thread_.view(), write_in_progress_.view(), INFINITE);
-                assert(wait.signaled());
-                if (wait.index == 0)
-                {
-                    thread_.join();
-                    return;
-                }
-                (void)::CancelSynchronousIo(thread_.get());
-            }
-        }
-        thread_.join();
-    }
-
-    void write_frame()
-    {
-        if (async_)
-        {
-            enqueue_frame();
-            return;
-        }
-        if (!is_overlapped_)
-        {
-            write_synchronous(writer_.buffer().bytes());
-            writer_.buffer().clear();
-            return;
-        }
-
-        drain_pending();
-        if (writer_.buffer().empty())
-        {
-            return;
-        }
-        front_.swap(writer_.buffer());
-        writer_.buffer().clear();
-        front_offset_ = 0;
-        write_front();
+        write_synchronous(bytes);
     }
 
     void write_synchronous(std::span<const char8_t> bytes)
     {
-        write_in_progress_.set();
         const auto result = win32::write_all(writer_.output(), bytes);
-        write_in_progress_.reset();
+        writer_.buffer().clear();
         if (result.closed() || result.failed())
         {
             closed_event_.set();
         }
     }
 
-    void drain_pending()
+    void write_overlapped(std::span<const char8_t> bytes)
     {
-        while (pending_)
-        {
-            const auto wait =
-                win32::wait_overlapped_or_stop(writer_.output(), io_event_.view(), stop_event_.view(), overlapped_);
-            if (wait == win32::overlapped_status::stopped)
-            {
-                pending_ = false;
-                front_.clear();
-                front_offset_ = 0;
-                return;
-            }
-
-            DWORD written = 0;
-            if (::GetOverlappedResult(writer_.output().get(), &overlapped_, &written, FALSE) == FALSE)
-            {
-                const auto error = ::GetLastError();
-                pending_ = false;
-                front_.clear();
-                front_offset_ = 0;
-                if (win32::is_pipe_closed_error(static_cast<win32::error>(error)))
-                {
-                    closed_event_.set();
-                }
-                return;
-            }
-
-            pending_ = false;
-            front_offset_ += written;
-
-            if (front_offset_ < front_.size())
-            {
-                write_front();
-            }
-            else
-            {
-                front_.clear();
-                front_offset_ = 0;
-            }
-        }
-    }
-
-    void write_front()
-    {
-        while (front_offset_ < front_.size())
+        std::size_t offset = 0;
+        while (offset < bytes.size())
         {
             io_event_.reset();
             overlapped_ = {};
             overlapped_.hEvent = io_event_.get();
 
-            const auto remaining = front_.size() - front_offset_;
-            const auto chunk = std::min<std::size_t>(remaining, MAXDWORD);
             DWORD written = 0;
-            const auto *data = front_.bytes().data() + front_offset_;
-            if (::WriteFile(writer_.output().get(), data, static_cast<DWORD>(chunk), &written, &overlapped_) == FALSE)
+            if (::WriteFile(writer_.output().get(), bytes.data() + offset, static_cast<DWORD>(bytes.size() - offset),
+                            &written, &overlapped_) == FALSE)
             {
                 const auto error = ::GetLastError();
                 if (error == ERROR_IO_PENDING)
                 {
-                    pending_ = true;
+                    if (win32::wait_overlapped_or_stop(writer_.output(), io_event_.view(), stop_event_.view(),
+                                                       overlapped_) == win32::overlapped_status::stopped)
+                    {
+                        writer_.buffer().clear();
+                        return;
+                    }
+                    if (::GetOverlappedResult(writer_.output().get(), &overlapped_, &written, FALSE) == FALSE)
+                    {
+                        const auto result_error = ::GetLastError();
+                        if (result_error == ERROR_OPERATION_ABORTED)
+                        {
+                            writer_.buffer().clear();
+                            return;
+                        }
+                        if (win32::is_pipe_closed_error(static_cast<win32::error>(result_error)))
+                        {
+                            writer_.buffer().clear();
+                            closed_event_.set();
+                            return;
+                        }
+                        writer_.buffer().clear();
+                        return;
+                    }
+                }
+                else if (win32::is_pipe_closed_error(static_cast<win32::error>(error)))
+                {
+                    writer_.buffer().clear();
+                    closed_event_.set();
                     return;
                 }
-                front_.clear();
-                front_offset_ = 0;
-                if (win32::is_pipe_closed_error(static_cast<win32::error>(error)))
+                else
                 {
-                    closed_event_.set();
+                    writer_.buffer().clear();
+                    return;
                 }
-                return;
             }
-
-            if (written == 0)
-            {
-                front_.clear();
-                front_offset_ = 0;
-                return;
-            }
-            front_offset_ += written;
+            offset += written;
         }
-
-        front_.clear();
-        front_offset_ = 0;
+        writer_.buffer().clear();
+        return;
     }
 
     terminal_writer &writer_;
     console::console_context &context_;
+    console::console_shared_state &shared_;
+    win32::event_view render_event_;
+    win32::event_view visibility_event_;
+    const std::atomic<bool> &visible_state_;
     win32::event stop_event_;
     win32::event closed_event_;
     bool is_overlapped_{};
-    bool async_{};
     win32::event io_event_;
-    win32::event queue_event_{win32::create_tag, false, false};
-    win32::event write_in_progress_{win32::create_tag, true, false};
     OVERLAPPED overlapped_{};
-    win32::srwlock queue_mutex_;
-    win32::condition_variable queue_condition_;
-    bizwen::deque<vtserializer::byte_buffer> queued_frames_;
-    std::vector<vtserializer::byte_buffer> free_frames_;
-    std::uint64_t enqueued_frames_{};
-    std::uint64_t completed_frames_{};
-    win32::basic_thread thread_;
+    win32::srwlock output_mutex_;
     vtstate::terminal_progress progress_;
     bool shadow_unknown_{};
     bool application_vt_previous_cr_{};
     bool application_vt_batch_active_{};
-    vtserializer::byte_buffer front_;
-    std::size_t front_offset_{};
-    bool pending_{};
+    std::unique_lock<win32::srwlock> application_output_lock_;
+    win32::basic_thread thread_;
 };
 
 } // namespace corehost::conptyio

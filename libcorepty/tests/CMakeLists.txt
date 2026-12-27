@@ -40,13 +40,6 @@ target_link_libraries(test_terminal_sink_backpressure PRIVATE libcorepty)
 add_test(NAME TerminalSink.Backpressure COMMAND test_terminal_sink_backpressure)
 set_tests_properties(TerminalSink.Backpressure PROPERTIES LABELS "terminalsink" TIMEOUT 30)
 
-add_executable(test_terminal_sink_async
-    test_terminal_sink_async.cpp
-)
-target_link_libraries(test_terminal_sink_async PRIVATE libcorepty)
-add_test(NAME TerminalSink.Async COMMAND test_terminal_sink_async)
-set_tests_properties(TerminalSink.Async PROPERTIES LABELS "terminalsink" TIMEOUT 30)
-
 add_executable(test_pipe_carrier
     test_pipe_carrier.cpp
 )

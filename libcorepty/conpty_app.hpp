@@ -44,7 +44,14 @@ class conpty_app
               size, input_event, {}, text_measurement, ambiguous_is_wide, console::console_state::terminal_output_mode,
               0},
           window_{connection.server}, input_{vt_in, *this}, signal_{signal, *this},
-          stop_event_{win32::create_tag, true, false}, carrier_{vt_out, inherit_cursor, context_, true},
+          render_event_{win32::create_tag, false, false}, stop_event_{win32::create_tag, true, false},
+          carrier_{vt_out,
+                   inherit_cursor,
+                   context_,
+                   shared_,
+                   render_event_.view(),
+                   window_.visibility_event(),
+                   window_.visible_state()},
           api_{context_.screen(), context_.state(), context_.input(), objects_,
                window_endpoint_,  processes,        payload_,         conpty_console_surface{carrier_}},
           session_{transport, std::move(connection), connection.server, context_, api_, processes, objects_, *this}
@@ -65,6 +72,7 @@ class conpty_app
     void run()
     {
         stop_guard guard{*this};
+        carrier_.start();
         input_.start();
         // window 必须先于 signal：ShowHideWindow 需要在窗口创建后立即生效，
         // 否则启动早期的 show/hide 会在 hwnd_ 为空时被丢弃。
@@ -73,35 +81,24 @@ class conpty_app
         signal_.start();
         session_.start();
 
-        // 输入、信号、ConDrv 都由各自读线程持锁直写。主循环只处理关闭信号
-        // 和 pseudo window 的 visibility 事件；输出由 carrier 的输出 worker 写。
-        for (;;)
+        // 输入、信号、ConDrv 都由各自读线程持锁直写。主循环只处理关闭信号；
+        // 输出由 carrier 的 writer 线程在 console lock 外提交。
+        const auto result = win32::wait_any(stop_event_, window_.close_requested_event(), session_.stopped_event(),
+                                            carrier_.closed_event(), INFINITE);
+        assert(result.signaled());
+        switch (result.index)
         {
-            const auto result = win32::wait_any(stop_event_, window_.close_requested_event(), session_.stopped_event(),
-                                                carrier_.closed_event(), window_.visibility_event(), INFINITE);
-            assert(result.signaled());
-            if (result.index == 4)
-            {
-                std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-                carrier_.flush_pending_output();
-                carrier_.write_window_visibility(window_.visible());
-                continue;
-            }
-            switch (result.index)
-            {
-            case 0:
-            case 2:
-                break;
-            case 1:
-                window_close_ = true;
-                break;
-            case 3:
-                terminal_close_ = true;
-                break;
-            default:
-                std::unreachable();
-            }
+        case 0:
+        case 2:
             break;
+        case 1:
+            window_close_ = true;
+            break;
+        case 3:
+            terminal_close_ = true;
+            break;
+        default:
+            std::unreachable();
         }
         LOG("conpty main loop exit window_close=%d terminal_close=%d", window_close_ ? 1 : 0, terminal_close_ ? 1 : 0);
 
@@ -114,15 +111,8 @@ class conpty_app
         // 以及 vt_in 读到 EOF（on_input_eof 置的 stop_event_）。后两者都不会
         // 置 window_close_/terminal_close_，所以这里不能只看那两个标志。
         LOG("conpty sending 1004l/9001l before teardown");
-        {
-            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-            carrier_.write_private_mode(console::private_mode::focus_events, false);
-            carrier_.write_private_mode(console::private_mode::win32_input, false);
-        }
-        if (!win32::wait_one(stop_event_, 0).signaled())
-        {
-            carrier_.wait_enqueued_output();
-        }
+        carrier_.write_private_mode(console::private_mode::focus_events, false);
+        carrier_.write_private_mode(console::private_mode::win32_input, false);
 
         // CTRL_CLOSE 不在退出主路径投递，而是在 vt_in 读到 EOF 的清理里发。
     }
@@ -138,9 +128,9 @@ class conpty_app
             {
                 session_.complete_pending();
             }
-            carrier_.flush_pending_output();
             session_.finish_control_events(console_lock, delivery_);
         }
+        render_event_.set();
         return state;
     }
 
@@ -150,13 +140,15 @@ class conpty_app
 
     void on_input_bytes(std::span<const char16_t> text)
     {
-        std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-        session_.kernel_ingress().feed_input(std::u16string_view{text.data(), text.size()});
-        // Text parsed before a control key is offered to the normal head;
-        // the termination then applies to whatever remains.
-        session_.complete_pending();
-        carrier_.flush_pending_output();
-        session_.finish_control_events(console_lock, delivery_);
+        {
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            session_.kernel_ingress().feed_input(std::u16string_view{text.data(), text.size()});
+            // Text parsed before a control key is offered to the normal head;
+            // the termination then applies to whatever remains.
+            session_.complete_pending();
+            session_.finish_control_events(console_lock, delivery_);
+        }
+        render_event_.set();
     }
 
     void on_input_eof()
@@ -169,8 +161,8 @@ class conpty_app
             // an input handle closing, so pending reads complete with
             // STATUS_ALERTED through the normal handle_closing path.
             session_.terminate_input(consoleapi::read_termination::handle_closing);
-            carrier_.flush_pending_output();
         }
+        render_event_.set();
 
         // vt_in 读到 EOF 说明终端已经关掉了它的输入管道——用户关窗口就是这个时刻。
         // 主循环只等 ConDrv 断开或输出写失败，而交互式会话里二者都不会发生
@@ -203,8 +195,8 @@ class conpty_app
             {
                 session_.complete_pending();
             }
-            carrier_.flush_pending_output();
         }
+        render_event_.set();
     }
 
     void on_signal_eof()
@@ -275,6 +267,7 @@ class conpty_app
     conptyio::pseudo_window_source window_;
     conptyio::pty_input_source<conpty_app> input_;
     conptyio::pty_signal_source<conpty_app> signal_;
+    win32::event render_event_;
     win32::event stop_event_;
     // carrier_ 必须先于 api_ 构造：API 持有的 Surface 引用它。
     pipe_carrier carrier_;
