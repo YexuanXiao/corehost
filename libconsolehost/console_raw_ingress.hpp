@@ -9,14 +9,16 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <span>
 #include <string>
 
-namespace corehost::conpty
+namespace corehost::consolehost
 {
 
 // Raw input engine: converts input events into the byte stream served by
@@ -47,66 +49,43 @@ class console_raw_ingress
                 raw_offset_ = 0;
             }
         }
-        read_pending_ = count == 0;
         return count;
-    }
-    [[nodiscard]] bool read_pending() const noexcept
-    {
-        return read_pending_;
     }
 
     // Server RAW_READ entry. Returns true when the request completed inline;
-    // false means the request is suspended until complete_pending().
+    // false means the request is suspended and will be retried with the same
+    // message by console_server_frame_pump.
     [[nodiscard]] bool handle_raw_read(coreio::io_msg &message)
     {
-        const auto capacity = std::min<std::size_t>(message.descriptor.OutputSize, sizeof(message.body));
+        std::size_t capacity = 0;
+        (void)raw_output(message, capacity);
         if (capacity == 0)
         {
-            read_pending_ = false;
             coreio::prepare_completion(message, 0, 0, message.body, 0);
             return true;
         }
 
-        if (complete_read(message))
+        return complete_read(message);
+    }
+
+    // Called by the frame pump when input or close arrives for a suspended RAW_READ.
+    [[nodiscard]] bool complete_pending(coreio::io_msg &message)
+    {
+        return complete_read(message);
+    }
+
+    void terminate_pending(coreio::io_msg &message, LONG status) noexcept
+    {
+        if (owns_line(message))
         {
-            return true;
+            reset_line_session();
         }
-
-        pending_message_ = &message;
-        return false;
+        coreio::prepare_completion(message, status, 0, nullptr, 0);
     }
 
-    // Called by the app when input or close arrives for a suspended RAW_READ.
-    [[nodiscard]] bool complete_pending()
+    [[nodiscard]] bool line_input_mode() const noexcept
     {
-        if (pending_message_ == nullptr)
-        {
-            return false;
-        }
-
-        auto &message = *pending_message_;
-        if (complete_read(message))
-        {
-            pending_message_ = nullptr;
-            return true;
-        }
-
-        return false;
-    }
-
-    void cancel_pending() noexcept
-    {
-        read_pending_ = false;
-    }
-
-    [[nodiscard]] bool pending() const noexcept
-    {
-        return raw_offset_ < raw_.size();
-    }
-
-    void on_input_eof() noexcept
-    {
-        eof_ = true;
+        return context_.state().line_input();
     }
 
     [[nodiscard]] bool take_alerted() noexcept
@@ -122,20 +101,56 @@ class console_raw_ingress
     }
 
   private:
+    [[nodiscard]] BYTE *raw_output(coreio::io_msg &message, std::size_t &capacity)
+    {
+        const auto requested = static_cast<std::size_t>(message.descriptor.OutputSize);
+        if (!message.output_external && requested <= sizeof(message.body))
+        {
+            capacity = requested;
+            return message.body;
+        }
+
+        message.output_external = true;
+        message.output_offset = 0;
+        if (message.output_payload.size() < requested)
+        {
+            message.output_payload.resize(requested);
+        }
+        capacity = requested;
+        return message.output_payload.data();
+    }
+
     [[nodiscard]] bool complete_read(coreio::io_msg &message)
     {
-        const auto capacity = std::min<std::size_t>(message.descriptor.OutputSize, sizeof(message.body));
-        const auto written = read(std::span<char>{reinterpret_cast<char *>(message.body), capacity});
+        if (line_owner_active_ && !owns_line(message))
+        {
+            return false;
+        }
+        if (line_owner_active_ && !context_.state().line_input())
+        {
+            reset_line_session();
+        }
+
+        std::size_t capacity = 0;
+        auto *output = raw_output(message, capacity);
+        const auto written = read(std::span<char>{reinterpret_cast<char *>(output), capacity});
         if (written != 0)
         {
-            read_pending_ = false;
-            coreio::prepare_completion(message, 0, written, message.body, written);
+            release_line_owner(message);
+            if (message.output_external)
+            {
+                coreio::prepare_completion(message, 0, written, nullptr, 0);
+            }
+            else
+            {
+                coreio::prepare_completion(message, 0, written, message.body, written);
+            }
             return true;
         }
 
         if (take_alerted())
         {
-            read_pending_ = false;
+            release_line_owner(message);
             coreio::prepare_completion(message, coreio::error::status_alerted, 0, nullptr, 0);
             return true;
         }
@@ -143,11 +158,22 @@ class console_raw_ingress
         if (eof())
         {
             eof_ = false;
-            read_pending_ = false;
+            release_line_owner(message);
             coreio::prepare_completion(message, 0, 0, nullptr, 0);
             return true;
         }
 
+        if (line_input_mode())
+        {
+            if (!line_owner_active_)
+            {
+                set_line_owner(message);
+            }
+        }
+        else
+        {
+            release_line_owner(message);
+        }
         return false;
     }
 
@@ -240,10 +266,47 @@ class console_raw_ingress
         {
             write_echo_text(u"\r\n");
         }
+        reset_line_session();
+    }
+
+    [[nodiscard]] static std::uint64_t request_identifier(const coreio::io_msg &message) noexcept
+    {
+        return std::bit_cast<std::uint64_t>(message.descriptor.Identifier);
+    }
+
+    [[nodiscard]] bool owns_line(const coreio::io_msg &message) const noexcept
+    {
+        return line_owner_active_ && line_owner_process_ == static_cast<std::uintptr_t>(message.descriptor.Process) &&
+               line_owner_identifier_ == request_identifier(message);
+    }
+
+    void set_line_owner(const coreio::io_msg &message) noexcept
+    {
+        line_owner_active_ = true;
+        line_owner_process_ = static_cast<std::uintptr_t>(message.descriptor.Process);
+        line_owner_identifier_ = request_identifier(message);
+    }
+
+    void release_line_owner(const coreio::io_msg &message) noexcept
+    {
+        if (!owns_line(message))
+        {
+            return;
+        }
+        line_owner_active_ = false;
+        line_owner_process_ = 0;
+        line_owner_identifier_ = 0;
+    }
+
+    void reset_line_session() noexcept
+    {
         line_.reset();
         line_started_ = false;
         line_echo_columns_ = 0;
         line_echo_text_.clear();
+        line_owner_active_ = false;
+        line_owner_process_ = 0;
+        line_owner_identifier_ = 0;
     }
 
     void cooked_event(const consoleinput::input_event &event)
@@ -305,7 +368,7 @@ class console_raw_ingress
         else if (character == 0x03)
         {
             alerted_ = true;
-            line_.reset();
+            reset_line_session();
         }
         else if (character == 0x1A)
         {
@@ -385,13 +448,14 @@ class console_raw_ingress
     consoleinput::line_editor line_;
     std::u16string line_echo_text_;
     utility::raw_u16buffer blanks_;
-    coreio::io_msg *pending_message_{};
     std::size_t line_echo_columns_{};
     screen::coord line_start_{};
     bool eof_{};
-    bool read_pending_{};
     bool alerted_{};
     bool line_started_{};
+    bool line_owner_active_{};
+    std::uintptr_t line_owner_process_{};
+    std::uint64_t line_owner_identifier_{};
 };
 
-} // namespace corehost::conpty
+} // namespace corehost::consolehost

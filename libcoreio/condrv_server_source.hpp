@@ -1,7 +1,6 @@
 #pragma once
 
 #include "condrv_io.hpp"
-#include "server_loop.hpp"
 
 #include "utility/log.hpp"
 
@@ -12,6 +11,7 @@
 
 #include <Windows.h>
 
+#include <atomic>
 #include <cassert>
 #include <mutex>
 
@@ -19,15 +19,12 @@ namespace corehost::coreio
 {
 
 // Standalone ConDrv source. It owns one reader thread and hands each message
-// straight to a handler supplied by the caller, so no other thread sits between
-// the read and the work. The previous completion is submitted by the next
+// straight to a handler supplied by the caller. The handler returns whether it
+// completed the message or copied it into a pending request; the source never
+// waits for pending work. The previous completion is submitted by the next
 // READ_IO, matching the driver's piggyback model. It deliberately knows nothing
 // about console state, ConPTY, or the old window_console_session; whatever the
 // handler does with a message is the caller's business.
-//
-// Handler must provide bool handle(io_msg &). Returning false asks the reader to
-// stop. The handler runs on the reader thread and owns the decision of when the
-// message completes.
 template <typename Transport, typename Handler>
 class condrv_server_source
 {
@@ -35,18 +32,10 @@ class condrv_server_source
     // handler 必须在构造时给出：reader 线程一旦 start() 就会调用它，
     // 不存在"先构造、后 set_handler"的合法窗口。
     condrv_server_source(Transport &transport, Handler &handler)
-        : transport_{transport}, handler_{handler}, stop_event_{win32::create_tag, true, false},
-          done_event_{win32::create_tag, false, false}, stopped_event_{win32::create_tag, true, false}
+        : transport_{transport}, handler_{handler}, stopped_event_{win32::create_tag, true, false}
     {
     }
     condrv_server_source(const condrv_server_source &) = delete;
-
-    // Called by the handler when the current frame is complete. The reader
-    // keeps the frame and its io_msg alive until this event fires.
-    void complete_current() noexcept
-    {
-        done_event_.set();
-    }
 
     condrv_server_source &operator=(const condrv_server_source &) = delete;
 
@@ -55,9 +44,18 @@ class condrv_server_source
         thread_ = win32::basic_thread{&condrv_server_source::thread_entry, this, {.name = u"corehost-condrv-source"}};
     }
 
+    void request_stop() noexcept
+    {
+        stop_requested_.store(true, std::memory_order_relaxed);
+        if constexpr (requires { transport_.request_stop(); })
+        {
+            transport_.request_stop();
+        }
+    }
+
     void stop_and_join()
     {
-        stop_event_.set();
+        request_stop();
         transport_.cancel();
         assert(thread_.valid());
         thread_.join();
@@ -77,7 +75,7 @@ class condrv_server_source
 
     [[nodiscard]] bool stop_requested() const noexcept
     {
-        return win32::wait_one(stop_event_, 0).signaled();
+        return stop_requested_.load(std::memory_order_relaxed);
     }
 
     void run()
@@ -99,23 +97,21 @@ class condrv_server_source
                 return;
             }
 
-            previous = next_read_completion(message);
-
             const auto result = transport_.read(previous, message);
             if (result == read_io_result::got_message)
             {
-                done_event_.reset();
-                if (!handler_.handle(message, done_event_.view()))
+                const auto state = handler_.handle(message);
+                if (state == request_state::pending)
                 {
-                    return;
+                    // The handler owns a copy of the message; the source can
+                    // immediately read the next request without waiting.
+                    previous = nullptr;
                 }
-
-                const auto completed = win32::wait_any(done_event_, stop_event_, INFINITE);
-                if (!completed.signaled() || completed.index != 0)
+                else
                 {
-                    return;
+                    previous = next_read_completion(message);
                 }
-                previous = &message.complete;
+                reset_request_payload(message);
                 continue;
             }
             if (result == read_io_result::disconnected)
@@ -134,8 +130,7 @@ class condrv_server_source
 
     Transport &transport_;
     Handler &handler_;
-    win32::event stop_event_;
-    win32::event done_event_;
+    std::atomic_bool stop_requested_{};
     win32::event stopped_event_;
     win32::basic_thread thread_;
 };

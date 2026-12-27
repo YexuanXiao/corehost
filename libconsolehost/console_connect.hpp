@@ -12,7 +12,7 @@
 #include "libcoreio/console_server_msg.hpp"
 #include "win32/handle.hpp"
 
-namespace corehost::conpty
+namespace corehost::consolehost
 {
 
 // defterm 的控制台由客户端通过 CONSOLE_IO_CONNECT 描述：缓冲区尺寸与窗口标题
@@ -60,7 +60,9 @@ void prepare_first_connect(Connection &connection, coreio::io_msg &message, cons
 
 inline void complete_first_connect(win32::handle_view server, coreio::io_msg &message)
 {
-    coreio::complete_io(server, message.complete);
+    // CONNECT's completion failure is a dead-client path; the caller has already
+    // published process/session state and cannot retry this message.
+    coreio::complete_io(server, message.complete, coreio::completion_notification);
 }
 
 template <typename Connection>
@@ -71,4 +73,4 @@ void apply_connect_sequence(Connection &connection, coreio::io_msg &message, con
     complete_first_connect(server, message);
 }
 
-} // namespace corehost::conpty
+} // namespace corehost::consolehost

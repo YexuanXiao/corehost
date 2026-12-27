@@ -519,6 +519,9 @@ class screen_buffer
     // neighbors are left intact.
     void fill_rect_unprotected(interop::cell_rect area, cell value);
     void clear(cell_style style = default_cell_style);
+    // Clears the active page. keep_cursor_row keeps the current row's content
+    // at row 0 and preserves the cursor column; otherwise the cursor goes to 0,0.
+    void clear_screen(cell_style style, bool keep_cursor_row) noexcept;
 
     // Console/CHAR_INFO boundary APIs. They clamp to the buffer and return the
     // number of cells actually processed; internal accessors still assert.
@@ -1978,6 +1981,23 @@ inline void screen_buffer::fill_rect_unprotected(interop::cell_rect area, cell v
 inline void screen_buffer::clear(cell_style style)
 {
     active_page().clear(style);
+}
+
+inline void screen_buffer::clear_screen(cell_style style, bool keep_cursor_row) noexcept
+{
+    const auto old_cursor = cursor_;
+    auto &target = active_page();
+    if (keep_cursor_row)
+    {
+        row_block retained = std::move(target.block(static_cast<std::size_t>(old_cursor.y)));
+        target.clear(style);
+        target.block(0) = std::move(retained);
+        target.mark_dirty(0);
+        cursor_ = coord{old_cursor.x, 0};
+        return;
+    }
+    target.clear(style);
+    cursor_ = coord{0, 0};
 }
 
 inline std::size_t screen_buffer::read_char_info(interop::cell_rect area, std::span<char_info> out) const noexcept

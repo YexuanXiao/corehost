@@ -3,6 +3,7 @@
 
 set(COREHOST_TEST_DIRECTORIES
     libcorepty/tests
+    libconsolehost/tests
     libconsole/tests
     libcoreio/tests
     libscreen/tests

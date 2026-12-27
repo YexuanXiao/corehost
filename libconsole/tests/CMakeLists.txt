@@ -6,6 +6,13 @@ target_compile_definitions(test_consoleapi PRIVATE COREPTY_TESTING)
 add_test(NAME ConsoleAPI.Reference COMMAND test_consoleapi)
 set_tests_properties(ConsoleAPI.Reference PROPERTIES LABELS "consoleapi" TIMEOUT 30)
 
+add_executable(test_console_payloads
+    test_console_payloads.cpp
+)
+target_link_libraries(test_console_payloads PRIVATE libconsole)
+add_test(NAME ConsoleAPI.Payloads COMMAND test_console_payloads)
+set_tests_properties(ConsoleAPI.Payloads PROPERTIES LABELS "consoleapi" TIMEOUT 30)
+
 add_executable(test_consoleinput
     test_consoleinput.cpp
 )

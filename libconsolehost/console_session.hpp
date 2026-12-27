@@ -19,7 +19,14 @@
 #include "console_server_frame_pump.hpp"
 #include "console_server_ingress.hpp"
 
-namespace corehost::conpty
+#include "win32/srwlock.hpp"
+
+#include <cassert>
+#include <mutex>
+#include <utility>
+#include <vector>
+
+namespace corehost::consolehost
 {
 
 template <typename Transport, typename Connection, typename Receiver, typename Surface>
@@ -29,9 +36,9 @@ class console_session
     console_session(Transport &transport, Connection connection, win32::handle_view server,
                     console::console_context &context, consoleapi::console_api<Surface> &api,
                     coreio::process_registry &processes, coreio::condrv_objects &objects, Receiver &receiver)
-        : kernel_ingress_{context, api}, connection_{std::move(connection), processes, objects}, raw_{context},
-          server_ingress_{connection_, kernel_ingress_, raw_, server}, pump_{server_ingress_},
-          server_{transport, receiver}
+        : api_{api}, kernel_ingress_{context, api}, connection_{std::move(connection), processes, objects},
+          raw_{context}, server_ingress_{connection_, kernel_ingress_, raw_, server},
+          pump_{server_ingress_, frame_completion_sink{server, &submit_frame_completion}}, server_{transport, receiver}
     {
     }
 
@@ -43,6 +50,17 @@ class console_session
         server_.start();
     }
 
+    void request_stop() noexcept
+    {
+        server_.request_stop();
+    }
+
+    // Stop and join the ConDrv source. This is the CoreHost equivalent of
+    // conhost's console-IO-thread shutdown: pending requests are not drained
+    // here. Normally they are completed by process/handle/input termination
+    // events while the connection is alive; at hard server shutdown conhost's
+    // IO thread exits without completing the remaining waiters, and the
+    // transport disconnect is the observable termination.
     void stop_and_join() noexcept
     {
         server_.stop_and_join();
@@ -54,9 +72,35 @@ class console_session
     }
 
     // 调用方必须已持有控制台锁。
-    void handle_frame(coreio::io_msg &message, win32::handle_view completion)
+    [[nodiscard]] coreio::request_state handle_frame(coreio::io_msg &message)
     {
-        pump_.handle(message, completion);
+        return pump_.handle(message);
+    }
+
+    // 显式控制台事务收尾：调用方按普通方式持有 std::unique_lock。本函数在
+    // 锁内收集控制位和读终止，应用读终止；有控制事件时短暂解锁交付，再重新
+    // 加锁。不使用 lock guard 对象、回调或函数指针。
+    template <typename ControlRoute>
+    void finish_control_events(std::unique_lock<win32::srwlock> &console_lock, ControlRoute &route)
+    {
+        assert(console_lock.owns_lock());
+        auto events = api_.collect_ctrl_events();
+        const auto termination = api_.take_input_termination();
+        if (termination != consoleapi::read_termination::none)
+        {
+            terminate_input(termination);
+        }
+        if (events.empty())
+        {
+            return;
+        }
+        console_lock.unlock();
+        for (const auto &[event, process] : events)
+        {
+            route.deliver(process, event);
+        }
+        console_lock.lock();
+        assert(console_lock.owns_lock());
     }
 
     void complete_pending()
@@ -64,9 +108,9 @@ class console_session
         pump_.complete_pending();
     }
 
-    void cancel_pending_api()
+    void terminate_input(consoleapi::read_termination reason)
     {
-        pump_.cancel_pending_api();
+        pump_.terminate_input(reason);
     }
 
     [[nodiscard]] console_connection_ingress<Connection> &connection() noexcept
@@ -85,6 +129,7 @@ class console_session
     }
 
   private:
+    consoleapi::console_api<Surface> &api_;
     console::console_kernel_ingress<Surface> kernel_ingress_;
     console_connection_ingress<Connection> connection_;
     console_raw_ingress raw_;
@@ -96,4 +141,4 @@ class console_session
 template <typename Transport, typename Connection, typename Receiver>
 using host_console_session = console_session<Transport, Connection, Receiver, console::host_console_surface>;
 
-} // namespace corehost::conpty
+} // namespace corehost::consolehost

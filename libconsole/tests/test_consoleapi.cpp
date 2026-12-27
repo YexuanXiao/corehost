@@ -1,7 +1,9 @@
 #include "console_api.hpp"
 #include "win32/event.hpp"
 
+#include <array>
 #include <cstdio>
+#include <cstring>
 #include <utility>
 #include <vector>
 #include <cstdlib>
@@ -284,8 +286,8 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
 
     corehost::coreio::io_msg read_message{};
     read_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLEOUTPUT_MSG);
-    read_message.descriptor.OutputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLEOUTPUT_MSG) +
-                                         sizeof(corehost::interop::win32::char_info);
+    read_message.descriptor.OutputSize =
+        sizeof(CONSOLE_READCONSOLEOUTPUT_MSG) + sizeof(corehost::interop::win32::char_info);
     auto *read_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(read_message.body);
     read_header->ApiNumber = ConsolepReadConsoleOutput;
     auto *read_request =
@@ -321,9 +323,30 @@ static int run_console_api_output_tests(console_api_fixture &fixture)
     fill_request->Length = 3;
     api.handle(fill_message);
     if (buffer.at(1, 1).primary() != u'F' || buffer.at(3, 1).primary() != u'F' ||
-        fill_message.complete.IoStatus.Information != 3)
+        fill_message.complete.IoStatus.Information != 3 || fill_request->Length != 3 ||
+        fill_message.complete.Write.Size != sizeof(CONSOLE_FILLCONSOLEOUTPUT_MSG))
     {
         std::fprintf(stderr, "fill console output failed\n");
+        return EXIT_FAILURE;
+    }
+
+    corehost::coreio::io_msg partial_fill_message{};
+    partial_fill_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_FILLCONSOLEOUTPUT_MSG);
+    partial_fill_message.descriptor.OutputSize = sizeof(partial_fill_message.body);
+    auto *partial_fill_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(partial_fill_message.body);
+    partial_fill_header->ApiNumber = ConsolepFillConsoleOutput;
+    auto *partial_fill_request =
+        reinterpret_cast<CONSOLE_FILLCONSOLEOUTPUT_MSG *>(partial_fill_message.body + sizeof(CONSOLE_MSG_HEADER));
+    partial_fill_request->WriteCoord = COORD{7, 1};
+    partial_fill_request->ElementType = CONSOLE_REAL_UNICODE;
+    partial_fill_request->Element = u'G';
+    partial_fill_request->Length = 3;
+    api.handle(partial_fill_message);
+    if (buffer.at(7, 1).primary() != u'G' || partial_fill_request->Length != 1 ||
+        partial_fill_message.complete.IoStatus.Information != 1 ||
+        partial_fill_message.complete.Write.Size != sizeof(CONSOLE_FILLCONSOLEOUTPUT_MSG))
+    {
+        std::fprintf(stderr, "partial fill console output failed\n");
         return EXIT_FAILURE;
     }
 
@@ -624,18 +647,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     auto *lang_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(lang_message.body);
     lang_header->ApiNumber = ConsolepGetLangId;
     api.handle(lang_message);
-    const auto *lang_info =
-        reinterpret_cast<const CONSOLE_LANGID_MSG *>(lang_message.body + sizeof(CONSOLE_MSG_HEADER));
-    const auto acp = ::GetACP();
-    if (acp == 932 || acp == 936 || acp == 949 || acp == 950)
-    {
-        if (lang_info->LangId == 0)
-        {
-            std::fprintf(stderr, "get language id data failed\n");
-            return EXIT_FAILURE;
-        }
-    }
-    else if (lang_message.complete.IoStatus.Status != corehost::coreio::error::status_not_supported)
+    if (lang_message.complete.IoStatus.Status != corehost::coreio::error::status_not_supported)
     {
         std::fprintf(stderr, "get language id should be unsupported\n");
         return EXIT_FAILURE;
@@ -841,7 +853,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
-    fixture.api_objects.output_object = 1;
+    static constexpr std::uintptr_t output_object = 1;
+    fixture.api_objects.output_objects = std::span<const std::uintptr_t>{&output_object, 1};
     corehost::coreio::io_msg set_mode_message{};
     set_mode_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_MODE_MSG);
     set_mode_message.descriptor.OutputSize = sizeof(set_mode_message.body);
@@ -1033,7 +1046,9 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     }
 
     corehost::coreio::condrv_objects active_objects;
-    active_objects.alternate_object = 0x77;
+    std::vector<std::uintptr_t> active_ids{0x77};
+    active_objects.output_objects = active_ids;
+    active_objects.alternate_objects = active_ids;
     corehost::consoleapi::host_console_api active_api{
         buffer,      state,          test_input,   active_objects,
         test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
@@ -1431,7 +1446,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
     corehost::coreio::io_msg get_alias_message{};
     get_alias_message.descriptor.InputSize =
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETALIAS_MSG) + sizeof(alias_source) + sizeof(alias_exe);
-    get_alias_message.descriptor.OutputSize = sizeof(get_alias_message.body);
+    get_alias_message.descriptor.OutputSize = sizeof(CONSOLE_GETALIAS_MSG) + 2 * sizeof(char16_t);
     auto *get_alias_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(get_alias_message.body);
     get_alias_header->ApiNumber = ConsolepGetAlias;
     auto *get_alias_request =
@@ -1581,6 +1596,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
 
     corehost::coreio::condrv_objects mode_objects;
     mode_objects.input_object = 0x55;
+    std::vector<std::uintptr_t> mode_input_ids{0x55};
+    mode_objects.input_objects = mode_input_ids;
     corehost::consoleapi::host_console_api mode_api{
         buffer,      state,          test_input,   mode_objects,
         test_window, test_processes, test_payload, corehost::console::host_console_surface{}};
@@ -1644,13 +1661,13 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         const auto saved_input_mode = state.input_mode;
         const auto saved_input_private_mode = state.input_private_mode;
         const auto saved_auto_wrap = state.private_mode_enabled(corehost::console::private_mode::auto_wrap);
-        const auto saved_output_object = mode_objects.output_object;
-        const auto saved_alternate_object = mode_objects.alternate_object;
+        std::vector<std::uintptr_t> tracked_output_ids{0x66, 0x77};
+        std::vector<std::uintptr_t> tracked_alternate_ids{0x77};
         const auto saved_alternate_changed = state.output.alternate_changed;
         const auto saved_cursor_visible = state.cursor().visible;
         const auto saved_cursor_size = state.cursor().size;
         const auto saved_buffer_alternate = buffer.alternate_active();
-        mode_objects.output_object = 0x66;
+        mode_objects.output_objects = tracked_output_ids;
 
         api_surface_record record;
         corehost::consoleapi::console_api<recording_surface> tracked_api{
@@ -1698,6 +1715,16 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
             return EXIT_FAILURE;
         }
 
+        // 第二个 output handle 必须同样被识别为 output，而不是 input。
+        set_mode_message.descriptor.Object = 0x77;
+        set_mode_request->Mode = 0;
+        tracked_api.handle(set_mode_message);
+        if (set_mode_message.complete.IoStatus.Status != 0)
+        {
+            std::fprintf(stderr, "second output handle was not accepted\n");
+            return EXIT_FAILURE;
+        }
+
         corehost::coreio::io_msg cursor_info_message{};
         cursor_info_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_SETCURSORINFO_MSG);
         cursor_info_message.descriptor.OutputSize = sizeof(cursor_info_message.body);
@@ -1715,7 +1742,7 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
             return EXIT_FAILURE;
         }
 
-        mode_objects.alternate_object = 0x77;
+        mode_objects.alternate_objects = tracked_alternate_ids;
         corehost::coreio::io_msg active_message{};
         active_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER);
         active_message.descriptor.OutputSize = sizeof(active_message.body);
@@ -1744,8 +1771,8 @@ static int run_console_api_display_tests(console_api_fixture &fixture)
         state.cursor().visible = saved_cursor_visible;
         state.cursor().size = saved_cursor_size;
         state.output.alternate_changed = saved_alternate_changed;
-        mode_objects.output_object = saved_output_object;
-        mode_objects.alternate_object = saved_alternate_object;
+        mode_objects.output_objects = {};
+        mode_objects.alternate_objects = {};
     }
 
     win32::event initial_queue_event{win32::create_tag, true, false};
@@ -1976,10 +2003,67 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     }
     pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
     pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
-    pending_api.resume_read(pending_message);
+    pending_api.read_console(pending_message, false);
     if (pending_request->NumBytes != 3 * sizeof(char16_t))
     {
         std::fprintf(stderr, "read console resume failed\n");
+        return EXIT_FAILURE;
+    }
+
+    // 一个进程的 cooked read 挂起时，另一个进程的 read 必须等待，不能复用或
+    // 清掉前一个请求的行编辑状态。
+    pending_state.input_mode = corehost::interop::win32::enable_line_input;
+    corehost::coreio::io_msg cooked_a{};
+    cooked_a.descriptor.Process = 42;
+    cooked_a.descriptor.Identifier = LUID{1, 0};
+    cooked_a.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
+    cooked_a.descriptor.OutputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 3 * sizeof(char16_t);
+    auto *cooked_a_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(cooked_a.body);
+    cooked_a_header->ApiNumber = ConsolepReadConsole;
+    auto *cooked_a_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cooked_a.body + sizeof(CONSOLE_MSG_HEADER));
+    cooked_a_request->Unicode = TRUE;
+    pending_api.handle(cooked_a);
+    pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
+    pending_api.handle(cooked_a);
+    if (!pending_api.has_pending_read())
+    {
+        std::fprintf(stderr, "first cooked read did not suspend\n");
+        return EXIT_FAILURE;
+    }
+
+    corehost::coreio::io_msg cooked_b{};
+    cooked_b.descriptor.Process = 43;
+    cooked_b.descriptor.Identifier = LUID{2, 0};
+    cooked_b.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
+    cooked_b.descriptor.OutputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 3 * sizeof(char16_t);
+    auto *cooked_b_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(cooked_b.body);
+    cooked_b_header->ApiNumber = ConsolepReadConsole;
+    auto *cooked_b_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cooked_b.body + sizeof(CONSOLE_MSG_HEADER));
+    cooked_b_request->Unicode = TRUE;
+    pending_api.handle(cooked_b);
+    if (!pending_api.has_pending_read())
+    {
+        std::fprintf(stderr, "second cooked read did not defer\n");
+        return EXIT_FAILURE;
+    }
+    pending_api.terminate_read(cooked_b, corehost::consoleapi::pending_read_kind::console_read,
+                               corehost::coreio::error::status_alerted);
+    if (cooked_b.complete.IoStatus.Status != corehost::coreio::error::status_alerted || cooked_b_request->NumBytes != 0)
+    {
+        std::fprintf(stderr, "deferred cooked read termination failed\n");
+        return EXIT_FAILURE;
+    }
+
+    pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
+    pending_api.handle(cooked_a);
+    const auto *cooked_a_output = reinterpret_cast<const char16_t *>(cooked_a.body + sizeof(CONSOLE_MSG_HEADER) +
+                                                                     sizeof(CONSOLE_READCONSOLE_MSG));
+    if (pending_api.has_pending_read() || cooked_a_request->NumBytes != 3 * sizeof(char16_t) ||
+        cooked_a_output[0] != u'A' || cooked_a_output[1] != u'\r' || cooked_a_output[2] != u'\n')
+    {
+        std::fprintf(stderr, "cooked read editor was lost after another process terminated\n");
         return EXIT_FAILURE;
     }
 
@@ -2031,9 +2115,9 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     auto *flush_request_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(flush_request.body);
     flush_request_header->ApiNumber = ConsolepFlushInputBuffer;
     flush_api.handle(flush_request);
-    if (!flush_api.take_cancel_pending())
+    if (flush_request.complete.IoStatus.Status != 0)
     {
-        std::fprintf(stderr, "flush did not cancel pending read\n");
+        std::fprintf(stderr, "flush failed\n");
         return EXIT_FAILURE;
     }
 
@@ -2055,14 +2139,13 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_GETCONSOLEINPUT_MSG *>(input_wait_message.body + sizeof(CONSOLE_MSG_HEADER));
     input_wait_request->Flags = 0;
     input_wait_api.handle(input_wait_message);
-    if (input_wait_api.take_pending_read_kind() !=
-        corehost::consoleapi::host_console_api::pending_read_kind::console_input)
+    if (input_wait_api.pending_kind() != corehost::consoleapi::pending_read_kind::console_input)
     {
         std::fprintf(stderr, "GetConsoleInput did not suspend\n");
         return EXIT_FAILURE;
     }
     input_wait_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
-    input_wait_api.resume_console_input(input_wait_message);
+    input_wait_api.read_console_input(input_wait_message, false);
     if (input_wait_request->NumRecords != 1)
     {
         std::fprintf(stderr, "GetConsoleInput resume failed\n");
@@ -2197,13 +2280,13 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(partial_message.body + sizeof(CONSOLE_MSG_HEADER));
     partial_request->Unicode = TRUE;
     partial_api.handle(partial_message);
-    if (partial_api.take_pending_read_kind() != corehost::consoleapi::host_console_api::pending_read_kind::console_read)
+    if (partial_api.pending_kind() != corehost::consoleapi::pending_read_kind::console_read)
     {
         std::fprintf(stderr, "partial line did not suspend\n");
         return EXIT_FAILURE;
     }
     partial_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
-    partial_api.resume_read(partial_message);
+    partial_api.read_console(partial_message, false);
     if (partial_request->NumBytes != 3 * sizeof(char16_t))
     {
         std::fprintf(stderr, "partial line resume failed\n");
@@ -2334,8 +2417,11 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     ctrl_processes.add(42, 7);
     corehost::screen::screen_buffer ctrl_buffer{corehost::interop::cell_extent{4, 2}};
     corehost::console::console_state ctrl_state{4, 2};
+    win32::event ctrl_input_event{win32::create_tag, true, false};
+    corehost::consoleinput::input_state ctrl_input_state;
+    corehost::consoleinput::input_channel ctrl_input{ctrl_input_state, ctrl_input_event.view()};
     corehost::consoleapi::host_console_api ctrl_api{
-        ctrl_buffer, ctrl_state,     test_input,   test_objects,
+        ctrl_buffer, ctrl_state,     ctrl_input,   test_objects,
         test_window, ctrl_processes, test_payload, corehost::console::host_console_surface{}};
     corehost::coreio::io_msg ctrl_group_message{};
     ctrl_group_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_CTRLEVENT_MSG);
@@ -2346,36 +2432,75 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     ctrl_group_request->CtrlEvent = CTRL_C_EVENT;
     ctrl_group_request->ProcessGroupId = 7;
     ctrl_api.handle(ctrl_group_message);
-    std::vector<std::pair<DWORD, DWORD>> ctrl_events;
-    ctrl_api.take_ctrl_events(ctrl_events);
+    const auto ctrl_events = ctrl_api.collect_ctrl_events();
     if (ctrl_events.size() != 1 || ctrl_events[0].first != CTRL_C_EVENT || ctrl_events[0].second != 42)
     {
         std::fprintf(stderr, "ctrl target failed\n");
         return EXIT_FAILURE;
     }
 
-    win32::event ctrl_c_queue_event{win32::create_tag, true, false};
-    corehost::consoleinput::input_state ctrl_c_queue_state;
-    corehost::consoleinput::input_channel ctrl_c_queue{ctrl_c_queue_state, ctrl_c_queue_event.view()};
-    ctrl_c_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\x03'}});
-    corehost::screen::screen_buffer ctrl_c_buffer{corehost::interop::cell_extent{8, 2}};
-    corehost::console::console_state ctrl_c_state{8, 2};
-    corehost::consoleapi::host_console_api ctrl_c_api{
-        ctrl_c_buffer, ctrl_c_state,   ctrl_c_queue, test_objects,
-        test_window,   test_processes, test_payload, corehost::console::host_console_surface{}};
-    corehost::coreio::io_msg ctrl_c_message{};
-    ctrl_c_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
-    ctrl_c_message.descriptor.OutputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 8;
-    auto *ctrl_c_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(ctrl_c_message.body);
-    ctrl_c_header->ApiNumber = ConsolepReadConsole;
-    auto *ctrl_c_request =
-        reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(ctrl_c_message.body + sizeof(CONSOLE_MSG_HEADER));
-    ctrl_c_request->Unicode = TRUE;
-    ctrl_c_api.handle(ctrl_c_message);
-    if (ctrl_c_message.complete.IoStatus.Status != corehost::coreio::error::status_alerted ||
-        ctrl_c_request->NumBytes != 0)
+    corehost::consoleinput::key_event ctrl_c_key{};
+    ctrl_c_key.key = static_cast<corehost::consoleinput::virtual_key>('C');
+    ctrl_c_key.control_state = 0x0008; // LEFT_CTRL_PRESSED
+    ctrl_c_key.key_down = true;
+    if (!ctrl_api.handle_control_key(ctrl_c_key))
     {
-        std::fprintf(stderr, "ctrl+c read alert failed\n");
+        std::fprintf(stderr, "ctrl+c key was not consumed\n");
+        return EXIT_FAILURE;
+    }
+    const auto ctrl_termination = ctrl_api.take_input_termination();
+    if (ctrl_termination != corehost::consoleapi::read_termination::ctrl_c)
+    {
+        std::fprintf(stderr, "ctrl+c read termination was not recorded\n");
+        return EXIT_FAILURE;
+    }
+    const auto input_ctrl_events = ctrl_api.collect_ctrl_events();
+    if (input_ctrl_events.size() != 1 || input_ctrl_events[0].first != CTRL_C_EVENT ||
+        input_ctrl_events[0].second != 42)
+    {
+        std::fprintf(stderr, "input ctrl target failed\n");
+        return EXIT_FAILURE;
+    }
+
+    // 同一事务内同时记录 Ctrl+C 和 Ctrl+Break 时，两个事件都必须交付。
+    if (!ctrl_api.handle_control_key(ctrl_c_key))
+    {
+        std::fprintf(stderr, "second ctrl+c key was not consumed\n");
+        return EXIT_FAILURE;
+    }
+    corehost::consoleinput::key_event ctrl_break_key{};
+    ctrl_break_key.key = static_cast<corehost::consoleinput::virtual_key>(VK_CANCEL);
+    ctrl_break_key.control_state = 0x0008;
+    ctrl_break_key.key_down = true;
+    if (!ctrl_api.handle_control_key(ctrl_break_key))
+    {
+        std::fprintf(stderr, "ctrl+break key was not consumed\n");
+        return EXIT_FAILURE;
+    }
+    const auto combined_events = ctrl_api.collect_ctrl_events();
+    if (combined_events.size() != 2 || combined_events[0].first != CTRL_C_EVENT || combined_events[0].second != 42 ||
+        combined_events[1].first != CTRL_BREAK_EVENT || combined_events[1].second != 42)
+    {
+        std::fprintf(stderr, "combined ctrl flags must deliver both events\n");
+        return EXIT_FAILURE;
+    }
+    if (!ctrl_api.collect_ctrl_events().empty())
+    {
+        std::fprintf(stderr, "combined ctrl flags must be consumed\n");
+        return EXIT_FAILURE;
+    }
+
+    // 首个客户端尚未连接时产生的控制事件没有目标，不能在以后连接的新进程上重放。
+    ctrl_processes.clear();
+    if (!ctrl_api.handle_control_key(ctrl_c_key) || !ctrl_api.collect_ctrl_events().empty())
+    {
+        std::fprintf(stderr, "targetless ctrl event was not consumed\n");
+        return EXIT_FAILURE;
+    }
+    ctrl_processes.add(42, 7);
+    if (!ctrl_api.collect_ctrl_events().empty())
+    {
+        std::fprintf(stderr, "targetless ctrl event was replayed to a later process\n");
         return EXIT_FAILURE;
     }
 

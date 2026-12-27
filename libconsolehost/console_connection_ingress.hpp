@@ -7,7 +7,7 @@
 
 #include <concepts>
 
-namespace corehost::conpty
+namespace corehost::consolehost
 {
 
 // Connection/object part of the ConDrv server API. It owns the io_state that
@@ -19,14 +19,14 @@ class console_connection_ingress
 {
   public:
     console_connection_ingress(win32::handle_view server, coreio::process_registry &processes,
-                               coreio::condrv_objects &objects) noexcept
+                               coreio::condrv_objects &objects)
         requires(std::same_as<Connection, coreio::server_connection>)
         : objects_{objects}, state_{Connection{server}, processes}
     {
     }
 
     explicit console_connection_ingress(Connection connection, coreio::process_registry &processes,
-                                        coreio::condrv_objects &objects) noexcept
+                                        coreio::condrv_objects &objects)
         : objects_{objects}, state_{std::move(connection), processes}
     {
         // fixed connection 构造时句柄已经可用，立即发布；server connection 此时
@@ -74,6 +74,7 @@ class console_connection_ingress
             return true;
         case CONSOLE_IO_DISCONNECT:
             state_.handle_disconnect(message);
+            update_api();
             return true;
         default:
             return false;
@@ -86,27 +87,25 @@ class console_connection_ingress
     }
 
   private:
-    void update_api() noexcept
+    void update_api()
     {
-        // ConDrv 的输入/输出对象在连接与对象创建/关闭时变化，五者总是一起变；
-        // 这些事件本来就少，无条件整体写入，不做逐字段比较。
+        // ConDrv 的输入/输出对象在连接与对象创建/关闭时变化，这些事件本来就少，
+        // 无条件整体写入，不做逐字段比较。
         const auto input_object = state_.input_id();
         const auto input_handle = reinterpret_cast<std::uintptr_t>(state_.input().get());
-        const auto output_object = state_.output_id();
         const auto output_handle = reinterpret_cast<std::uintptr_t>(state_.output().get());
-        const auto alternate_object = state_.alternate_output_id();
         objects_.input_object = input_object;
-        objects_.input_handle = input_handle;
-        objects_.output_object = output_object;
-        objects_.output_handle = output_handle;
-        objects_.alternate_object = alternate_object;
-        LOG2("console objects in=%llu/%p out=%llu/%p alt=%llu", static_cast<unsigned long long>(input_object),
-             reinterpret_cast<void *>(input_handle), static_cast<unsigned long long>(output_object),
-             reinterpret_cast<void *>(output_handle), static_cast<unsigned long long>(alternate_object));
+        objects_.input_objects = std::span<const std::uintptr_t>{state_.input_ids()};
+        objects_.output_objects = std::span<const std::uintptr_t>{state_.output_ids()};
+        objects_.alternate_objects = std::span<const std::uintptr_t>{state_.alternate_output_ids()};
+        LOG2("console objects in=%llu/%p out=%p inputs=%zu outputs=%zu alternates=%zu",
+             static_cast<unsigned long long>(input_object), reinterpret_cast<void *>(input_handle),
+             reinterpret_cast<void *>(output_handle), objects_.input_objects.size(), objects_.output_objects.size(),
+             objects_.alternate_objects.size());
     }
 
     coreio::condrv_objects &objects_;
     coreio::io_state<Connection> state_;
 };
 
-} // namespace corehost::conpty
+} // namespace corehost::consolehost

@@ -12,6 +12,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace corehost::coreio
 {
@@ -49,6 +51,20 @@ inline ULONG console_ctrl_flags(DWORD event) noexcept
     packet[0] = static_cast<std::byte>(ConsoleEndTask);
     std::memcpy(packet.data() + 1, &data, sizeof(data));
     return packet;
+}
+
+// Writes one complete HostSignals control packet. Keep the framing and
+// completion check together for both the handoff sink and console_api's route.
+[[nodiscard]] inline bool write_end_task_packet(HANDLE signal, DWORD process, DWORD event) noexcept
+{
+    if (signal == nullptr)
+    {
+        return false;
+    }
+    const auto packet = make_end_task_packet(process, event);
+    DWORD written = 0;
+    return ::WriteFile(signal, packet.data(), static_cast<DWORD>(packet.size()), &written, nullptr) != FALSE &&
+           written == packet.size();
 }
 
 // Delivers a console control event to one client process through

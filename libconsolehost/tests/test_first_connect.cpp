@@ -4,6 +4,7 @@
 #include "console_connect.hpp"
 #include "console_connection_ingress.hpp"
 #include "testing/console_kernel.hpp"
+#include "win32/event.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -78,16 +79,21 @@ int main()
     corehost::coreio::process_registry processes;
     corehost::coreio::condrv_objects objects;
     corehost::coreio::window_endpoint window;
+    win32::handle server = condrv::create_server_handle();
+    win32::event server_event{win32::create_tag, true, false};
+    if (server.valid())
+    {
+        corehost::coreio::set_server_info(server.view(), server_event.view());
+    }
+    check(server.valid(), "real ConDrv server creation failed");
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 5}, processes, objects, window, payload, input_event.view()};
-    corehost::conpty::console_connection_ingress<corehost::coreio::fixed_connection> ingress{
-        corehost::coreio::fixed_connection{win32::handle_view{}, win32::handle_view{input_read},
-                                           win32::handle_view{output_write}},
-        kernel.processes(), objects};
+    corehost::consolehost::console_connection_ingress<corehost::coreio::server_connection> ingress{
+        server.view(), kernel.processes(), objects};
 
     auto connect = make_connect(60, 20, u"first-connect-title");
 
-    corehost::conpty::prepare_first_connect(ingress, connect, kernel.context());
+    corehost::consolehost::prepare_first_connect(ingress, connect, kernel.context());
 
     check(processes.contains(321), "client not registered");
     check(processes.contains_group(77), "process group not registered");

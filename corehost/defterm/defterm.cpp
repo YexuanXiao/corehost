@@ -94,7 +94,7 @@ enum class connect_decision : std::uint8_t
     win32::handle input;
     win32::handle output;
     coreio::accept_connection(server, message, input, output);
-    coreio::complete_io(server, message.complete);
+    coreio::complete_io(server, message.complete, coreio::completion_notification);
     return connect_decision::start_terminal;
 #endif
 }
@@ -131,7 +131,7 @@ void defterm_entry(std::uintptr_t condrv_handle)
         if (message.descriptor.Function != CONSOLE_IO_CONNECT)
         {
             coreio::prepare_completion(message);
-            coreio::complete_io(server.view(), message.complete);
+            coreio::complete_io(server.view(), message.complete, coreio::completion_notification);
             continue;
         }
 

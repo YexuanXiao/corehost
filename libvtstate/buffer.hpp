@@ -28,6 +28,11 @@ class byte_buffer
         bytes_.clear();
     }
 
+    void swap(byte_buffer &other) noexcept
+    {
+        bytes_.swap(other.bytes_);
+    }
+
     [[nodiscard]] bool empty() const noexcept
     {
         return bytes_.empty();

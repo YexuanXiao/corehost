@@ -1,10 +1,11 @@
 #pragma once
 
-#include "libcorepty/console_session.hpp"
+#include "libconsolehost/console_session.hpp"
 #include "libconsole/console_context.hpp"
 #include "libconsole/console_shared_state.hpp"
-#include "libcorepty/console_connect.hpp"
+#include "libconsolehost/console_connect.hpp"
 #include "libcoreio/input_payload.hpp"
+#include "libcoreio/console_ctrl.hpp"
 #include "defterm/null_carrier.hpp"
 
 #include "win32/event.hpp"
@@ -15,6 +16,8 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <utility>
+#include <vector>
 
 namespace corehost::defterm
 {
@@ -28,7 +31,7 @@ class defterm_app
     defterm_app(Transport &transport, coreio::process_registry &processes, win32::handle_view server,
                 coreio::io_msg *initial_connect, interop::cell_extent size, config::text_measurement text_measurement,
                 bool ambiguous_is_wide, win32::handle_view input_event)
-        : transport_{transport}, payload_{server}, objects_{}, window_endpoint_{},
+        : payload_{server}, objects_{}, window_endpoint_{},
           // DefTerm has no explicit initial size and inherits the same
           // viewport-sized buffer behavior as ConPTY.
           context_{
@@ -36,12 +39,12 @@ class defterm_app
               0},
           api_{context_.screen(), context_.state(), context_.input(), objects_,
                window_endpoint_,  processes,        payload_,         console::host_console_surface{}},
-          session_{transport_, coreio::server_connection{server}, server, context_, api_, processes, objects_, *this},
+          session_{transport, coreio::server_connection{server}, server, context_, api_, processes, objects_, *this},
           carrier_{server}, server_handle_{server}
     {
         if (initial_connect != nullptr)
         {
-            conpty::apply_connect_sequence(session_.connection(), *initial_connect, context_, server_handle_);
+            consolehost::apply_connect_sequence(session_.connection(), *initial_connect, context_, server_handle_);
         }
     }
 
@@ -70,7 +73,7 @@ class defterm_app
     void request_stop() noexcept
     {
         stop_event_.set();
-        transport_.request_stop();
+        session_.request_stop();
     }
 
     void run()
@@ -88,27 +91,29 @@ class defterm_app
     }
 
     // 由 ConDrv 读线程直接调用：持锁处理这一帧。defterm 不产生终端输出。
-    [[nodiscard]] bool handle(coreio::io_msg &message, win32::handle_view completion)
+    [[nodiscard]] coreio::request_state handle(coreio::io_msg &message)
     {
-        std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-        session_.handle_frame(message, completion);
-        if (!context_.input().empty())
+        coreio::request_state state{};
         {
-            session_.complete_pending();
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            state = session_.handle_frame(message);
+            if (!context_.input().empty())
+            {
+                session_.complete_pending();
+            }
+            carrier_.publish(context_.take_output());
+            session_.finish_control_events(console_lock, delivery_);
         }
-        carrier_.publish(context_.take_output());
-        return true;
+        return state;
     }
 
   private:
     void shutdown() noexcept
     {
-        transport_.request_stop();
         session_.stop_and_join();
         carrier_.stop_and_join();
     }
 
-    Transport &transport_;
     // 必须先于 context_/api_ 声明：它们持有它的引用，且它的析构要晚于它们。
     coreio::input_payload_reader payload_;
     coreio::condrv_objects objects_;
@@ -117,8 +122,9 @@ class defterm_app
     console::console_context context_;
     // API 服务由 app 装配（C1 第 2 步）。
     consoleapi::host_console_api api_;
-    conpty::host_console_session<Transport, coreio::server_connection, defterm_app> session_;
+    consolehost::host_console_session<Transport, coreio::server_connection, defterm_app> session_;
     null_carrier carrier_;
+    coreio::ctrl_delivery delivery_;
     win32::handle_view server_handle_;
     win32::event stop_event_{win32::create_tag, true, false};
 };

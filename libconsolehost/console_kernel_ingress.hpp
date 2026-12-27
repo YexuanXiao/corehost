@@ -15,6 +15,7 @@
 #include <span>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 
 namespace corehost::console
 {
@@ -71,22 +72,36 @@ class console_kernel_ingress
         flush_pending_text(original);
     }
 
-    // 返回 true 表示本次请求已同步完成；false 表示已挂起，等待 pending_api()。
+    // 返回 true 表示本次请求已同步完成；false 表示已挂起，等待后续输入通知。
     [[nodiscard]] bool handle_api(coreio::io_msg &message)
     {
         api_.handle(message);
         return !api_.has_pending_read();
     }
 
-    [[nodiscard]] bool pending_api() const noexcept
+    [[nodiscard]] consoleapi::pending_read_kind pending_kind() const noexcept
     {
-        return api_.has_pending_read();
+        return api_.pending_kind();
     }
 
-    [[nodiscard]] bool cancel_api(coreio::io_msg &message) noexcept
+    void flush_input(coreio::io_msg &message) noexcept
     {
-        api_.cancel_cooked_read(message);
-        return !api_.has_pending_read();
+        api_.flush_input_buffer(message);
+    }
+
+    void terminate_api(coreio::io_msg &message, consoleapi::pending_read_kind kind, LONG status) noexcept
+    {
+        api_.terminate_read(message, kind, status);
+    }
+
+    [[nodiscard]] bool close_input_handle(std::uintptr_t object) noexcept
+    {
+        return api_.close_input_handle(object);
+    }
+
+    void close_process(std::uintptr_t process) noexcept
+    {
+        api_.close_process(process);
     }
 
     std::size_t write_raw(std::span<const char> bytes)
@@ -113,11 +128,11 @@ class console_kernel_ingress
         return units;
     }
 
-    void apply_resize(std::uint16_t width, std::uint16_t height)
+    bool apply_resize(std::uint16_t width, std::uint16_t height)
     {
         if (width == 0 || height == 0)
         {
-            return;
+            return false;
         }
 
         auto &screen = context_.screen();
@@ -125,12 +140,13 @@ class console_kernel_ingress
         state.resize(width, height);
         screen.resize(interop::cell_extent{width, height}, state.default_style);
         screen.set_viewport(interop::cell_rect{0, 0, interop::to_column_count(width), interop::to_row_count(height)});
+        return api_.queue_window_buffer_size_event();
     }
 
-    void clear()
+    void clear(bool keep_cursor_row = false)
     {
         // 清屏属于 kernel 自身能力（§10.3），这里只做转发，避免两份实现。
-        context_.clear_screen();
+        context_.clear_screen(keep_cursor_row);
     }
 
   private:
@@ -216,43 +232,16 @@ class console_kernel_ingress
 
         // Key messages are converted at most once per parse result.
         const auto key = consoleinput::key_from_message(result.id, result.message);
+        if (key.has_value() && api_.handle_control_key(*key))
+        {
+            return;
+        }
 
         if (result.id == vtparser::vt_message_id::key && result.message.payload.key.win32)
         {
             // key_from_message always builds a key for a Win32 payload, so the
             // optional is a precondition rather than a runtime case.
             assert(key.has_value());
-            // 按 Ctrl 且未按 Alt 时：Ctrl+C 在 ENABLE_PROCESSED_INPUT 下发 CTRL_C_EVENT，
-            // Ctrl+Break 发 CTRL_BREAK_EVENT，两者都只在下行时触发并连同上行一起丢弃；
-            // Ctrl+Esc 和 Alt+Esc 直接丢弃。
-            if ((key->control_state & 0x0008) != 0 && (key->control_state & 0x0002) == 0)
-            {
-                const auto vk = std::to_underlying(key->key);
-                if (vk == 'C' && state.processed_input())
-                {
-                    if (key->key_down)
-                    {
-                        api_.raise_ctrl_event(0); // CTRL_C_EVENT
-                    }
-                    return;
-                }
-                if (vk == 0x03) // VK_CANCEL, Ctrl+Break
-                {
-                    if (key->key_down)
-                    {
-                        api_.raise_ctrl_event(1); // CTRL_BREAK_EVENT
-                    }
-                    return;
-                }
-                if (vk == 0x1B) // VK_ESCAPE, Ctrl+Esc
-                {
-                    return;
-                }
-            }
-            if ((key->control_state & 0x0002) != 0 && std::to_underlying(key->key) == 0x1B)
-            {
-                return; // Alt+Esc
-            }
             if (state.virtual_terminal_input())
             {
                 // The outer terminal keeps sending Win32 input even after the
@@ -423,8 +412,14 @@ class console_kernel_ingress
         if (result.id == vtparser::vt_message_id::input_control)
         {
             const auto control = result.message.payload.control.character;
-            push_key(consoleinput::key_from_character(control, true));
-            push_key(consoleinput::key_from_character(control, false));
+            const auto down = consoleinput::key_from_character(control, true);
+            const auto up = consoleinput::key_from_character(control, false);
+            if (api_.handle_control_key(down))
+            {
+                return;
+            }
+            push_key(down);
+            push_key(up);
             return;
         }
 

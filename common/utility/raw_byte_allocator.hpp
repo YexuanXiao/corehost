@@ -33,6 +33,12 @@ struct raw_byte_allocator_impl
     {
     }
 
+    template <typename U, bool OtherEnforce>
+    [[nodiscard]] constexpr bool operator==(const raw_byte_allocator_impl<U, OtherEnforce> &) const noexcept
+    {
+        return true;
+    }
+
     [[nodiscard]] T *allocate(std::size_t count) noexcept
     {
         return static_cast<T *>(::operator new(count * sizeof(T)));

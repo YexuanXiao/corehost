@@ -10,6 +10,7 @@
 #include "libinterop/win32_types.hpp"
 #include "console_surface.hpp"
 #include "input.hpp"
+#include "key_input.hpp"
 #include "vt_output_processor.hpp"
 #include "line_editor.hpp"
 #include "libcoreio/input_payload.hpp"
@@ -17,6 +18,7 @@
 #include "libcoreio/condrv_objects.hpp"
 
 #include "libcoreio/condrv_io.hpp"
+#include "libcoreio/console_ctrl.hpp"
 #include "libcoreio/console_server_msg.hpp"
 #include "os/Console/conmsgl1.h"
 #include "os/Console/ntcon.h"
@@ -25,8 +27,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstring>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -164,16 +168,117 @@ static_assert(static_cast<std::uint32_t>(level3_api::set_current_font) ==
 // Native console-facing operations. This layer owns cursor advancement and
 // ABI projection, while libscreen owns cell storage. The compile-time Surface
 // isolates terminal-less and ConPTY output/query policy without virtual calls.
+enum class pending_read_kind : std::uint8_t
+{
+    none,
+    console_read,
+    console_read_unbuffered,
+    console_input,
+};
+
+enum class read_termination : std::uint8_t
+{
+    none,
+    ctrl_c,
+    ctrl_break,
+    handle_closing,
+    thread_dying,
+};
+
+// 一次控制台事务内尚未收尾的控制事件状态。字段由控制台锁保护，由
+// console_session::finish_control_events 统一取走并在锁外交付。目标进程
+// 缓冲区也属于这里，避免在 console_api 顶层散落控制事件字段。
+class pending_control_state
+{
+  public:
+    void raise_api_event(DWORD event, DWORD process_group) noexcept
+    {
+        flags_ |= coreio::console_ctrl_flags(event);
+        limiting_process_id_ = process_group;
+    }
+
+    void record_ctrl_c() noexcept
+    {
+        flags_ |= coreio::console_ctrl_c_flag;
+        // 保持既有优先级：同一事务内 Ctrl+Break 终止原因优先于 Ctrl+C。
+        if (termination_ != read_termination::ctrl_break)
+        {
+            termination_ = read_termination::ctrl_c;
+        }
+    }
+
+    void record_ctrl_break() noexcept
+    {
+        flags_ |= coreio::console_ctrl_break_flag;
+        termination_ = read_termination::ctrl_break;
+    }
+
+    std::vector<std::pair<DWORD, DWORD>> take_events(coreio::process_registry &processes)
+    {
+        const auto flags = std::exchange(flags_, 0);
+        const auto limiting_process = std::exchange(limiting_process_id_, 0);
+        if (flags == 0)
+        {
+            return {};
+        }
+        targets_.resize(processes.size());
+        const auto count = processes.copy_for_group(limiting_process, targets_);
+        if (count == 0)
+        {
+            return {};
+        }
+        const bool ctrl_c = (flags & coreio::console_ctrl_c_flag) != 0;
+        const bool ctrl_break = (flags & coreio::console_ctrl_break_flag) != 0;
+        if (!ctrl_c && !ctrl_break)
+        {
+            return {};
+        }
+        std::vector<std::pair<DWORD, DWORD>> events;
+        events.reserve(static_cast<std::size_t>(count) *
+                       (static_cast<std::size_t>(ctrl_c) + static_cast<std::size_t>(ctrl_break)));
+        const auto targets = std::span{targets_}.first(static_cast<std::size_t>(count));
+        for (const auto process : targets)
+        {
+            if (ctrl_c)
+            {
+                events.emplace_back(CTRL_C_EVENT, static_cast<DWORD>(process));
+            }
+            if (ctrl_break)
+            {
+                events.emplace_back(CTRL_BREAK_EVENT, static_cast<DWORD>(process));
+            }
+        }
+        return events;
+    }
+
+    [[nodiscard]] read_termination take_termination() noexcept
+    {
+        return std::exchange(termination_, read_termination::none);
+    }
+
+  private:
+    utility::raw_byte_vector<std::int32_t> targets_{};
+    std::uint32_t flags_{};
+    DWORD limiting_process_id_{};
+    read_termination termination_{read_termination::none};
+};
+
 template <typename Surface>
 class console_api
 {
-  public:
-    enum class pending_read_kind : std::uint8_t
+    // INPUT_READ_HANDLE_DATA equivalent: text left over from an alias
+    // expansion or a multiline read on one input handle. It must survive until
+    // the next ReadConsole on that handle consumes it.
+    struct pending_input_state
     {
-        none,
-        console_read,
-        console_input,
+        std::u16string input;
+        std::uintptr_t object{};
+        std::uintptr_t process{};
+        bool multiline{};
     };
+
+  public:
+    using pending_read_kind = corehost::consoleapi::pending_read_kind;
     console_api(screen::screen_buffer &buffer, console::console_state &state, consoleinput::input_channel &input,
                 coreio::condrv_objects &objects, coreio::window_endpoint &window, coreio::process_registry &processes,
                 coreio::input_payload_reader &payload, Surface surface) noexcept
@@ -224,6 +329,11 @@ class console_api
 
     void handle(coreio::io_msg &message) noexcept
     {
+        // dispatch_read_kind_ describes only the request currently being
+        // dispatched. The ConDrv reader keeps dispatching unrelated requests
+        // while earlier reads are suspended, so a stale value must never make
+        // a later control/query request look pending.
+        dispatch_read_kind_ = pending_read_kind::none;
         const auto [layer, api] = classify_message(message);
         switch (layer)
         {
@@ -236,9 +346,21 @@ class console_api
                 get_code_page(message);
                 break;
             case level1_api::get_mode:
+                if (message.descriptor.Object != 0 && !is_input_object(message.descriptor.Object) &&
+                    !is_output_object(message.descriptor.Object))
+                {
+                    coreio::prepare_completion(message, coreio::error::status_invalid_handle);
+                    break;
+                }
                 get_mode(message, !is_output_object(message.descriptor.Object));
                 break;
             case level1_api::set_mode:
+                if (message.descriptor.Object != 0 && !is_input_object(message.descriptor.Object) &&
+                    !is_output_object(message.descriptor.Object))
+                {
+                    coreio::prepare_completion(message, coreio::error::status_invalid_handle);
+                    break;
+                }
                 set_mode(message, !is_output_object(message.descriptor.Object));
                 break;
             case level1_api::get_number_of_input_events:
@@ -490,19 +612,20 @@ class console_api
         }
     }
 
-    void queue_window_buffer_size_event()
+    bool queue_window_buffer_size_event()
     {
         if (!state_.window_input())
         {
-            return;
+            return false;
         }
         const auto size = interop::cell_extent{buffer_.width(), buffer_.height()};
         if (size == state_.last_window_size)
         {
-            return;
+            return false;
         }
         state_.last_window_size = size;
         input_.push(consoleinput::input_event{consoleinput::window_event{.size = size}});
+        return true;
     }
 
     void get_cursor_info(coreio::io_msg &message) noexcept
@@ -518,34 +641,86 @@ class console_api
         return;
     }
 
-    void resume_console_input(coreio::io_msg &message) noexcept
+    [[nodiscard]] static std::uint64_t request_identifier(const coreio::io_msg &message) noexcept
     {
-        read_console_input(message, false);
-    }
-
-    [[nodiscard]] pending_read_kind take_pending_read_kind() noexcept
-    {
-        return std::exchange(pending_read_kind_, pending_read_kind::none);
+        return std::bit_cast<std::uint64_t>(message.descriptor.Identifier);
     }
 
     [[nodiscard]] bool has_pending_read() const noexcept
     {
-        return pending_read_kind_ != pending_read_kind::none;
+        return dispatch_read_kind_ != pending_read_kind::none;
     }
 
-    void cancel_cooked_read(coreio::io_msg &message) noexcept
+    [[nodiscard]] pending_read_kind pending_kind() const noexcept
     {
-        auto *request = coreio::api_in<CONSOLE_READCONSOLE_MSG>(message);
-        request->NumBytes = 0;
-        request->ControlKeyState = 0;
-        coreio::prepare_completion<CONSOLE_READCONSOLE_MSG>(message, coreio::error::status_alerted);
-        pending_read_kind_ = pending_read_kind::none;
-        return;
+        return dispatch_read_kind_;
+    }
+
+    void terminate_read(coreio::io_msg &message, pending_read_kind kind, LONG status) noexcept
+    {
+        switch (kind)
+        {
+        case pending_read_kind::console_read:
+            if (cooked_active_ && cooked_process_ == static_cast<std::uintptr_t>(message.descriptor.Process) &&
+                cooked_request_ == request_identifier(message))
+            {
+                cooked_active_ = false;
+                cooked_editor_.reset();
+                cooked_process_ = 0;
+                cooked_request_ = 0;
+            }
+            [[fallthrough]];
+        case pending_read_kind::console_read_unbuffered: {
+            auto *request = coreio::try_api_in<CONSOLE_READCONSOLE_MSG>(message);
+            if (!request)
+            {
+                return;
+            }
+            request->NumBytes = 0;
+            request->ControlKeyState = 0;
+            coreio::prepare_completion<CONSOLE_READCONSOLE_MSG>(message, status, 0);
+            break;
+        }
+        case pending_read_kind::console_input: {
+            auto *request = coreio::try_api_in<CONSOLE_GETCONSOLEINPUT_MSG>(message);
+            if (!request)
+            {
+                return;
+            }
+            request->NumRecords = 0;
+            coreio::prepare_completion<CONSOLE_GETCONSOLEINPUT_MSG>(message, status, 0);
+            break;
+        }
+        case pending_read_kind::none:
+            return;
+        }
+        dispatch_read_kind_ = pending_read_kind::none;
     }
 
     // The active cooked line moves when the console buffer is reflowed. Keep
     // its echo origin on the same logical line; otherwise the next redraw puts
     // the prompt and cursor back on the old row.
+    [[nodiscard]] bool close_input_handle(std::uintptr_t object) noexcept
+    {
+        const bool is_input = object == 0 || objects_.input_object == object ||
+                              std::ranges::find(objects_.input_objects, object) != objects_.input_objects.end();
+        if (object == 0)
+        {
+            clear_pending_input();
+            return true;
+        }
+        const auto current = objects_.input_object == object;
+        std::erase_if(pending_inputs_, [&](const pending_input_state &state) {
+            return state.object == object || (state.object == 0 && current);
+        });
+        return is_input;
+    }
+
+    void close_process(std::uintptr_t process) noexcept
+    {
+        std::erase_if(pending_inputs_, [&](const pending_input_state &state) { return state.process == process; });
+    }
+
     void on_screen_resize() noexcept
     {
         if (!cooked_active_)
@@ -573,22 +748,26 @@ class console_api
             coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
             return;
         }
-        const auto local = coreio::api_out_capacity<CONSOLE_GETCONSOLEINPUT_MSG>();
         if (!coreio::has_out<CONSOLE_GETCONSOLEINPUT_MSG>(message))
         {
             request->NumRecords = 0;
             coreio::prepare_completion<CONSOLE_GETCONSOLEINPUT_MSG>(message, 0);
             return;
         }
-        const auto capacity = std::min<std::size_t>(coreio::extra_out<CONSOLE_GETCONSOLEINPUT_MSG>(message), local);
+        std::size_t capacity = 0;
+        auto *output =
+            reinterpret_cast<INPUT_RECORD *>(coreio::api_output<CONSOLE_GETCONSOLEINPUT_MSG>(message, capacity));
         const auto max_records = capacity / sizeof(INPUT_RECORD);
-        auto *output = reinterpret_cast<INPUT_RECORD *>(coreio::api_out<CONSOLE_GETCONSOLEINPUT_MSG>(message));
 
         std::size_t count = 0;
         auto &events = read_events_;
         const bool unicode = request->Unicode != FALSE;
         const auto output_code_page = state_.output_code_page;
-        const auto requested = std::min<std::size_t>(max_records, events.size());
+        const auto requested = std::min<std::size_t>(max_records, input_.record_count());
+        if (requested > events.size())
+        {
+            events.resize(requested);
+        }
         count = (request->Flags & CONSOLE_READ_NOREMOVE) != 0
                     ? input_.peek(std::span<consoleinput::input_event>{events.data(), requested})
                     : input_.read(std::span<consoleinput::input_event>{events.data(), requested});
@@ -643,19 +822,14 @@ class console_api
         }
         if (count == 0 && pending_allowed && (request->Flags & CONSOLE_READ_NOWAIT) == 0)
         {
-            pending_read_kind_ = pending_read_kind::console_input;
+            dispatch_read_kind_ = pending_read_kind::console_input;
             return;
         }
-        pending_read_kind_ = pending_read_kind::none;
+        dispatch_read_kind_ = pending_read_kind::none;
         request->NumRecords = static_cast<ULONG>(count);
         const auto data_bytes = static_cast<ULONG>(count * sizeof(INPUT_RECORD));
         coreio::prepare_completion<CONSOLE_GETCONSOLEINPUT_MSG>(message, 0, data_bytes);
         return;
-    }
-
-    void resume_read(coreio::io_msg &message) noexcept
-    {
-        read_console(message, false);
     }
 
     [[nodiscard]] bool input_handle_matches(const coreio::io_msg &message) const noexcept
@@ -664,20 +838,24 @@ class console_api
         {
             return true;
         }
-        if (message.descriptor.Object == objects_.input_object ||
-            (objects_.input_handle != 0 && message.descriptor.Object == objects_.input_handle))
+        for (const auto id : objects_.input_objects)
         {
-            return true;
+            if (id == message.descriptor.Object)
+            {
+                return true;
+            }
         }
-        // Unknown objects are treated as input handles, matching corehost.
-        return !is_output_object(message.descriptor.Object);
+        return false;
+    }
+
+    [[nodiscard]] bool is_input_object(std::uintptr_t object) const noexcept
+    {
+        return object != 0 && std::ranges::find(objects_.input_objects, object) != objects_.input_objects.end();
     }
 
     [[nodiscard]] bool is_output_object(std::uintptr_t object) const noexcept
     {
-        return (objects_.output_object != 0 && object == objects_.output_object) ||
-               (objects_.output_handle != 0 && object == objects_.output_handle) ||
-               (objects_.alternate_object != 0 && object == objects_.alternate_object);
+        return object != 0 && std::ranges::find(objects_.output_objects, object) != objects_.output_objects.end();
     }
     void read_console(coreio::io_msg &message, bool pending_allowed = true) noexcept
     {
@@ -686,17 +864,32 @@ class console_api
         {
             return;
         }
+        if (!input_handle_matches(message))
+        {
+            coreio::prepare_completion(message, coreio::error::status_invalid_handle);
+            return;
+        }
         state_.has_read_input = true;
-        const auto local = coreio::api_out_capacity<CONSOLE_READCONSOLE_MSG>();
         if (!coreio::has_out<CONSOLE_READCONSOLE_MSG>(message))
         {
             request->NumBytes = 0;
             coreio::prepare_completion<CONSOLE_READCONSOLE_MSG>(message, 0);
             return;
         }
-        const auto capacity = std::min<std::size_t>(coreio::extra_out<CONSOLE_READCONSOLE_MSG>(message), local);
-        auto *output = reinterpret_cast<char16_t *>(coreio::api_out<CONSOLE_READCONSOLE_MSG>(message));
+        std::size_t capacity = 0;
+        auto *output = reinterpret_cast<char16_t *>(coreio::api_output<CONSOLE_READCONSOLE_MSG>(message, capacity));
         const auto max_units = capacity / sizeof(char16_t);
+        if (cooked_active_ && (cooked_process_ != static_cast<std::uintptr_t>(message.descriptor.Process) ||
+                               cooked_request_ != request_identifier(message)))
+        {
+            dispatch_read_kind_ =
+                state_.line_input() ? pending_read_kind::console_read : pending_read_kind::console_read_unbuffered;
+            return;
+        }
+        if (consume_pending_input(message, request, output, max_units, capacity))
+        {
+            return;
+        }
         if (!state_.line_input())
         {
             read_console_unbuffered(message, pending_allowed, request, output, max_units);
@@ -741,15 +934,18 @@ class console_api
             state_.reset_history_browse();
         }
         bool line_complete = false;
+        bool alias_expanded = false;
+        std::u16string alias_pending;
+        bool alias_pending_multiline = false;
 
         auto &events = read_events_;
         const auto parsed = input_.read(std::span<consoleinput::input_event>{events.data(), events.size()});
         if (parsed == 0 && pending_allowed)
         {
-            pending_read_kind_ = pending_read_kind::console_read;
+            dispatch_read_kind_ = pending_read_kind::console_read;
             return;
         }
-        pending_read_kind_ = pending_read_kind::none;
+        dispatch_read_kind_ = pending_read_kind::none;
         std::size_t consumed_events = 0;
         for (std::size_t i = 0; i < parsed; ++i)
         {
@@ -824,15 +1020,6 @@ class console_api
 
             if (character < u' ')
             {
-                if (character == 3 && state_.processed_input())
-                {
-                    cooked_active_ = false;
-                    editor.reset();
-                    request->NumBytes = 0;
-                    request->ControlKeyState = 0;
-                    coreio::prepare_completion<CONSOLE_READCONSOLE_MSG>(message, coreio::error::status_alerted);
-                    return;
-                }
                 if (request->ProcessControlZ != FALSE && character == 26 && state_.processed_input())
                 {
                     line_complete = true;
@@ -870,7 +1057,21 @@ class console_api
                     }
                     auto &expanded = scratch1_;
                     expanded.assign(editor.text());
-                    expand_console_alias(expanded);
+                    alias_expanded = expand_console_alias(expanded);
+                    if (alias_expanded)
+                    {
+                        if (const auto line_end = expanded.find(u'\n'); line_end != std::u16string::npos)
+                        {
+                            alias_pending.assign(expanded, line_end + 1, std::u16string::npos);
+                            expanded.resize(line_end + 1);
+                            alias_pending_multiline = true;
+                        }
+                        if (expanded.size() > max_units)
+                        {
+                            alias_pending.insert(0, expanded.substr(max_units));
+                            expanded.resize(max_units);
+                        }
+                    }
                     editor.assign(expanded, expanded.size());
                     editor.truncate(max_units);
                     detail::refresh_cooked_echo(editor, output, max_units, units, cursor);
@@ -926,7 +1127,9 @@ class console_api
             cooked_origin_ = echo_origin;
             cooked_echo_length_ = echo_length;
             cooked_active_ = true;
-            pending_read_kind_ = pending_read_kind::console_read;
+            cooked_process_ = static_cast<std::uintptr_t>(message.descriptor.Process);
+            cooked_request_ = request_identifier(message);
+            dispatch_read_kind_ = pending_read_kind::console_read;
             if (echo)
             {
                 buffer_.set_cursor_position(static_cast<std::size_t>(echo_cursor.x),
@@ -934,12 +1137,32 @@ class console_api
             }
             return;
         }
-        if (units + 2 <= max_units)
+        const bool output_has_line_end = units != 0 && (output[units - 1] == u'\n' || output[units - 1] == u'\r');
+        const bool needs_crlf = !alias_expanded || !output_has_line_end;
+        const bool crlf_fits = needs_crlf && units + 2 <= max_units;
+        if (crlf_fits)
         {
             output[units++] = u'\r';
             output[units++] = u'\n';
         }
+        if (alias_expanded)
+        {
+            if (alias_pending.empty() && needs_crlf && !crlf_fits)
+            {
+                alias_pending.assign(u"\r\n");
+            }
+            if (!alias_pending.empty() && alias_pending.back() != u'\n')
+            {
+                alias_pending.append(u"\r\n");
+            }
+            if (!alias_pending.empty())
+            {
+                save_pending_input(alias_pending, alias_pending_multiline, message);
+            }
+        }
         cooked_active_ = false;
+        cooked_process_ = 0;
+        cooked_request_ = 0;
         editor.reset();
 
         if (echo)
@@ -982,6 +1205,8 @@ class console_api
     {
         // 行模式遗留的编辑会话不能带进无行模式。
         cooked_active_ = false;
+        cooked_process_ = 0;
+        cooked_request_ = 0;
         cooked_editor_.reset();
 
         if (max_units == 0)
@@ -996,10 +1221,10 @@ class console_api
         const auto parsed = input_.read(std::span<consoleinput::input_event>{events.data(), events.size()});
         if (parsed == 0 && pending_allowed)
         {
-            pending_read_kind_ = pending_read_kind::console_read;
+            dispatch_read_kind_ = pending_read_kind::console_read_unbuffered;
             return;
         }
-        pending_read_kind_ = pending_read_kind::none;
+        dispatch_read_kind_ = pending_read_kind::none;
 
         const bool echo = state_.echo_input();
         std::size_t units = 0;
@@ -1464,10 +1689,16 @@ class console_api
 
     void set_active_screen_buffer(coreio::io_msg &message) noexcept
     {
+        if (message.descriptor.Object != 0 && !is_output_object(message.descriptor.Object))
+        {
+            coreio::prepare_completion(message, coreio::error::status_invalid_handle);
+            return;
+        }
         // 当前只支持主 buffer 与 VT alternate screen 之间的切换，
         // 不支持 Win32 的独立 screen buffer；CreateConsoleScreenBuffer
         // 创建的 handle 不会走到这里产生真正的 buffer 切换。
-        const bool alternate = objects_.alternate_object != 0 && message.descriptor.Object == objects_.alternate_object;
+        const bool alternate = std::ranges::find(objects_.alternate_objects, message.descriptor.Object) !=
+                               objects_.alternate_objects.end();
         const bool was_alternate = buffer_.alternate_active();
         if (was_alternate == alternate)
         {
@@ -1481,36 +1712,68 @@ class console_api
 
     void flush_input_buffer(coreio::io_msg &message) noexcept
     {
+        if (!input_handle_matches(message))
+        {
+            coreio::prepare_completion(message, coreio::error::status_invalid_handle);
+            return;
+        }
         input_.clear();
-        cancel_pending_ = true;
         coreio::prepare_completion(message);
         return;
     }
 
-    // 输入侧识别到 Ctrl+C / Ctrl+Break 时调用：这两个键要转成控制台控制事件、
-    // 不写进输入缓冲，这里复用 generate_ctrl_event 的投递队列交给进程。
-    void raise_ctrl_event(DWORD event) noexcept
+    // 唯一的输入控制键入口。窗口和 ConPTY 解码出 key_event 后都调用它。
+    // 返回 true 表示按键已被控制台消费；未消费时由调用者继续 VT/普通文本编码。
+    [[nodiscard]] bool handle_control_key(const consoleinput::key_event &key) noexcept
     {
-        ctrl_targets_.resize(processes_.size());
-        const auto count = processes_.copy_for_group(0, ctrl_targets_);
-        for (std::size_t i = 0; i < count; ++i)
+        const bool control = console::key_control(key.control_state);
+        const bool alt = console::key_alt(key.control_state);
+        const auto vk = std::to_underlying(key.key);
+
+        if (!alt)
         {
-            ctrl_events_.push_back({event, static_cast<DWORD>(ctrl_targets_[i])});
+            if (((control && vk == 'C') || key.character == u'\x03') && state_.processed_input())
+            {
+                if (key.key_down)
+                {
+                    pending_control_.record_ctrl_c();
+                }
+                return true;
+            }
+            if (control && vk == VK_CANCEL)
+            {
+                if (key.key_down)
+                {
+                    input_.clear();
+                    pending_control_.record_ctrl_break();
+                }
+                return true;
+            }
+            if (control && vk == VK_ESCAPE)
+            {
+                return true;
+            }
         }
+        if (alt && vk == VK_ESCAPE)
+        {
+            return true;
+        }
+        return false;
     }
 
-    template <typename Output>
-    void take_ctrl_events(Output &output)
+    // 锁内调用：把控制位转换成目标进程快照。实现严格遵循原版顺序，
+    // 放在 pending_control_state::take_events。
+    [[nodiscard]] std::vector<std::pair<DWORD, DWORD>> collect_ctrl_events()
     {
-        output.append_range(ctrl_events_);
-        ctrl_events_.clear();
+        return pending_control_.take_events(processes_);
     }
 
-    [[nodiscard]] bool take_cancel_pending() noexcept
+    [[nodiscard]] read_termination take_input_termination() noexcept
     {
-        return std::exchange(cancel_pending_, false);
+        return pending_control_.take_termination();
     }
 
+  public:
     void get_process_list(coreio::io_msg &message) noexcept
     {
         auto *info = coreio::try_api_in<CONSOLE_GETCONSOLEPROCESSLIST_MSG>(message);
@@ -1518,13 +1781,17 @@ class console_api
         {
             return;
         }
-        const auto local = coreio::api_out_capacity<CONSOLE_GETCONSOLEPROCESSLIST_MSG>();
-        const auto capacity =
-            !coreio::has_out<CONSOLE_GETCONSOLEPROCESSLIST_MSG>(message)
-                ? 0
-                : std::min<std::size_t>(coreio::extra_out<CONSOLE_GETCONSOLEPROCESSLIST_MSG>(message), local) /
-                      sizeof(std::uint32_t);
-        auto *output = reinterpret_cast<std::uint32_t *>(coreio::api_out<CONSOLE_GETCONSOLEPROCESSLIST_MSG>(message));
+        std::size_t capacity_bytes = 0;
+        auto *output_bytes = coreio::api_output<CONSOLE_GETCONSOLEPROCESSLIST_MSG>(message, capacity_bytes);
+        auto *output = reinterpret_cast<std::uint32_t *>(output_bytes);
+        const auto capacity = capacity_bytes / sizeof(std::uint32_t);
+        const auto total = processes_.size();
+        if (capacity < total)
+        {
+            info->dwProcessCount = static_cast<ULONG>(total);
+            coreio::prepare_completion_payload<CONSOLE_GETCONSOLEPROCESSLIST_MSG>(message, 0, 0);
+            return;
+        }
         const auto count = processes_.copy_recent(std::span<std::uint32_t>{output, capacity});
         info->dwProcessCount = static_cast<ULONG>(count);
         coreio::prepare_completion_payload<CONSOLE_GETCONSOLEPROCESSLIST_MSG>(message, 0,
@@ -1569,26 +1836,19 @@ class console_api
     }
 
     template <typename String>
-    static void alias_exe_from_message_into(const coreio::io_msg &message, std::size_t descriptor_size, bool unicode,
-                                            String &exe)
+    static void alias_exe_from_payload_into(std::span<const std::byte> input, bool unicode, String &exe)
     {
         exe.clear();
-        const auto offset = sizeof(CONSOLE_MSG_HEADER) + descriptor_size;
-        if (offset >= message.descriptor.InputSize)
-        {
-            return;
-        }
-        const auto bytes = message.descriptor.InputSize - offset;
         if (unicode)
         {
-            const auto *chars = reinterpret_cast<const char16_t *>(message.body + offset);
-            exe.assign(chars, bytes / sizeof(char16_t));
+            const auto *chars = reinterpret_cast<const char16_t *>(input.data());
+            exe.assign(chars, input.size() / sizeof(char16_t));
         }
         else
         {
-            for (std::size_t i = 0; i < bytes; ++i)
+            for (const auto byte : input)
             {
-                exe.push_back(static_cast<unsigned char>(message.body[offset + i]));
+                exe.push_back(static_cast<unsigned char>(byte));
             }
         }
     }
@@ -1599,8 +1859,8 @@ class console_api
         {
             return;
         }
-        const auto unit = info->Unicode ? sizeof(char16_t) : sizeof(char);
-        alias_exe_from_message_into(message, sizeof(CONSOLE_GETALIASESLENGTH_MSG), info->Unicode != FALSE, scratch1_);
+        const auto input = read_input_payload<CONSOLE_GETALIASESLENGTH_MSG>(message);
+        alias_exe_from_payload_into(input, info->Unicode != FALSE, scratch1_);
         const auto &exe = scratch1_;
         std::size_t length = 0;
         for (const auto &alias : state_.aliases)
@@ -1664,10 +1924,10 @@ class console_api
         {
             return;
         }
-        auto *output = coreio::api_out<CONSOLE_GETALIASES_MSG>(message);
-        const auto capacity = coreio::extra_out<CONSOLE_GETALIASES_MSG>(message);
-        const auto unit = info->Unicode ? sizeof(char16_t) : sizeof(char);
-        alias_exe_from_message_into(message, sizeof(CONSOLE_GETALIASES_MSG), info->Unicode != FALSE, scratch1_);
+        std::size_t capacity = 0;
+        auto *output = coreio::api_output<CONSOLE_GETALIASES_MSG>(message, capacity);
+        const auto input = read_input_payload<CONSOLE_GETALIASES_MSG>(message);
+        alias_exe_from_payload_into(input, info->Unicode != FALSE, scratch1_);
         const auto &exe = scratch1_;
         std::size_t written = 0;
         for (const auto &alias : state_.aliases)
@@ -1681,7 +1941,10 @@ class console_api
                                                    console_text_length(alias.target, state_.input_code_page) + 2;
             if (written + bytes > capacity)
             {
-                break;
+                info->AliasesBufferLength = 0;
+                coreio::prepare_completion_payload<CONSOLE_GETALIASES_MSG>(message,
+                                                                           coreio::error::status_buffer_too_small, 0);
+                return;
             }
             append_alias_value(reinterpret_cast<char *>(output), written, capacity, alias.source,
                                info->Unicode != FALSE);
@@ -1708,8 +1971,8 @@ class console_api
         {
             return;
         }
-        auto *output = coreio::api_out<CONSOLE_GETALIASEXES_MSG>(message);
-        const auto capacity = coreio::extra_out<CONSOLE_GETALIASEXES_MSG>(message);
+        std::size_t capacity = 0;
+        auto *output = coreio::api_output<CONSOLE_GETALIASEXES_MSG>(message, capacity);
         const auto unit = info->Unicode ? sizeof(char16_t) : sizeof(char);
         std::size_t written = 0;
         auto &seen = alias_exes_seen_;
@@ -1724,7 +1987,10 @@ class console_api
             const auto bytes = (alias.executable.size() + 1) * unit;
             if (written + bytes > capacity)
             {
-                break;
+                info->AliasExesBufferLength = 0;
+                coreio::prepare_completion_payload<CONSOLE_GETALIASEXES_MSG>(message,
+                                                                             coreio::error::status_buffer_too_small, 0);
+                return;
             }
             if (info->Unicode)
             {
@@ -1767,12 +2033,13 @@ class console_api
         {
             return;
         }
-        const auto *data = reinterpret_cast<const char *>(request + 1);
+        const auto input = read_input_payload<CONSOLE_ADDALIAS_MSG>(message);
+        const auto *data = reinterpret_cast<const char *>(input.data());
         const auto unit = request->Unicode ? sizeof(char16_t) : sizeof(char);
         const auto exe_end = static_cast<std::size_t>(request->ExeLength) * unit;
         const auto source_end = exe_end + static_cast<std::size_t>(request->SourceLength) * unit;
         const auto target_end = source_end + static_cast<std::size_t>(request->TargetLength) * unit;
-        if (exe_end > coreio::extra_in<CONSOLE_ADDALIAS_MSG>(message))
+        if (target_end > input.size())
         {
             coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
             return;
@@ -1834,15 +2101,16 @@ class console_api
         {
             return;
         }
-        const auto *data = reinterpret_cast<const char *>(request + 1);
+        const auto input = read_input_payload<CONSOLE_GETALIAS_MSG>(message);
         const auto unit = request->Unicode ? sizeof(char16_t) : sizeof(char);
         const auto source_bytes = static_cast<std::size_t>(request->SourceLength) * unit;
         const auto exe_bytes = static_cast<std::size_t>(request->ExeLength) * unit;
-        if (source_bytes + exe_bytes > coreio::extra_in<CONSOLE_GETALIAS_MSG>(message))
+        if (source_bytes + exe_bytes > input.size())
         {
             coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
             return;
         }
+        const auto *data = reinterpret_cast<const char *>(input.data());
 
         auto &executable = scratch1_;
         decode_console_text_into(executable, reinterpret_cast<const char *>(data), 0, exe_bytes,
@@ -1854,8 +2122,8 @@ class console_api
         {
             if (alias.source == source && alias.executable == executable)
             {
-                const auto available = coreio::extra_out<CONSOLE_GETALIAS_MSG>(message);
-                auto *output = reinterpret_cast<char *>(request + 1);
+                std::size_t available = 0;
+                auto *output = reinterpret_cast<char *>(coreio::api_output<CONSOLE_GETALIAS_MSG>(message, available));
                 std::size_t bytes = 0;
                 if (request->Unicode)
                 {
@@ -1952,8 +2220,8 @@ class console_api
         {
             return;
         }
-        auto *output = coreio::api_out<CONSOLE_GETCOMMANDHISTORY_MSG>(message);
-        const auto capacity = coreio::extra_out<CONSOLE_GETCOMMANDHISTORY_MSG>(message);
+        std::size_t capacity = 0;
+        auto *output = coreio::api_output<CONSOLE_GETCOMMANDHISTORY_MSG>(message, capacity);
         std::size_t written = 0;
         for (const auto &command : state_.command_history)
         {
@@ -1962,7 +2230,10 @@ class console_api
                 info->Unicode ? (command.size() + 1) * sizeof(char16_t) : console_text_length(command, code_page) + 1;
             if (written + bytes > capacity)
             {
-                break;
+                info->CommandBufferLength = 0;
+                coreio::prepare_completion_payload<CONSOLE_GETCOMMANDHISTORY_MSG>(
+                    message, coreio::error::status_buffer_too_small, 0);
+                return;
             }
             if (info->Unicode)
             {
@@ -2134,16 +2405,15 @@ class console_api
         {
             return;
         }
-        const auto local = coreio::api_out_capacity<CONSOLE_GETTITLE_MSG>();
         if (!coreio::has_out<CONSOLE_GETTITLE_MSG>(message))
         {
             request->TitleLength = 0;
             coreio::prepare_completion<CONSOLE_GETTITLE_MSG>(message, 0);
             return;
         }
-        const auto capacity = std::min<std::size_t>(coreio::extra_out<CONSOLE_GETTITLE_MSG>(message), local);
+        std::size_t capacity = 0;
+        auto *output = coreio::api_output<CONSOLE_GETTITLE_MSG>(message, capacity);
         const auto &title = request->Original ? state_.original_title : state_.title;
-        auto *output = coreio::api_out<CONSOLE_GETTITLE_MSG>(message);
         std::size_t written = 0;
         if (request->Unicode)
         {
@@ -2169,8 +2439,7 @@ class console_api
             written = units;
             request->TitleLength = static_cast<ULONG>(total);
         }
-        coreio::prepare_completion(message, 0, sizeof(CONSOLE_GETTITLE_MSG) + written, coreio::api_body(message),
-                                   sizeof(CONSOLE_GETTITLE_MSG) + written);
+        coreio::prepare_completion<CONSOLE_GETTITLE_MSG>(message, 0, written);
         return;
     }
 
@@ -2233,12 +2502,7 @@ class console_api
             coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
             return;
         }
-        ctrl_targets_.resize(processes_.size());
-        const auto count = processes_.copy_for_group(request->ProcessGroupId, ctrl_targets_);
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            ctrl_events_.push_back({static_cast<DWORD>(request->CtrlEvent), static_cast<DWORD>(ctrl_targets_[i])});
-        }
+        pending_control_.raise_api_event(request->CtrlEvent, request->ProcessGroupId);
         coreio::prepare_completion(message);
         return;
     }
@@ -2338,14 +2602,12 @@ class console_api
             coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
             return;
         }
-        const auto local = coreio::api_out_capacity<CONSOLE_READCONSOLEOUTPUTSTRING_MSG>();
         if (coreio::require_out<CONSOLE_READCONSOLEOUTPUTSTRING_MSG>(message))
         {
             return;
         }
-        const auto capacity =
-            std::min<std::size_t>(coreio::extra_out<CONSOLE_READCONSOLEOUTPUTSTRING_MSG>(message), local);
-        auto *data = coreio::api_out<CONSOLE_READCONSOLEOUTPUTSTRING_MSG>(message);
+        std::size_t capacity = 0;
+        auto *data = coreio::api_output<CONSOLE_READCONSOLEOUTPUTSTRING_MSG>(message, capacity);
         std::memset(data, 0, capacity);
         const auto unit = request->StringType == CONSOLE_ATTRIBUTE ? sizeof(std::uint16_t)
                           : request->StringType == CONSOLE_ASCII   ? sizeof(char)
@@ -2395,9 +2657,9 @@ class console_api
             coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
             return;
         }
-        const auto *data =
-            reinterpret_cast<const std::byte *>(coreio::api_out<CONSOLE_WRITECONSOLEOUTPUTSTRING_MSG>(message));
-        const auto data_size = coreio::extra_in<CONSOLE_WRITECONSOLEOUTPUTSTRING_MSG>(message);
+        const auto input = read_input_payload<CONSOLE_WRITECONSOLEOUTPUTSTRING_MSG>(message);
+        const auto *data = reinterpret_cast<const std::byte *>(input.data());
+        const auto data_size = input.size();
         const auto coordinate = screen::coord{request->WriteCoord.X, request->WriteCoord.Y};
         std::size_t written = 0;
         if (request->StringType == CONSOLE_ATTRIBUTE)
@@ -2430,6 +2692,10 @@ class console_api
         {
             return;
         }
+        // Length is IN OUT. Keep the request value for the fill, but reset the
+        // returned field first so every failure path still reports zero.
+        const auto requested = request->Length;
+        request->Length = 0;
         if (request->WriteCoord.X < 0 || request->WriteCoord.Y < 0)
         {
             coreio::prepare_completion(message, coreio::error::status_invalid_parameter);
@@ -2456,7 +2722,7 @@ class console_api
             }
         }
 
-        std::size_t remaining = request->Length;
+        std::size_t remaining = requested;
         const auto start_x = static_cast<std::size_t>(request->WriteCoord.X);
         const auto start_y = static_cast<std::size_t>(request->WriteCoord.Y);
         const auto width = buffer_.width();
@@ -2489,13 +2755,19 @@ class console_api
         }
 
         if (request->ElementType != CONSOLE_ATTRIBUTE && request->WriteCoord.X == 0 && request->WriteCoord.Y == 0 &&
-            fill == u' ' && request->Length >= static_cast<std::size_t>(width) * height)
+            fill == u' ' && requested >= static_cast<std::size_t>(width) * height)
         {
             buffer_.clear_history();
             state_.output.scrollback_cleared = true;
         }
 
-        coreio::prepare_completion(message, 0, request->Length - remaining);
+        const auto written = requested - remaining;
+        request->Length = static_cast<ULONG>(written);
+        // FillConsoleOutput has no variable output payload, but the fixed
+        // message carries the IN OUT Length. Return that message body while
+        // Information still reports the number of cells filled.
+        coreio::prepare_completion(message, 0, written, coreio::api_body(message),
+                                   sizeof(CONSOLE_FILLCONSOLEOUTPUT_MSG));
         return;
     }
 
@@ -2514,12 +2786,13 @@ class console_api
             return;
         }
 
-        const auto local = coreio::api_out_capacity<CONSOLE_READCONSOLEOUTPUT_MSG>();
         if (coreio::require_out<CONSOLE_READCONSOLEOUTPUT_MSG>(message))
         {
             return;
         }
-        const auto capacity = std::min<std::size_t>(coreio::extra_out<CONSOLE_READCONSOLEOUTPUT_MSG>(message), local);
+        std::size_t capacity = 0;
+        auto *out = reinterpret_cast<interop::win32::char_info *>(
+            coreio::api_output<CONSOLE_READCONSOLEOUTPUT_MSG>(message, capacity));
         const auto width = static_cast<int>(region.Right) - static_cast<int>(region.Left) + 1;
         const auto height = static_cast<int>(region.Bottom) - static_cast<int>(region.Top) + 1;
         if (width <= 0 || height <= 0)
@@ -2537,9 +2810,7 @@ class console_api
             return;
         }
 
-        auto *out =
-            reinterpret_cast<interop::win32::char_info *>(coreio::api_out<CONSOLE_READCONSOLEOUTPUT_MSG>(message));
-        std::memset(out, 0, required);
+        std::memset(out, 0, capacity);
 
         auto clipped = region;
         if (clipped.Left < 0)
@@ -2561,8 +2832,7 @@ class console_api
         if (clipped.Left > clipped.Right || clipped.Top > clipped.Bottom)
         {
             request->CharRegion = SMALL_RECT{0, 0, 0, 0};
-            coreio::prepare_completion(message, 0, required, coreio::api_body(message),
-                                       sizeof(CONSOLE_READCONSOLEOUTPUT_MSG) + required);
+            coreio::prepare_completion<CONSOLE_READCONSOLEOUTPUT_MSG>(message, 0, capacity);
             return;
         }
 
@@ -2602,8 +2872,7 @@ class console_api
         }
 
         request->CharRegion = clipped;
-        coreio::prepare_completion(message, 0, required, coreio::api_body(message),
-                                   sizeof(CONSOLE_READCONSOLEOUTPUT_MSG) + required);
+        coreio::prepare_completion<CONSOLE_READCONSOLEOUTPUT_MSG>(message, 0, capacity);
         return;
     }
 
@@ -2823,21 +3092,140 @@ class console_api
     }
 
   private:
+    void clear_pending_input() noexcept
+    {
+        pending_inputs_.clear();
+    }
+
+    [[nodiscard]] static bool pending_input_matches(const pending_input_state &state, std::uintptr_t object,
+                                                    std::uintptr_t process) noexcept
+    {
+        return (state.object == 0 || object == 0 || state.object == object) &&
+               (state.process == 0 || process == 0 || state.process == process);
+    }
+
+    [[nodiscard]] pending_input_state *find_pending_input(const coreio::io_msg &message) noexcept
+    {
+        const auto object = message.descriptor.Object != 0 ? message.descriptor.Object : objects_.input_object;
+        for (auto &state : pending_inputs_)
+        {
+            if (pending_input_matches(state, object, message.descriptor.Process))
+            {
+                return &state;
+            }
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] bool has_pending_input_for(const coreio::io_msg &message) const noexcept
+    {
+        const auto object = message.descriptor.Object != 0 ? message.descriptor.Object : objects_.input_object;
+        for (const auto &state : pending_inputs_)
+        {
+            if (pending_input_matches(state, object, message.descriptor.Process))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void save_pending_input(std::u16string_view input, bool multiline, const coreio::io_msg &message)
+    {
+        const auto object = message.descriptor.Object != 0 ? message.descriptor.Object : objects_.input_object;
+        if (auto *state = find_pending_input(message))
+        {
+            state->input.assign(input);
+            state->multiline = multiline;
+            return;
+        }
+        pending_inputs_.push_back(
+            pending_input_state{std::u16string{input}, object, message.descriptor.Process, multiline});
+    }
+
+    [[nodiscard]] bool consume_pending_input(coreio::io_msg &message, CONSOLE_READCONSOLE_MSG *request,
+                                             char16_t *output, std::size_t max_units, std::size_t capacity)
+    {
+        auto *state = find_pending_input(message);
+        if (!state)
+        {
+            return false;
+        }
+        const auto state_index = static_cast<std::size_t>(state - pending_inputs_.data());
+
+        std::u16string_view source{state->input};
+        if (state->multiline)
+        {
+            const auto line_end = source.find(u'\n');
+            if (line_end != std::u16string_view::npos)
+            {
+                source = source.substr(0, line_end + 1);
+            }
+        }
+        if (max_units == 0)
+        {
+            request->NumBytes = 0;
+            request->ControlKeyState = 0;
+            coreio::prepare_completion<CONSOLE_READCONSOLE_MSG>(message, 0, 0);
+            return true;
+        }
+
+        auto take = std::min(source.size(), max_units);
+        std::size_t bytes = 0;
+        if (request->Unicode)
+        {
+            std::memcpy(output, source.data(), take * sizeof(char16_t));
+            bytes = take * sizeof(char16_t);
+        }
+        else
+        {
+            const auto code_page = state_.input_code_page;
+            ansi_buffer_.resize(capacity);
+            int converted = 0;
+            while (take != 0)
+            {
+                converted = ::WideCharToMultiByte(code_page, 0, reinterpret_cast<const wchar_t *>(source.data()),
+                                                  static_cast<int>(take), reinterpret_cast<char *>(ansi_buffer_.data()),
+                                                  static_cast<int>(capacity), nullptr, nullptr);
+                if (converted != 0)
+                {
+                    break;
+                }
+                --take;
+            }
+            if (converted > 0)
+            {
+                std::memcpy(output, ansi_buffer_.data(), static_cast<std::size_t>(converted));
+                bytes = static_cast<std::size_t>(converted);
+            }
+        }
+
+        state->input.erase(0, take);
+        if (state->input.empty())
+        {
+            pending_inputs_.erase(pending_inputs_.begin() + static_cast<std::ptrdiff_t>(state_index));
+        }
+        request->NumBytes = static_cast<ULONG>(bytes);
+        request->ControlKeyState = 0;
+        coreio::prepare_completion<CONSOLE_READCONSOLE_MSG>(message, 0, bytes);
+        return true;
+    }
+
     // 变长输入负载可能超出本地 io_msg body，交由 reader 按需用 IOCTL 取回。
     // 返回的 span 在下次读取前有效。
     template <typename ApiMsg>
-    [[nodiscard]] std::span<const std::byte> read_input_payload(coreio::io_msg &message) const noexcept
+    [[nodiscard]] std::span<const std::byte> read_input_payload(coreio::io_msg &message) const
     {
         static_assert(std::is_trivially_copyable_v<ApiMsg>);
         return payload_.read(message, sizeof(CONSOLE_MSG_HEADER) + sizeof(ApiMsg));
     }
 
     template <typename String>
-    void expand_console_alias(String &line)
+    bool expand_console_alias(String &line)
     {
         if (line.empty())
         {
-            return;
+            return false;
         }
         const auto word_end = line.find(u' ');
         const auto end = word_end == std::u16string::npos ? line.size() : word_end;
@@ -2855,8 +3243,9 @@ class console_api
                 expanded.append(line, word_end, std::u16string::npos);
             }
             line = std::move(expanded);
-            return;
+            return true;
         }
+        return false;
     }
     static void echo_position(screen::coord origin, std::int32_t width, std::size_t index, std::int32_t &x,
                               std::int32_t &y) noexcept
@@ -3128,10 +3517,12 @@ class console_api
     Surface surface_;
     console::vt_output_processor<Surface> output_processor_;
     utility::raw_byte_vector<std::u16string_view> alias_exes_seen_;
-    utility::raw_byte_vector<std::int32_t> ctrl_targets_;
-    // Large enough for one complete terminal reply (for example an OSC 4
-    // palette response) expanded into key down/up records.
-    std::array<consoleinput::input_event, 256> read_events_;
+    pending_control_state pending_control_;
+    // ReadConsoleInput 的客户端缓冲区可以要求数千条 INPUT_RECORD（例如
+    // PowerShell 一次请求 4096 条）；输入队列的 text/repeat 还会展开记录。
+    // 保留 256 条常用容量，只有单次请求的记录数超过它时才增长，不能再用固定
+    // 256 数组把合法的 ReadConsoleInput 截断。
+    std::vector<consoleinput::input_event> read_events_{256};
     // 解码/编码用的临时缓冲。编号表示它们可以同时存活：AddConsoleAlias
     // 需要 source/target/executable 三份并存，GetConsoleAlias 需要两份并存，
     // 其余接口只用到一份。复用前必须确认不再需要上一份的内容。
@@ -3147,10 +3538,12 @@ class console_api
     consoleinput::line_editor cooked_editor_;
     screen::coord cooked_origin_{};
     std::size_t cooked_echo_length_{};
+    std::uintptr_t cooked_process_{};
+    std::uint64_t cooked_request_{};
     bool cooked_active_{};
-    pending_read_kind pending_read_kind_{};
-    bool cancel_pending_{};
-    utility::raw_byte_vector<std::pair<DWORD, DWORD>> ctrl_events_;
+    pending_read_kind dispatch_read_kind_{};
+    // Per-input-handle INPUT_READ_HANDLE_DATA pending input (alias expansion).
+    std::vector<pending_input_state> pending_inputs_;
 };
 
 using host_console_api = console_api<console::host_console_surface>;

@@ -66,8 +66,21 @@ int main()
         return EXIT_FAILURE;
     }
 
+    context.screen().set_cursor_position(2, 1);
+    (void)context.screen().write_text_lines(u"KEEP", context.state().measurement, context.state().ambiguous_is_wide,
+                                            context.state().default_style, false, 0, 2, true);
+    context.screen().set_cursor_position(2, 1);
+    context.clear_screen(true);
+    if (context.screen().cursor_x() != 2 || context.screen().cursor_y() != 0 ||
+        context.screen().at(2, 0).primary() != u'K' || context.screen().at(5, 0).primary() != u'P' ||
+        !context.screen().at(0, 1).is_blank())
+    {
+        std::fprintf(stderr, "context keep-cursor clear failed\n");
+        return EXIT_FAILURE;
+    }
+
     context.clear_screen();
-    if (context.screen().cursor_x() != 0 || context.screen().cursor_y() != 0)
+    if (context.screen().cursor_x() != 0 || context.screen().cursor_y() != 0 || !context.screen().at(2, 0).is_blank())
     {
         std::fprintf(stderr, "context clear failed\n");
         return EXIT_FAILURE;

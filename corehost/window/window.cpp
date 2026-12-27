@@ -24,9 +24,11 @@ void window_entry(win32::u16cstring_view title, std::u16string client_command_li
 {
 
     auto server = condrv::create_server_handle();
-    win32::event server_event{win32::create_tag, true, false};
+    // 入口负责登记：唯一一次。transport 必须等待同一个已登记事件。
+    win32::event input_event{win32::create_tag, true, false};
+    coreio::set_server_info(server.view(), input_event.view());
     win32::event transport_stop_event{win32::create_tag, true, false};
-    coreio::win32_transport transport{server.view(), server_event.view(), transport_stop_event.view()};
+    coreio::win32_transport transport{server.view(), input_event.view(), transport_stop_event.view()};
 
     STARTUPINFOW process_startup{};
     process_startup.cb = sizeof(process_startup);
@@ -44,9 +46,6 @@ void window_entry(win32::u16cstring_view title, std::u16string client_command_li
     const auto initial_columns = static_cast<short>(columns);
     const auto initial_rows = static_cast<short>(rows);
     const auto launch = window_launch_options::from_startup_info(process_startup);
-    // 入口负责登记：唯一一次。
-    win32::event input_event{win32::create_tag, true, false};
-    coreio::set_server_info(server.view(), input_event.view());
     coreio::process_registry processes;
     win32::com_apartment apartment{COINIT_APARTMENTTHREADED};
     real_window_app<coreio::win32_transport, local_console_control, no_connect_initializer> app{

@@ -48,12 +48,25 @@ struct fixture
         request->Unicode = TRUE;
         api.handle(message);
         last = message.complete.IoStatus.Information;
+        write_size = message.complete.Write.Size;
+        output_external = message.output_external;
+        output_offset = message.output_offset;
+        output_size = message.output_payload.size();
         num_records = request->NumRecords;
-        record = *reinterpret_cast<const INPUT_RECORD *>(message.body + sizeof(CONSOLE_MSG_HEADER) +
-                                                         sizeof(CONSOLE_GETCONSOLEINPUT_MSG));
+        const auto *payload = message.output_external
+                                  ? message.output_payload.data()
+                                  : message.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_GETCONSOLEINPUT_MSG);
+        if (num_records != 0)
+        {
+            record = *reinterpret_cast<const INPUT_RECORD *>(payload);
+        }
     }
 
     ULONG_PTR last{};
+    ULONG write_size{};
+    ULONG output_size{};
+    bool output_external{};
+    ULONG output_offset{};
     ULONG num_records{};
     INPUT_RECORD record{};
 };
@@ -92,6 +105,28 @@ int main()
         f.get_input(sizeof(INPUT_RECORD));
         check(f.num_records == 1, "one-record buffer must take only one");
         check(f.input.record_count() == 1, "second record must stay queued");
+    }
+
+    // 4) 超过 4 KB 的 INPUT_RECORD 数组必须走请求级 output payload，而不是截断。
+    {
+        fixture f;
+        constexpr std::size_t count = 300;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            f.input.push(consoleinput::input_event{consoleinput::key_event{u'a'}});
+        }
+        f.get_input(count * sizeof(INPUT_RECORD));
+        check(f.num_records == count, "large record buffer must return every record");
+        check(f.last == count * sizeof(INPUT_RECORD), "large record buffer must report all bytes");
+        check(f.output_external, "large record buffer must use external output payload");
+        check(f.output_offset == sizeof(CONSOLE_GETCONSOLEINPUT_MSG),
+              "large record output must start after the fixed API descriptor");
+        check(f.write_size == sizeof(CONSOLE_GETCONSOLEINPUT_MSG),
+              "large output completion must return only the fixed API descriptor");
+        check(f.output_size == count * sizeof(INPUT_RECORD), "large output payload must own every byte");
+        check(f.input.empty(), "large record buffer must consume all queued records");
+        check(f.record.EventType == KEY_EVENT && f.record.Event.KeyEvent.uChar.UnicodeChar == u'a',
+              "large record output must contain valid records");
     }
 
     if (failures != 0)

@@ -63,20 +63,20 @@ int main()
 
     // 1) CONNECT 里的尺寸与标题必须生效。
     auto connect = make_connect(40, 10, u"defterm-title");
-    corehost::conpty::apply_connect_info(connect, kernel.context());
+    corehost::consolehost::apply_connect_info(connect, kernel.context());
     check(kernel.screen().width() == 40 && kernel.screen().height() == 10, "connect size applied");
     check(title_of(kernel) == u"defterm-title", "connect title applied");
     check(kernel.state().output.take_title_changed(), "connect title reports a change");
 
     // 2) 重复应用同样的信息不再报告标题变化（避免每帧重设窗口标题）。
-    corehost::conpty::apply_connect_info(connect, kernel.context());
+    corehost::consolehost::apply_connect_info(connect, kernel.context());
     check(!kernel.state().output.take_title_changed(), "re-applying the same title reports nothing");
 
     // 3) 没有 info 的消息（InputSize 太小）不改动状态。
     corehost::coreio::io_msg empty{};
     empty.descriptor.Function = CONSOLE_IO_CONNECT;
     empty.descriptor.InputSize = 0;
-    corehost::conpty::apply_connect_info(empty, kernel.context());
+    corehost::consolehost::apply_connect_info(empty, kernel.context());
     check(kernel.screen().width() == 40, "message without info leaves the size alone");
     check(title_of(kernel) == u"defterm-title", "message without info leaves the title alone");
 

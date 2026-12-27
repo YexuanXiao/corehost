@@ -1,7 +1,7 @@
 #pragma once
 
 #include "libcoreio/condrv_io.hpp"
-#include "libcorepty/console_session.hpp"
+#include "libconsolehost/console_session.hpp"
 #include "console_control_transport.hpp"
 #include "utility/numeric.hpp"
 #include "libcoreio/console_ctrl.hpp"
@@ -13,7 +13,7 @@
 #include "libconsole/key_input.hpp"
 #include "libconsole/mouse_input.hpp"
 #include "libcoreio/input_payload.hpp"
-#include "libcorepty/console_connect.hpp"
+#include "libconsolehost/console_connect.hpp"
 #include "libinterop/dpi.hpp"
 #include "libinterop/window_geometry_calculations.hpp"
 #include "window_initializer.hpp"
@@ -67,7 +67,7 @@ class real_window_app
                     Initializer initializer, short width, short height, const config::corehost_config &config,
                     window_launch_options launch, win32::u16cstring_view initial_title, win32::handle_view input_event,
                     Control control)
-        : transport_{transport}, processes_{processes}, payload_{server},
+        : processes_{processes}, payload_{server},
           context_{interop::cell_extent{interop::to_column_count(static_cast<std::size_t>(width)),
                                         interop::to_row_count(static_cast<std::size_t>(height))},
                    input_event,
@@ -78,7 +78,7 @@ class real_window_app
                    static_cast<std::size_t>(std::max<int>(config.scrollback.lines, 0))},
           api_{context_.screen(), context_.state(), context_.input(), objects_,
                window_endpoint_,  processes,        payload_,         console::host_console_surface{}},
-          session_{transport_, coreio::server_connection{server}, server, context_, api_, processes, objects_, *this},
+          session_{transport, coreio::server_connection{server}, server, context_, api_, processes, objects_, *this},
           server_handle_{server}, control_{std::move(control)}, initializer_{std::move(initializer)}, config_{config},
           window_{config_, launch, *this}, title_{initial_title.data(), initial_title.size()}, clipboard_{config_},
           renderer_{config_, *this, shared_.damage_event()}
@@ -152,6 +152,7 @@ class real_window_app
             sync_scroll_content(false);
             shared_.bump_damage();
             submit_view(event.type != window_input_event::kind::mouse);
+            finish_control_events(console_lock);
         }
 
         // 锁已释放：这里才可以碰剪贴板。
@@ -259,7 +260,7 @@ class real_window_app
     void request_stop() noexcept
     {
         quit_event_.set();
-        transport_.request_stop();
+        session_.request_stop();
     }
 
     void start()
@@ -616,7 +617,7 @@ class real_window_app
     // 不能在这里调用 submit_view()：它内部的 KillTimer 要求窗口线程，
     // NotifyTextChanged 要求已初始化的 COM，读线程两样都没有。渲染线程等的是
     // damage_event，bump_damage 已经置位了它，重绘不需要额外动作。
-    [[nodiscard]] bool handle(coreio::io_msg &message, win32::handle_view completion)
+    [[nodiscard]] coreio::request_state handle(coreio::io_msg &message)
     {
         // Event presence is separate from payload text: an empty OSC 52 write
         // clears the clipboard, and OSC 9/777 may legally carry empty fields.
@@ -627,9 +628,10 @@ class real_window_app
         utility::raw_u16string notification_body;
         bool notification_pending = false;
         bool focused = false;
+        coreio::request_state state{};
         {
             std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
-            session_.handle_frame(message, completion);
+            state = session_.handle_frame(message);
             selection_.synchronize_history_layout(context_);
             if (!context_.input().empty())
             {
@@ -657,6 +659,7 @@ class real_window_app
             focused = window_.focused();
             sync_scroll_content(false);
             shared_.bump_damage();
+            finish_control_events(console_lock);
         }
 
         // 剪贴板 API 可能阻塞，必须在 console lock 外执行。选择由用户配置的
@@ -695,9 +698,10 @@ class real_window_app
             vtserializer::append_osc52_clipboard_response(response, clipboard_text);
             std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
             context_.input().push(consoleinput::input_event{std::move(response)});
+            session_.complete_pending();
             LOG2("OSC 52 clipboard read length=%zu", clipboard_text.size());
         }
-        return true;
+        return state;
     }
 
   private:
@@ -744,7 +748,7 @@ class real_window_app
         LOG2("window backdrop scope=%d transparent=%d", static_cast<int>(scope), transparent ? 1 : 0);
     }
 
-    [[nodiscard]] bool copy_selection_or_interrupt() noexcept
+    [[nodiscard]] bool copy_selection() noexcept
     {
         if (context_.screen().alternate_active())
         {
@@ -756,13 +760,7 @@ class real_window_app
             pending_clipboard_ = clipboard_action::copy;
             return true;
         }
-        if (!context_.state().processed_input())
-        {
-            return false;
-        }
-        LOG2("processed Ctrl+C input_mode=%x", context_.state().input_mode);
-        deliver_ctrl_event(CTRL_C_EVENT);
-        return true;
+        return false;
     }
     [[nodiscard]] bool paste_clipboard() noexcept
     {
@@ -827,14 +825,10 @@ class real_window_app
         {
         case u'C':
         case u'c':
-            return copy_selection_or_interrupt();
+            return copy_selection();
         case u'V':
         case u'v':
             return paste_clipboard();
-        case VK_CANCEL:
-            LOG2("processed Ctrl+Break");
-            deliver_ctrl_event(CTRL_BREAK_EVENT);
-            return true;
         default:
             return false;
         }
@@ -880,10 +874,10 @@ class real_window_app
         api_.on_screen_resize();
         LOG2("console resize after screen=%zux%zu cursor=(%d,%d)", context_.screen().width(),
              context_.screen().height(), context_.screen().cursor_x(), context_.screen().cursor_y());
-        consoleinput::window_event resized{};
-        resized.size = interop::cell_extent{grid.columns, grid.rows};
-        context_.input().push(consoleinput::input_event{resized});
-        session_.complete_pending();
+        if (api_.queue_window_buffer_size_event())
+        {
+            session_.complete_pending();
+        }
         LOG2("console resize done screen=%zux%zu cursor=(%d,%d)", context_.screen().width(), context_.screen().height(),
              context_.screen().cursor_x(), context_.screen().cursor_y());
     }
@@ -965,6 +959,22 @@ class real_window_app
 
     void handle_text_input(const window_input_event &event)
     {
+        auto key = consoleinput::key_from_character(event.character);
+        if (event.virtual_key != 0)
+        {
+            key.key = static_cast<consoleinput::virtual_key>(event.virtual_key);
+        }
+        if (event.scan_code != 0)
+        {
+            key.scan_code = event.scan_code;
+        }
+        key.control_state = static_cast<std::uint32_t>((event.control ? 0x0008U : 0U) | (event.shift ? 0x0010U : 0U) |
+                                                       (event.alt ? 0x0002U : 0U));
+        // WM_CHAR 也会为 Ctrl+C 产生字符 3；它必须在文本入队前经过同一个控制键分类。
+        if (api_.handle_control_key(key))
+        {
+            return;
+        }
         scrollbar_.set_focused(false);
         stop_scroll_repeat();
         if (vt_input_active() && try_encode_window_key(event))
@@ -980,23 +990,32 @@ class real_window_app
         {
             return;
         }
-        auto key = consoleinput::key_from_character(event.character);
-        if (event.virtual_key != 0)
-        {
-            key.key = static_cast<consoleinput::virtual_key>(event.virtual_key);
-        }
-
-        if (event.scan_code != 0)
-        {
-            key.scan_code = event.scan_code;
-        }
-        key.control_state = static_cast<std::uint32_t>((event.control ? 0x0008U : 0U) | (event.shift ? 0x0010U : 0U) |
-                                                       (event.alt ? 0x0002U : 0U));
         context_.input().push(consoleinput::input_event{key});
+    }
+
+    void finish_control_events(std::unique_lock<win32::srwlock> &console_lock)
+    {
+        window_console_control_route<Control> route{control_, window_endpoint_};
+        session_.finish_control_events(console_lock, route);
     }
 
     void handle_key_input(const window_input_event &event)
     {
+        const auto key_code = event.virtual_key;
+        auto key = consoleinput::key_event{
+            .key = static_cast<consoleinput::virtual_key>(key_code),
+            .control_state = static_cast<std::uint32_t>((event.control ? 0x0008U : 0U) | (event.shift ? 0x0010U : 0U) |
+                                                        (event.alt ? 0x0002U : 0U)),
+            .key_down = event.key_down,
+        };
+        if (event.control && key_code >= u'A' && key_code <= u'Z')
+        {
+            key.character = static_cast<char16_t>(key_code - u'A' + 1);
+        }
+        if (api_.handle_control_key(key))
+        {
+            return;
+        }
         if (!event.key_down)
         {
             if (vt_input_active())
@@ -1009,7 +1028,6 @@ class real_window_app
         {
             return;
         }
-        const auto key_code = event.virtual_key;
         if (vt_input_active())
         {
             if (try_encode_window_key(event))
@@ -1041,15 +1059,6 @@ class real_window_app
         if (!event.control && !event.alt)
         {
             scrollbar_.set_focused(false);
-        }
-        auto key = consoleinput::key_event{
-            .key = static_cast<consoleinput::virtual_key>(key_code),
-            .control_state = static_cast<std::uint32_t>((event.control ? 0x0008U : 0U) | (event.shift ? 0x0010U : 0U) |
-                                                        (event.alt ? 0x0002U : 0U)),
-        };
-        if (event.control && key_code >= u'A' && key_code <= u'Z')
-        {
-            key.character = static_cast<char16_t>(key_code - u'A' + 1);
         }
         context_.input().push(consoleinput::input_event{key});
     }
@@ -1445,14 +1454,6 @@ class real_window_app
         return context_.state().quick_edit_mode();
     }
 
-    // Caller holds the console lock.
-    void deliver_ctrl_event(DWORD event) noexcept
-    {
-        LOG2("deliver ctrl event=%u processes=%zu", event, processes_.size());
-        session_.cancel_pending_api();
-        control_.deliver(processes_.processes(), event, window_.handle());
-    }
-
     // CTRL_CLOSE can be delivered while the client is still running and
     // ConsoleControl may wait for it. Snapshot process ids under the console
     // lock, release it, then perform the blocking delivery.
@@ -1462,7 +1463,10 @@ class real_window_app
         {
             std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
             LOG2("deliver ctrl event=%u processes=%zu", event, processes_.size());
-            session_.cancel_pending_api();
+            if (event == CTRL_CLOSE_EVENT)
+            {
+                session_.terminate_input(consoleapi::read_termination::handle_closing);
+            }
             const auto processes = processes_.processes();
             targets.assign(processes.begin(), processes.end());
         }
@@ -1835,7 +1839,9 @@ class real_window_app
     void shutdown() noexcept
     {
         LOG2("app shutdown begin");
-        transport_.request_stop();
+        // Preserve the original order: signal the source to stop before
+        // beginning UIA shutdown, then join it afterwards.
+        session_.request_stop();
         window_.shutdown_uia();
         session_.stop_and_join();
 
@@ -1845,7 +1851,6 @@ class real_window_app
         window_.stop_and_join();
     }
 
-    Transport &transport_;
     // 入口拥有的进程表：Ctrl 投递、api 与 session 都只用它的引用。
     coreio::process_registry &processes_;
     // 必须先于 context_/api_ 声明：它们持有它的引用，且它的析构要晚于它们。
@@ -1860,7 +1865,7 @@ class real_window_app
     corehost::console::console_context context_;
     // API 服务由 app 装配（C1 第 2 步）。
     consoleapi::host_console_api api_;
-    conpty::host_console_session<Transport, coreio::server_connection, real_window_app> session_;
+    consolehost::host_console_session<Transport, coreio::server_connection, real_window_app> session_;
     win32::handle_view server_handle_;
     Control control_;
     Initializer initializer_;

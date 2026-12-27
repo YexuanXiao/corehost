@@ -31,7 +31,6 @@ class renderer_thread_host
         assert(thread_.valid());
         stop_event_.set();
         thread_.join();
-        thread_ = {};
     }
 
     void request_stop() noexcept
