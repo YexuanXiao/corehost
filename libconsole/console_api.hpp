@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstring>
 #include <ranges>
@@ -640,6 +641,11 @@ class console_api
         return;
     }
 
+    [[nodiscard]] static std::uint64_t request_identifier(const coreio::io_msg &message) noexcept
+    {
+        return std::bit_cast<std::uint64_t>(message.descriptor.Identifier);
+    }
+
     [[nodiscard]] bool has_pending_read() const noexcept
     {
         return dispatch_read_kind_ != pending_read_kind::none;
@@ -655,8 +661,14 @@ class console_api
         switch (kind)
         {
         case pending_read_kind::console_read:
-            cooked_active_ = false;
-            cooked_editor_.reset();
+            if (cooked_active_ && cooked_process_ == static_cast<std::uintptr_t>(message.descriptor.Process) &&
+                cooked_request_ == request_identifier(message))
+            {
+                cooked_active_ = false;
+                cooked_editor_.reset();
+                cooked_process_ = 0;
+                cooked_request_ = 0;
+            }
             [[fallthrough]];
         case pending_read_kind::console_read_unbuffered: {
             auto *request = coreio::try_api_in<CONSOLE_READCONSOLE_MSG>(message);
@@ -867,6 +879,14 @@ class console_api
         std::size_t capacity = 0;
         auto *output = reinterpret_cast<char16_t *>(coreio::api_output<CONSOLE_READCONSOLE_MSG>(message, capacity));
         const auto max_units = capacity / sizeof(char16_t);
+        if (cooked_active_ &&
+            (cooked_process_ != static_cast<std::uintptr_t>(message.descriptor.Process) ||
+             cooked_request_ != request_identifier(message)))
+        {
+            dispatch_read_kind_ = state_.line_input() ? pending_read_kind::console_read
+                                                       : pending_read_kind::console_read_unbuffered;
+            return;
+        }
         if (consume_pending_input(message, request, output, max_units, capacity))
         {
             return;
@@ -1108,6 +1128,8 @@ class console_api
             cooked_origin_ = echo_origin;
             cooked_echo_length_ = echo_length;
             cooked_active_ = true;
+            cooked_process_ = static_cast<std::uintptr_t>(message.descriptor.Process);
+            cooked_request_ = request_identifier(message);
             dispatch_read_kind_ = pending_read_kind::console_read;
             if (echo)
             {
@@ -1140,6 +1162,8 @@ class console_api
             }
         }
         cooked_active_ = false;
+        cooked_process_ = 0;
+        cooked_request_ = 0;
         editor.reset();
 
         if (echo)
@@ -1182,6 +1206,8 @@ class console_api
     {
         // 行模式遗留的编辑会话不能带进无行模式。
         cooked_active_ = false;
+        cooked_process_ = 0;
+        cooked_request_ = 0;
         cooked_editor_.reset();
 
         if (max_units == 0)
@@ -3513,6 +3539,8 @@ class console_api
     consoleinput::line_editor cooked_editor_;
     screen::coord cooked_origin_{};
     std::size_t cooked_echo_length_{};
+    std::uintptr_t cooked_process_{};
+    std::uint64_t cooked_request_{};
     bool cooked_active_{};
     pending_read_kind dispatch_read_kind_{};
     // Per-input-handle INPUT_READ_HANDLE_DATA pending input (alias expansion).

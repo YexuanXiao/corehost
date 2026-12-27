@@ -2010,6 +2010,66 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
+    // 一个进程的 cooked read 挂起时，另一个进程的 read 必须等待，不能复用或
+    // 清掉前一个请求的行编辑状态。
+    pending_state.input_mode = corehost::interop::win32::enable_line_input;
+    corehost::coreio::io_msg cooked_a{};
+    cooked_a.descriptor.Process = 42;
+    cooked_a.descriptor.Identifier = LUID{1, 0};
+    cooked_a.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
+    cooked_a.descriptor.OutputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 3 * sizeof(char16_t);
+    auto *cooked_a_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(cooked_a.body);
+    cooked_a_header->ApiNumber = ConsolepReadConsole;
+    auto *cooked_a_request =
+        reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cooked_a.body + sizeof(CONSOLE_MSG_HEADER));
+    cooked_a_request->Unicode = TRUE;
+    pending_api.handle(cooked_a);
+    pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
+    pending_api.handle(cooked_a);
+    if (!pending_api.has_pending_read())
+    {
+        std::fprintf(stderr, "first cooked read did not suspend\n");
+        return EXIT_FAILURE;
+    }
+
+    corehost::coreio::io_msg cooked_b{};
+    cooked_b.descriptor.Process = 43;
+    cooked_b.descriptor.Identifier = LUID{2, 0};
+    cooked_b.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
+    cooked_b.descriptor.OutputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 3 * sizeof(char16_t);
+    auto *cooked_b_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(cooked_b.body);
+    cooked_b_header->ApiNumber = ConsolepReadConsole;
+    auto *cooked_b_request =
+        reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cooked_b.body + sizeof(CONSOLE_MSG_HEADER));
+    cooked_b_request->Unicode = TRUE;
+    pending_api.handle(cooked_b);
+    if (!pending_api.has_pending_read())
+    {
+        std::fprintf(stderr, "second cooked read did not defer\n");
+        return EXIT_FAILURE;
+    }
+    pending_api.terminate_read(cooked_b, corehost::consoleapi::pending_read_kind::console_read,
+                               corehost::coreio::error::status_alerted);
+    if (cooked_b.complete.IoStatus.Status != corehost::coreio::error::status_alerted ||
+        cooked_b_request->NumBytes != 0)
+    {
+        std::fprintf(stderr, "deferred cooked read termination failed\n");
+        return EXIT_FAILURE;
+    }
+
+    pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
+    pending_api.handle(cooked_a);
+    const auto *cooked_a_output = reinterpret_cast<const char16_t *>(
+        cooked_a.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG));
+    if (pending_api.has_pending_read() || cooked_a_request->NumBytes != 3 * sizeof(char16_t) ||
+        cooked_a_output[0] != u'A' || cooked_a_output[1] != u'\r' || cooked_a_output[2] != u'\n')
+    {
+        std::fprintf(stderr, "cooked read editor was lost after another process terminated\n");
+        return EXIT_FAILURE;
+    }
+
     corehost::coreio::io_msg ctrl_message{};
     ctrl_message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_CTRLEVENT_MSG);
     ctrl_message.descriptor.OutputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_CTRLEVENT_MSG);
