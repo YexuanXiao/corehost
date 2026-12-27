@@ -2427,6 +2427,20 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
+    // 首个客户端尚未连接时产生的控制事件没有目标，不能在以后连接的新进程上重放。
+    ctrl_processes.clear();
+    if (!ctrl_api.handle_control_key(ctrl_c_key) || !ctrl_api.collect_ctrl_events().empty())
+    {
+        std::fprintf(stderr, "targetless ctrl event was not consumed\n");
+        return EXIT_FAILURE;
+    }
+    ctrl_processes.add(42, 7);
+    if (!ctrl_api.collect_ctrl_events().empty())
+    {
+        std::fprintf(stderr, "targetless ctrl event was replayed to a later process\n");
+        return EXIT_FAILURE;
+    }
+
     std::printf("libconsole API tests passed\n");
     return EXIT_SUCCESS;
 

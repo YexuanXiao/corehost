@@ -214,18 +214,18 @@ class pending_control_state
 
     std::vector<std::pair<DWORD, DWORD>> take_events(coreio::process_registry &processes)
     {
-        if (flags_ == 0)
+        const auto flags = std::exchange(flags_, 0);
+        const auto limiting_process = std::exchange(limiting_process_id_, 0);
+        if (flags == 0)
         {
             return {};
         }
-        const auto limiting_process = std::exchange(limiting_process_id_, 0);
         targets_.resize(processes.size());
         const auto count = processes.copy_for_group(limiting_process, targets_);
         if (count == 0)
         {
             return {};
         }
-        const auto flags = std::exchange(flags_, 0);
         const auto masked = flags & (coreio::console_ctrl_c_flag | coreio::console_ctrl_break_flag);
         DWORD event = CTRL_C_EVENT;
         switch (masked)
