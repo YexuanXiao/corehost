@@ -66,6 +66,9 @@ int main()
     win32::event transport_stop{win32::create_tag, true, false};
     corehost::coreio::win32_transport transport{server.view(), input_event.view(), transport_stop.view()};
     corehost::config::corehost_config config{};
+    // 直接调用 on_window_input 的测试主线程不是窗口线程；关闭 UIA，避免
+    // submit_view() 触发要求窗口线程的文本变更通知。
+    config.accessibility.uia_enable = false;
     corehost::coreio::process_registry processes;
     processes.add(42, 7);
     auto state = std::make_shared<control_state>();
