@@ -226,25 +226,27 @@ class pending_control_state
         {
             return {};
         }
-        const auto masked = flags & (coreio::console_ctrl_c_flag | coreio::console_ctrl_break_flag);
-        DWORD event = CTRL_C_EVENT;
-        switch (masked)
+        const bool ctrl_c = (flags & coreio::console_ctrl_c_flag) != 0;
+        const bool ctrl_break = (flags & coreio::console_ctrl_break_flag) != 0;
+        if (!ctrl_c && !ctrl_break)
         {
-        case coreio::console_ctrl_c_flag:
-            event = CTRL_C_EVENT;
-            break;
-        case coreio::console_ctrl_break_flag:
-            event = CTRL_BREAK_EVENT;
-            break;
-        default:
             return {};
         }
         std::vector<std::pair<DWORD, DWORD>> events;
-        events.reserve(static_cast<std::size_t>(count));
+        events.reserve(static_cast<std::size_t>(count) * (static_cast<std::size_t>(ctrl_c) +
+                                                         static_cast<std::size_t>(ctrl_break)));
         const auto targets = std::span{targets_}.first(static_cast<std::size_t>(count));
-        events.assign_range(targets | std::views::transform([event](std::int32_t process) {
-                                return std::pair<DWORD, DWORD>{event, static_cast<DWORD>(process)};
-                            }));
+        for (const auto process : targets)
+        {
+            if (ctrl_c)
+            {
+                events.emplace_back(CTRL_C_EVENT, static_cast<DWORD>(process));
+            }
+            if (ctrl_break)
+            {
+                events.emplace_back(CTRL_BREAK_EVENT, static_cast<DWORD>(process));
+            }
+        }
         return events;
     }
 

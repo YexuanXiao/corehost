@@ -2405,8 +2405,7 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
 
-    // 原版 CtrlFlags 同时包含 Ctrl+C 和 Ctrl+Break 时 switch 落到 default：
-    // 不交付任何事件，但控制位已经被清空。
+    // 同一事务内同时记录 Ctrl+C 和 Ctrl+Break 时，两个事件都必须交付。
     if (!ctrl_api.handle_control_key(ctrl_c_key))
     {
         std::fprintf(stderr, "second ctrl+c key was not consumed\n");
@@ -2421,9 +2420,17 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         std::fprintf(stderr, "ctrl+break key was not consumed\n");
         return EXIT_FAILURE;
     }
-    if (!ctrl_api.collect_ctrl_events().empty() || !ctrl_api.collect_ctrl_events().empty())
+    const auto combined_events = ctrl_api.collect_ctrl_events();
+    if (combined_events.size() != 2 || combined_events[0].first != CTRL_C_EVENT ||
+        combined_events[0].second != 42 || combined_events[1].first != CTRL_BREAK_EVENT ||
+        combined_events[1].second != 42)
     {
-        std::fprintf(stderr, "combined ctrl flags must not deliver\n");
+        std::fprintf(stderr, "combined ctrl flags must deliver both events\n");
+        return EXIT_FAILURE;
+    }
+    if (!ctrl_api.collect_ctrl_events().empty())
+    {
+        std::fprintf(stderr, "combined ctrl flags must be consumed\n");
         return EXIT_FAILURE;
     }
 
