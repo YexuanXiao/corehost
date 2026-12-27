@@ -69,8 +69,8 @@ int main()
     const auto focus_disabled = output.find("\x1b[?1004l");
     const auto win32_disabled = output.find("\x1b[?9001l");
     if (focus_enabled == std::string::npos || win32_enabled == std::string::npos ||
-        focus_disabled == std::string::npos || win32_disabled == std::string::npos ||
-        focus_disabled < focus_enabled || win32_disabled < win32_enabled)
+        focus_disabled == std::string::npos || win32_disabled == std::string::npos || focus_disabled < focus_enabled ||
+        win32_disabled < win32_enabled)
     {
         std::fprintf(stderr, "conpty teardown mode order failed: %s\n", output.c_str());
         ::CloseHandle(input_read);

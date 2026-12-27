@@ -159,8 +159,7 @@ int main()
             return EXIT_FAILURE;
         }
         const auto raw_ctrl_events = kernel.api().collect_ctrl_events();
-        if (raw_ctrl_events.size() != 1 || raw_ctrl_events[0].first != CTRL_C_EVENT ||
-            raw_ctrl_events[0].second != 42)
+        if (raw_ctrl_events.size() != 1 || raw_ctrl_events[0].first != CTRL_C_EVENT || raw_ctrl_events[0].second != 42)
         {
             std::fprintf(stderr, "raw ETX control event delivery failed\n");
             return EXIT_FAILURE;

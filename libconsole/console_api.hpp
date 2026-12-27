@@ -234,8 +234,8 @@ class pending_control_state
             return {};
         }
         std::vector<std::pair<DWORD, DWORD>> events;
-        events.reserve(static_cast<std::size_t>(count) * (static_cast<std::size_t>(ctrl_c) +
-                                                         static_cast<std::size_t>(ctrl_break)));
+        events.reserve(static_cast<std::size_t>(count) *
+                       (static_cast<std::size_t>(ctrl_c) + static_cast<std::size_t>(ctrl_break)));
         const auto targets = std::span{targets_}.first(static_cast<std::size_t>(count));
         for (const auto process : targets)
         {
@@ -879,12 +879,11 @@ class console_api
         std::size_t capacity = 0;
         auto *output = reinterpret_cast<char16_t *>(coreio::api_output<CONSOLE_READCONSOLE_MSG>(message, capacity));
         const auto max_units = capacity / sizeof(char16_t);
-        if (cooked_active_ &&
-            (cooked_process_ != static_cast<std::uintptr_t>(message.descriptor.Process) ||
-             cooked_request_ != request_identifier(message)))
+        if (cooked_active_ && (cooked_process_ != static_cast<std::uintptr_t>(message.descriptor.Process) ||
+                               cooked_request_ != request_identifier(message)))
         {
-            dispatch_read_kind_ = state_.line_input() ? pending_read_kind::console_read
-                                                       : pending_read_kind::console_read_unbuffered;
+            dispatch_read_kind_ =
+                state_.line_input() ? pending_read_kind::console_read : pending_read_kind::console_read_unbuffered;
             return;
         }
         if (consume_pending_input(message, request, output, max_units, capacity))

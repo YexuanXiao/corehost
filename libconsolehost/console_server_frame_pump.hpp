@@ -106,8 +106,8 @@ class console_server_frame_pump
         while (!pending_.empty())
         {
             auto &front = pending_.front();
-            const bool completed =
-                front.kind != pending_kind::raw ? ingress_.handle(front.message) : ingress_.complete_pending(front.message);
+            const bool completed = front.kind != pending_kind::raw ? ingress_.handle(front.message)
+                                                                   : ingress_.complete_pending(front.message);
             if (!completed)
             {
                 return;

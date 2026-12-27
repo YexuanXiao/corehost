@@ -324,12 +324,10 @@ int main()
         corehost::coreio::io_msg cooked{};
         cooked.descriptor.Function = CONSOLE_IO_USER_DEFINED;
         cooked.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
-        cooked.descriptor.OutputSize =
-            sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + sizeof(char16_t);
+        cooked.descriptor.OutputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + sizeof(char16_t);
         auto *cooked_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(cooked.body);
         cooked_header->ApiNumber = ConsolepReadConsole;
-        auto *cooked_request =
-            reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cooked.body + sizeof(CONSOLE_MSG_HEADER));
+        auto *cooked_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cooked.body + sizeof(CONSOLE_MSG_HEADER));
         cooked_request->Unicode = TRUE;
         if (pump.handle(cooked) != corehost::coreio::request_state::pending || !pump.pending())
         {
@@ -344,8 +342,8 @@ int main()
             return EXIT_FAILURE;
         }
         pump.terminate_input(reason);
-        const auto *completed_request = reinterpret_cast<const CONSOLE_READCONSOLE_MSG *>(
-            last_completed.body + sizeof(CONSOLE_MSG_HEADER));
+        const auto *completed_request =
+            reinterpret_cast<const CONSOLE_READCONSOLE_MSG *>(last_completed.body + sizeof(CONSOLE_MSG_HEADER));
         if (pump.pending() || last_completed.complete.IoStatus.Status != corehost::coreio::error::status_alerted ||
             completed_request->NumBytes != 0 || !kernel.input().empty())
         {

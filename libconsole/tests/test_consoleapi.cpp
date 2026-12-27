@@ -2021,8 +2021,7 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 3 * sizeof(char16_t);
     auto *cooked_a_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(cooked_a.body);
     cooked_a_header->ApiNumber = ConsolepReadConsole;
-    auto *cooked_a_request =
-        reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cooked_a.body + sizeof(CONSOLE_MSG_HEADER));
+    auto *cooked_a_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cooked_a.body + sizeof(CONSOLE_MSG_HEADER));
     cooked_a_request->Unicode = TRUE;
     pending_api.handle(cooked_a);
     pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'A'}});
@@ -2041,8 +2040,7 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + 3 * sizeof(char16_t);
     auto *cooked_b_header = reinterpret_cast<CONSOLE_MSG_HEADER *>(cooked_b.body);
     cooked_b_header->ApiNumber = ConsolepReadConsole;
-    auto *cooked_b_request =
-        reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cooked_b.body + sizeof(CONSOLE_MSG_HEADER));
+    auto *cooked_b_request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(cooked_b.body + sizeof(CONSOLE_MSG_HEADER));
     cooked_b_request->Unicode = TRUE;
     pending_api.handle(cooked_b);
     if (!pending_api.has_pending_read())
@@ -2052,8 +2050,7 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
     }
     pending_api.terminate_read(cooked_b, corehost::consoleapi::pending_read_kind::console_read,
                                corehost::coreio::error::status_alerted);
-    if (cooked_b.complete.IoStatus.Status != corehost::coreio::error::status_alerted ||
-        cooked_b_request->NumBytes != 0)
+    if (cooked_b.complete.IoStatus.Status != corehost::coreio::error::status_alerted || cooked_b_request->NumBytes != 0)
     {
         std::fprintf(stderr, "deferred cooked read termination failed\n");
         return EXIT_FAILURE;
@@ -2061,8 +2058,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
 
     pending_queue.push(corehost::consoleinput::input_event{corehost::consoleinput::key_event{u'\r'}});
     pending_api.handle(cooked_a);
-    const auto *cooked_a_output = reinterpret_cast<const char16_t *>(
-        cooked_a.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG));
+    const auto *cooked_a_output = reinterpret_cast<const char16_t *>(cooked_a.body + sizeof(CONSOLE_MSG_HEADER) +
+                                                                     sizeof(CONSOLE_READCONSOLE_MSG));
     if (pending_api.has_pending_read() || cooked_a_request->NumBytes != 3 * sizeof(char16_t) ||
         cooked_a_output[0] != u'A' || cooked_a_output[1] != u'\r' || cooked_a_output[2] != u'\n')
     {
@@ -2481,9 +2478,8 @@ static int run_console_api_pending_tests(console_api_fixture &fixture)
         return EXIT_FAILURE;
     }
     const auto combined_events = ctrl_api.collect_ctrl_events();
-    if (combined_events.size() != 2 || combined_events[0].first != CTRL_C_EVENT ||
-        combined_events[0].second != 42 || combined_events[1].first != CTRL_BREAK_EVENT ||
-        combined_events[1].second != 42)
+    if (combined_events.size() != 2 || combined_events[0].first != CTRL_C_EVENT || combined_events[0].second != 42 ||
+        combined_events[1].first != CTRL_BREAK_EVENT || combined_events[1].second != 42)
     {
         std::fprintf(stderr, "combined ctrl flags must deliver both events\n");
         return EXIT_FAILURE;

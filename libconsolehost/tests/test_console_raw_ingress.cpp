@@ -120,8 +120,8 @@ int main()
     raw_ingress.terminate_pending(cancelled_line, corehost::coreio::error::status_alerted);
     input_ingress.feed_input(u"B\r");
     const auto resumed_count = raw_ingress.read(std::span<char>{cooked, sizeof(cooked)});
-    if (cancelled_line.complete.IoStatus.Status != corehost::coreio::error::status_alerted ||
-        resumed_count != 3 || cooked[0] != 'B' || cooked[1] != '\r' || cooked[2] != '\n')
+    if (cancelled_line.complete.IoStatus.Status != corehost::coreio::error::status_alerted || resumed_count != 3 ||
+        cooked[0] != 'B' || cooked[1] != '\r' || cooked[2] != '\n')
     {
         std::fprintf(stderr, "cancelled RAW_READ line leaked into the next read\n");
         return EXIT_FAILURE;
