@@ -345,6 +345,33 @@ int main()
         }
     }
 
+    // 多个挂起读请求共享同一批缓冲输入时，一次 complete_pending 必须继续
+    // 完成后续请求，不能等下一次外部输入唤醒。
+    {
+        kernel.state().input_mode = 0;
+        kernel.input().clear();
+        corehost::coreio::io_msg first_raw{};
+        corehost::coreio::io_msg second_raw{};
+        first_raw.descriptor.Function = CONSOLE_IO_RAW_READ;
+        first_raw.descriptor.OutputSize = 1;
+        second_raw.descriptor.Function = CONSOLE_IO_RAW_READ;
+        second_raw.descriptor.OutputSize = 1;
+        if (pump.handle(first_raw) != corehost::coreio::request_state::pending ||
+            pump.handle(second_raw) != corehost::coreio::request_state::pending)
+        {
+            std::fprintf(stderr, "multiple raw reads did not suspend\n");
+            return EXIT_FAILURE;
+        }
+        kernel_ingress.feed_input(u"AB");
+        pump.complete_pending();
+        if (pump.pending() || last_completed.complete.IoStatus.Status != 0 ||
+            last_completed.complete.IoStatus.Information != 1 || last_completed.body[0] != 'B')
+        {
+            std::fprintf(stderr, "complete_pending did not drain all ready reads\n");
+            return EXIT_FAILURE;
+        }
+    }
+
     std::printf("console server frame pump test passed\n");
     return EXIT_SUCCESS;
 }

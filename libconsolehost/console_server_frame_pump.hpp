@@ -103,22 +103,20 @@ class console_server_frame_pump
 
     void complete_pending()
     {
-        if (pending_.empty())
+        while (!pending_.empty())
         {
-            return;
-        }
+            auto &front = pending_.front();
+            const bool completed =
+                front.kind != pending_kind::raw ? ingress_.handle(front.message) : ingress_.complete_pending(front.message);
+            if (!completed)
+            {
+                return;
+            }
 
-        auto &front = pending_.front();
-        const bool completed =
-            front.kind != pending_kind::raw ? ingress_.handle(front.message) : ingress_.complete_pending(front.message);
-        if (!completed)
-        {
-            return;
+            flush_output(front.message);
+            finish(front.message);
+            pending_.pop_front();
         }
-
-        flush_output(front.message);
-        finish(front.message);
-        pending_.pop_front();
     }
 
     [[nodiscard]] bool pending() const noexcept
