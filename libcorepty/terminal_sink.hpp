@@ -42,6 +42,7 @@ class terminal_sink
 
     ~terminal_sink() noexcept
     {
+        stop_event_.set();
         drain_pending();
     }
 
@@ -201,8 +202,8 @@ class terminal_sink
 
     void stop_and_join() noexcept
     {
-        drain_pending();
         stop_event_.set();
+        drain_pending();
     }
 
   private:
