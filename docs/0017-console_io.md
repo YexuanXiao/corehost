@@ -1283,7 +1283,7 @@ COM 启动时，控制台主机进程由 COM 调用激活。控制台客户端�
 
 1. 控制台主机调用 `NtCreateFile` 创建 `\Device\ConDrv\Server`；
 2. 控制台主机创建并登记 `InputAvailableEvent`；
-3. 控制台主机启动窗口会话并等待首条 CONNECT；
+3. 控制台主机启动窗口会话和请求循环；请求循环等待首条 CONNECT，但启动线程不等待 CONNECT；
 4. 控制台主机创建 `\Reference`、`\Input`、`\Output` 和标准错误复制句柄；
 5. 控制台主机调用 `CreateProcessW`，用 `STARTUPINFOEXW` 传入标准句柄、`PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 和 `PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE`；
 6. 客户端发起 CONNECT；
@@ -2005,7 +2005,7 @@ VOID DeleteProcThreadAttributeList(
 |---|---|---|
 | `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` | `{ \Input, \Output, 标准错误复制句柄 }` | `3 * sizeof(HANDLE)` |
 | `PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE` | `&\Reference` 句柄值 | `sizeof(HANDLE)` |
-| `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` | `&hPC` | `sizeof(HPCON)` |
+| `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` | `hPC`（HPCON 值本身，不是 `&hPC`） | `sizeof(HPCON)` |
 
 属性列表在调用 `CreateProcessW` 前通过 `InitializeProcThreadAttributeList` 初始化，并在最后调用 `DeleteProcThreadAttributeList`。`UpdateProcThreadAttribute` 的 `lpAttributeList` 指向该属性列表，`dwFlags` 为 0，`lpPreviousValue` 和 `lpReturnSize` 为 `NULL`；`InitializeProcThreadAttributeList` 的 `lpAttributeList` 指向列表，`dwAttributeCount` 是设置的属性数量，`dwFlags` 为 0，`lpSize` 是列表所需/已分配大小；`DeleteProcThreadAttributeList` 的 `lpAttributeList` 指向同一列表。
 
