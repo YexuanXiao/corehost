@@ -342,11 +342,11 @@ class terminal_sink
                 assert(wait.signaled());
                 if (wait.index == 0)
                 {
-                    break;
+                    thread_.join();
+                    return;
                 }
                 (void)::CancelSynchronousIo(thread_.get());
             }
-            return;
         }
         thread_.join();
     }
