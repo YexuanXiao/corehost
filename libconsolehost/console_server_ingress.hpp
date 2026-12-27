@@ -79,6 +79,11 @@ class console_server_ingress
         return kernel_.pending_kind();
     }
 
+    [[nodiscard]] bool raw_line_mode() const noexcept
+    {
+        return raw_.line_input_mode();
+    }
+
     // Large outputs have already been placed in the request's output payload.
     // Write them to the client before the completion is submitted, matching
     // conhost's ReleaseMessageBuffers/WriteOutput ordering. Small outputs stay

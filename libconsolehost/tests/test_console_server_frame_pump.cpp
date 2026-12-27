@@ -23,6 +23,23 @@ void capture_completion(win32::handle_view, corehost::coreio::io_msg &message) n
 {
     last_completed = message;
 }
+
+corehost::coreio::io_msg make_read_console_message(std::uintptr_t process, std::uint64_t identifier,
+                                                   std::size_t capacity_units)
+{
+    corehost::coreio::io_msg message{};
+    message.descriptor.Function = CONSOLE_IO_USER_DEFINED;
+    message.descriptor.Process = process;
+    message.descriptor.Identifier = LUID{static_cast<DWORD>(identifier), 0};
+    message.descriptor.InputSize = sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG);
+    message.descriptor.OutputSize =
+        sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG) + capacity_units * sizeof(char16_t);
+    auto *header = reinterpret_cast<CONSOLE_MSG_HEADER *>(message.body);
+    header->ApiNumber = ConsolepReadConsole;
+    auto *request = reinterpret_cast<CONSOLE_READCONSOLE_MSG *>(message.body + sizeof(CONSOLE_MSG_HEADER));
+    request->Unicode = TRUE;
+    return message;
+}
 } // namespace
 
 int main()
@@ -375,6 +392,113 @@ int main()
             last_completed.complete.IoStatus.Information != 1 || last_completed.body[0] != 'B')
         {
             std::fprintf(stderr, "complete_pending did not drain all ready reads\n");
+            return EXIT_FAILURE;
+        }
+    }
+
+    // Processed VT Ctrl+C must complete a pending line-mode RAW_READ, but
+    // must not terminate a pending non-line RAW_READ.
+    {
+        kernel.state().input_mode =
+            corehost::interop::win32::enable_line_input | corehost::interop::win32::enable_processed_input;
+        kernel.input().clear();
+        corehost::coreio::io_msg raw_line{};
+        raw_line.descriptor.Function = CONSOLE_IO_RAW_READ;
+        raw_line.descriptor.OutputSize = 1;
+        if (pump.handle(raw_line) != corehost::coreio::request_state::pending || !pump.pending())
+        {
+            std::fprintf(stderr, "raw line read did not suspend\n");
+            return EXIT_FAILURE;
+        }
+        kernel_ingress.feed_input(u"\x03");
+        const auto reason = kernel.api().take_input_termination();
+        if (reason != corehost::consoleapi::read_termination::ctrl_c)
+        {
+            std::fprintf(stderr, "raw line ETX did not record ctrl+c\n");
+            return EXIT_FAILURE;
+        }
+        pump.terminate_input(reason);
+        if (pump.pending() || last_completed.complete.IoStatus.Status != corehost::coreio::error::status_alerted ||
+            last_completed.complete.IoStatus.Information != 0 || !kernel.input().empty())
+        {
+            std::fprintf(stderr, "line-mode RAW_READ was not terminated by VT Ctrl+C\n");
+            return EXIT_FAILURE;
+        }
+
+        kernel.state().input_mode = corehost::interop::win32::enable_processed_input;
+        kernel.input().clear();
+        corehost::coreio::io_msg raw_unbuffered{};
+        raw_unbuffered.descriptor.Function = CONSOLE_IO_RAW_READ;
+        raw_unbuffered.descriptor.OutputSize = 1;
+        if (pump.handle(raw_unbuffered) != corehost::coreio::request_state::pending)
+        {
+            std::fprintf(stderr, "non-line raw read did not suspend\n");
+            return EXIT_FAILURE;
+        }
+        kernel_ingress.feed_input(u"\x03");
+        const auto unbuffered_reason = kernel.api().take_input_termination();
+        if (unbuffered_reason != corehost::consoleapi::read_termination::ctrl_c)
+        {
+            std::fprintf(stderr, "non-line raw ETX did not record ctrl+c\n");
+            return EXIT_FAILURE;
+        }
+        pump.terminate_input(unbuffered_reason);
+        if (!pump.pending())
+        {
+            std::fprintf(stderr, "non-line RAW_READ was incorrectly terminated by Ctrl+C\n");
+            return EXIT_FAILURE;
+        }
+        pump.terminate_input(corehost::consoleapi::read_termination::handle_closing);
+        if (pump.pending())
+        {
+            std::fprintf(stderr, "non-line RAW_READ cleanup failed\n");
+            return EXIT_FAILURE;
+        }
+    }
+
+    // A retry after SetConsoleMode changes line input must update the queued
+    // pending kind so later termination clears the cooked-read ownership.
+    {
+        kernel.state().input_mode = 0;
+        kernel.input().clear();
+        auto first = make_read_console_message(42, 1, 3);
+        if (pump.handle(first) != corehost::coreio::request_state::pending)
+        {
+            std::fprintf(stderr, "unbuffered console read did not suspend\n");
+            return EXIT_FAILURE;
+        }
+        kernel.state().input_mode = corehost::interop::win32::enable_line_input;
+        kernel_ingress.feed_input(u"A");
+        pump.complete_pending();
+        if (!pump.pending())
+        {
+            std::fprintf(stderr, "changed-mode console read did not stay pending\n");
+            return EXIT_FAILURE;
+        }
+        pump.terminate_input(corehost::consoleapi::read_termination::ctrl_break);
+        if (pump.pending() || last_completed.complete.IoStatus.Status != corehost::coreio::error::status_alerted)
+        {
+            std::fprintf(stderr, "changed-mode console read termination failed\n");
+            return EXIT_FAILURE;
+        }
+
+        auto second = make_read_console_message(43, 2, 3);
+        if (pump.handle(second) != corehost::coreio::request_state::pending)
+        {
+            std::fprintf(stderr, "second cooked read did not suspend\n");
+            return EXIT_FAILURE;
+        }
+        kernel_ingress.feed_input(u"B\r");
+        pump.complete_pending();
+        const auto *completed_request =
+            reinterpret_cast<const CONSOLE_READCONSOLE_MSG *>(last_completed.body + sizeof(CONSOLE_MSG_HEADER));
+        const auto *output = reinterpret_cast<const char16_t *>(
+            last_completed.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG));
+        if (pump.pending() || last_completed.complete.IoStatus.Status != 0 ||
+            completed_request->NumBytes != 3 * sizeof(char16_t) || output[0] != u'B' || output[1] != u'\r' ||
+            output[2] != u'\n')
+        {
+            std::fprintf(stderr, "cooked ownership was not released after pending-kind refresh\n");
             return EXIT_FAILURE;
         }
     }

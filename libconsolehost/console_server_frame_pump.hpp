@@ -98,6 +98,7 @@ class console_server_frame_pump
         auto &pending = pending_.back();
         pending.message = std::move(message);
         pending.kind = api ? from_api_kind(ingress_.pending_kind()) : pending_kind::raw;
+        pending.raw_line = !api && ingress_.raw_line_mode();
         return coreio::request_state::pending;
     }
 
@@ -110,6 +111,14 @@ class console_server_frame_pump
                                                                    : ingress_.complete_pending(front.message);
             if (!completed)
             {
+                if (front.kind == pending_kind::raw)
+                {
+                    front.raw_line = ingress_.raw_line_mode();
+                }
+                else
+                {
+                    front.kind = from_api_kind(ingress_.pending_kind());
+                }
                 return;
             }
 
@@ -128,7 +137,7 @@ class console_server_frame_pump
     {
         for (auto it = pending_.begin(); it != pending_.end();)
         {
-            if (!terminates(it->kind, reason))
+            if (!terminates(it->kind, it->raw_line, reason))
             {
                 ++it;
                 continue;
@@ -182,16 +191,18 @@ class console_server_frame_pump
     {
         coreio::io_msg message;
         pending_kind kind{};
+        bool raw_line{};
     };
 
-    [[nodiscard]] static bool terminates(pending_kind kind, consoleapi::read_termination reason) noexcept
+    [[nodiscard]] static bool terminates(pending_kind kind, bool raw_line,
+                                         consoleapi::read_termination reason) noexcept
     {
         switch (reason)
         {
         case consoleapi::read_termination::none:
             return false;
         case consoleapi::read_termination::ctrl_c:
-            return kind == pending_kind::console_read;
+            return kind == pending_kind::console_read || (kind == pending_kind::raw && raw_line);
         case consoleapi::read_termination::ctrl_break:
             return kind != pending_kind::console_input;
         case consoleapi::read_termination::handle_closing:
