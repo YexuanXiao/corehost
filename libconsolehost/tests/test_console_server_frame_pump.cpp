@@ -276,11 +276,20 @@ int main()
             std::fprintf(stderr, "WriteConsoleW consumed the pending input request\n");
             return EXIT_FAILURE;
         }
-        if (last_completed.complete.IoStatus.Status != 0)
+        if (write.complete.IoStatus.Status != 0)
         {
             std::fprintf(stderr, "WriteConsoleW failed while input was pending: %08x\n",
-                         static_cast<unsigned>(last_completed.complete.IoStatus.Status));
+                         static_cast<unsigned>(write.complete.IoStatus.Status));
             return EXIT_FAILURE;
+        }
+        constexpr std::u16string_view expected_screen{u"Hello"};
+        for (std::size_t i = 0; i < expected_screen.size(); ++i)
+        {
+            if (kernel.screen().at(i, 0).primary() != expected_screen[i])
+            {
+                std::fprintf(stderr, "WriteConsoleW did not reach the screen\n");
+                return EXIT_FAILURE;
+            }
         }
     }
 
