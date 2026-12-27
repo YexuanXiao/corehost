@@ -215,14 +215,15 @@ class terminal_sink
         return closed_event_.view();
     }
 
-    void wait_output_idle()
+    void wait_enqueued_output()
     {
         if (!async_)
         {
             return;
         }
         std::unique_lock<win32::srwlock> lock{queue_mutex_};
-        while (outstanding_frames_ != 0)
+        const auto target = enqueued_frames_;
+        while (completed_frames_ < target)
         {
             queue_condition_.wait(lock);
         }
@@ -265,7 +266,7 @@ class terminal_sink
             std::unique_lock<win32::srwlock> lock{queue_mutex_};
             queued_frames_.emplace_back();
             queued_frames_.back().swap(frame);
-            ++outstanding_frames_;
+            ++enqueued_frames_;
             if (!free_frames_.empty())
             {
                 writer_.buffer().swap(free_frames_.back());
@@ -281,8 +282,7 @@ class terminal_sink
         std::unique_lock<win32::srwlock> lock{queue_mutex_};
         free_frames_.emplace_back();
         free_frames_.back().swap(frame);
-        assert(outstanding_frames_ != 0);
-        --outstanding_frames_;
+        ++completed_frames_;
         queue_condition_.notify_all();
     }
 
@@ -326,7 +326,7 @@ class terminal_sink
         std::unique_lock<win32::srwlock> lock{queue_mutex_};
         queued_frames_.clear();
         free_frames_.clear();
-        outstanding_frames_ = 0;
+        completed_frames_ = enqueued_frames_;
         queue_condition_.notify_all();
     }
 
@@ -505,7 +505,8 @@ class terminal_sink
     win32::condition_variable queue_condition_;
     bizwen::deque<vtserializer::byte_buffer> queued_frames_;
     std::vector<vtserializer::byte_buffer> free_frames_;
-    std::size_t outstanding_frames_{};
+    std::uint64_t enqueued_frames_{};
+    std::uint64_t completed_frames_{};
     win32::basic_thread thread_;
     vtstate::terminal_progress progress_;
     bool shadow_unknown_{};

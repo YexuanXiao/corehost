@@ -121,7 +121,7 @@ class conpty_app
         }
         if (!win32::wait_one(stop_event_, 0).signaled())
         {
-            carrier_.wait_output_idle();
+            carrier_.wait_enqueued_output();
         }
 
         // CTRL_CLOSE 不在退出主路径投递，而是在 vt_in 读到 EOF 的清理里发。
