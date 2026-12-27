@@ -215,6 +215,19 @@ class terminal_sink
         return closed_event_.view();
     }
 
+    void wait_output_idle()
+    {
+        if (!async_)
+        {
+            return;
+        }
+        std::unique_lock<win32::srwlock> lock{queue_mutex_};
+        while (outstanding_frames_ != 0)
+        {
+            queue_condition_.wait(lock);
+        }
+    }
+
     void stop_and_join() noexcept
     {
         stop_event_.set();
@@ -252,6 +265,7 @@ class terminal_sink
             std::unique_lock<win32::srwlock> lock{queue_mutex_};
             queued_frames_.emplace_back();
             queued_frames_.back().swap(frame);
+            ++outstanding_frames_;
             if (!free_frames_.empty())
             {
                 writer_.buffer().swap(free_frames_.back());
@@ -267,6 +281,9 @@ class terminal_sink
         std::unique_lock<win32::srwlock> lock{queue_mutex_};
         free_frames_.emplace_back();
         free_frames_.back().swap(frame);
+        assert(outstanding_frames_ != 0);
+        --outstanding_frames_;
+        queue_condition_.notify_all();
     }
 
     void run_writer()
@@ -309,6 +326,8 @@ class terminal_sink
         std::unique_lock<win32::srwlock> lock{queue_mutex_};
         queued_frames_.clear();
         free_frames_.clear();
+        outstanding_frames_ = 0;
+        queue_condition_.notify_all();
     }
 
     void write_queued_frame(vtserializer::byte_buffer &frame)
@@ -483,8 +502,10 @@ class terminal_sink
     win32::event write_in_progress_{win32::create_tag, true, false};
     OVERLAPPED overlapped_{};
     win32::srwlock queue_mutex_;
+    win32::condition_variable queue_condition_;
     bizwen::deque<vtserializer::byte_buffer> queued_frames_;
     std::vector<vtserializer::byte_buffer> free_frames_;
+    std::size_t outstanding_frames_{};
     win32::basic_thread thread_;
     vtstate::terminal_progress progress_;
     bool shadow_unknown_{};

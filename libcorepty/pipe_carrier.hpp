@@ -101,6 +101,11 @@ class pipe_carrier
         return sink_.closed_event();
     }
 
+    void wait_output_idle()
+    {
+        sink_.wait_output_idle();
+    }
+
     void stop_and_join()
     {
         sink_.stop_and_join();

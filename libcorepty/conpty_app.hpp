@@ -119,6 +119,10 @@ class conpty_app
             carrier_.write_private_mode(console::private_mode::focus_events, false);
             carrier_.write_private_mode(console::private_mode::win32_input, false);
         }
+        if (!win32::wait_one(stop_event_, 0).signaled())
+        {
+            carrier_.wait_output_idle();
+        }
 
         // CTRL_CLOSE 不在退出主路径投递，而是在 vt_in 读到 EOF 的清理里发。
     }
