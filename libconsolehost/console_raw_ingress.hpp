@@ -276,8 +276,7 @@ class console_raw_ingress
 
     [[nodiscard]] bool owns_line(const coreio::io_msg &message) const noexcept
     {
-        return line_owner_active_ &&
-               line_owner_process_ == static_cast<std::uintptr_t>(message.descriptor.Process) &&
+        return line_owner_active_ && line_owner_process_ == static_cast<std::uintptr_t>(message.descriptor.Process) &&
                line_owner_identifier_ == request_identifier(message);
     }
 

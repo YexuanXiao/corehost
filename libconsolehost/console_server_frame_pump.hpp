@@ -194,8 +194,7 @@ class console_server_frame_pump
         bool raw_line{};
     };
 
-    [[nodiscard]] static bool terminates(pending_kind kind, bool raw_line,
-                                         consoleapi::read_termination reason) noexcept
+    [[nodiscard]] static bool terminates(pending_kind kind, bool raw_line, consoleapi::read_termination reason) noexcept
     {
         switch (reason)
         {

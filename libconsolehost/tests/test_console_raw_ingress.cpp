@@ -151,10 +151,9 @@ int main()
     }
     raw_ingress.terminate_pending(other_line, corehost::coreio::error::status_alerted);
     input_ingress.feed_input(u"Y\r");
-    if (!raw_ingress.complete_pending(owner_line) ||
-        owner_line.complete.IoStatus.Status != 0 || owner_line.complete.IoStatus.Information != 4 ||
-        owner_line.body[0] != 'X' || owner_line.body[1] != 'Y' || owner_line.body[2] != '\r' ||
-        owner_line.body[3] != '\n')
+    if (!raw_ingress.complete_pending(owner_line) || owner_line.complete.IoStatus.Status != 0 ||
+        owner_line.complete.IoStatus.Information != 4 || owner_line.body[0] != 'X' || owner_line.body[1] != 'Y' ||
+        owner_line.body[2] != '\r' || owner_line.body[3] != '\n')
     {
         std::fprintf(stderr, "other RAW_READ termination discarded the owner's partial line\n");
         return EXIT_FAILURE;

@@ -492,8 +492,8 @@ int main()
         pump.complete_pending();
         const auto *completed_request =
             reinterpret_cast<const CONSOLE_READCONSOLE_MSG *>(last_completed.body + sizeof(CONSOLE_MSG_HEADER));
-        const auto *output = reinterpret_cast<const char16_t *>(
-            last_completed.body + sizeof(CONSOLE_MSG_HEADER) + sizeof(CONSOLE_READCONSOLE_MSG));
+        const auto *output = reinterpret_cast<const char16_t *>(last_completed.body + sizeof(CONSOLE_MSG_HEADER) +
+                                                                sizeof(CONSOLE_READCONSOLE_MSG));
         if (pump.pending() || last_completed.complete.IoStatus.Status != 0 ||
             completed_request->NumBytes != 3 * sizeof(char16_t) || output[0] != u'B' || output[1] != u'\r' ||
             output[2] != u'\n')
