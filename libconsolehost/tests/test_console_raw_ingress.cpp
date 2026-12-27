@@ -127,6 +127,39 @@ int main()
         return EXIT_FAILURE;
     }
 
+    // 另一个 raw 请求被终止时，不能清掉仍由原请求持有的部分行。
+    kernel.state().input_mode = corehost::interop::win32::enable_line_input;
+    corehost::coreio::io_msg owner_line{};
+    owner_line.descriptor.Process = 42;
+    owner_line.descriptor.Identifier = LUID{1, 0};
+    owner_line.descriptor.OutputSize = sizeof(owner_line.body);
+    corehost::coreio::io_msg other_line{};
+    other_line.descriptor.Process = 43;
+    other_line.descriptor.Identifier = LUID{2, 0};
+    other_line.descriptor.OutputSize = sizeof(other_line.body);
+
+    input_ingress.feed_input(u"X");
+    if (raw_ingress.handle_raw_read(owner_line))
+    {
+        std::fprintf(stderr, "owned line RAW_READ did not suspend\n");
+        return EXIT_FAILURE;
+    }
+    if (raw_ingress.handle_raw_read(other_line))
+    {
+        std::fprintf(stderr, "second line RAW_READ did not defer\n");
+        return EXIT_FAILURE;
+    }
+    raw_ingress.terminate_pending(other_line, corehost::coreio::error::status_alerted);
+    input_ingress.feed_input(u"Y\r");
+    if (!raw_ingress.complete_pending(owner_line) ||
+        owner_line.complete.IoStatus.Status != 0 || owner_line.complete.IoStatus.Information != 4 ||
+        owner_line.body[0] != 'X' || owner_line.body[1] != 'Y' || owner_line.body[2] != '\r' ||
+        owner_line.body[3] != '\n')
+    {
+        std::fprintf(stderr, "other RAW_READ termination discarded the owner's partial line\n");
+        return EXIT_FAILURE;
+    }
+
     std::printf("console raw ingress test passed\n");
     return EXIT_SUCCESS;
 }

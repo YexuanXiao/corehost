@@ -9,8 +9,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <span>
@@ -74,8 +76,16 @@ class console_raw_ingress
 
     void terminate_pending(coreio::io_msg &message, LONG status) noexcept
     {
-        reset_line_session();
+        if (owns_line(message))
+        {
+            reset_line_session();
+        }
         coreio::prepare_completion(message, status, 0, nullptr, 0);
+    }
+
+    [[nodiscard]] bool line_input_mode() const noexcept
+    {
+        return context_.state().line_input();
     }
 
     [[nodiscard]] bool take_alerted() noexcept
@@ -112,11 +122,21 @@ class console_raw_ingress
 
     [[nodiscard]] bool complete_read(coreio::io_msg &message)
     {
+        if (line_owner_active_ && !owns_line(message))
+        {
+            return false;
+        }
+        if (line_owner_active_ && !context_.state().line_input())
+        {
+            reset_line_session();
+        }
+
         std::size_t capacity = 0;
         auto *output = raw_output(message, capacity);
         const auto written = read(std::span<char>{reinterpret_cast<char *>(output), capacity});
         if (written != 0)
         {
+            release_line_owner(message);
             if (message.output_external)
             {
                 coreio::prepare_completion(message, 0, written, nullptr, 0);
@@ -130,6 +150,7 @@ class console_raw_ingress
 
         if (take_alerted())
         {
+            release_line_owner(message);
             coreio::prepare_completion(message, coreio::error::status_alerted, 0, nullptr, 0);
             return true;
         }
@@ -137,10 +158,22 @@ class console_raw_ingress
         if (eof())
         {
             eof_ = false;
+            release_line_owner(message);
             coreio::prepare_completion(message, 0, 0, nullptr, 0);
             return true;
         }
 
+        if (line_input_mode())
+        {
+            if (!line_owner_active_)
+            {
+                set_line_owner(message);
+            }
+        }
+        else
+        {
+            release_line_owner(message);
+        }
         return false;
     }
 
@@ -236,12 +269,45 @@ class console_raw_ingress
         reset_line_session();
     }
 
+    [[nodiscard]] static std::uint64_t request_identifier(const coreio::io_msg &message) noexcept
+    {
+        return std::bit_cast<std::uint64_t>(message.descriptor.Identifier);
+    }
+
+    [[nodiscard]] bool owns_line(const coreio::io_msg &message) const noexcept
+    {
+        return line_owner_active_ &&
+               line_owner_process_ == static_cast<std::uintptr_t>(message.descriptor.Process) &&
+               line_owner_identifier_ == request_identifier(message);
+    }
+
+    void set_line_owner(const coreio::io_msg &message) noexcept
+    {
+        line_owner_active_ = true;
+        line_owner_process_ = static_cast<std::uintptr_t>(message.descriptor.Process);
+        line_owner_identifier_ = request_identifier(message);
+    }
+
+    void release_line_owner(const coreio::io_msg &message) noexcept
+    {
+        if (!owns_line(message))
+        {
+            return;
+        }
+        line_owner_active_ = false;
+        line_owner_process_ = 0;
+        line_owner_identifier_ = 0;
+    }
+
     void reset_line_session() noexcept
     {
         line_.reset();
         line_started_ = false;
         line_echo_columns_ = 0;
         line_echo_text_.clear();
+        line_owner_active_ = false;
+        line_owner_process_ = 0;
+        line_owner_identifier_ = 0;
     }
 
     void cooked_event(const consoleinput::input_event &event)
@@ -388,6 +454,9 @@ class console_raw_ingress
     bool eof_{};
     bool alerted_{};
     bool line_started_{};
+    bool line_owner_active_{};
+    std::uintptr_t line_owner_process_{};
+    std::uint64_t line_owner_identifier_{};
 };
 
 } // namespace corehost::consolehost
