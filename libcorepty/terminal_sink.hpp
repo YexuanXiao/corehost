@@ -25,14 +25,14 @@
 namespace corehost::conptyio
 {
 
-// ConPTY output sink. Output is composed under the console lock. By default the
-// composing thread also submits it; the ConPTY app enables the output worker so
-// pipe submission never blocks the console lock. The synchronous mode keeps the
-// single front/back buffer model used by direct sink users and tests.
+// ConPTY output sink. Output is composed under the console lock and submitted by
+// an output worker by default, so pipe submission never blocks the console lock.
+// Callers that need deterministic blocking can explicitly choose synchronous
+// mode; it keeps the single front/back buffer model used by direct tests.
 class terminal_sink
 {
   public:
-    terminal_sink(terminal_writer &writer, console::console_context &context, bool async = false)
+    terminal_sink(terminal_writer &writer, console::console_context &context, bool async = true)
         : writer_{writer}, context_{context}, stop_event_{win32::create_tag, true, false},
           closed_event_{win32::create_tag, true, false}, is_overlapped_{win32::handle_is_async(writer.output())},
           async_{async}

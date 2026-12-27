@@ -99,7 +99,7 @@ int main()
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 2}, processes, objects, window, payload, input_event.view()};
-    corehost::conpty::pipe_carrier carrier{win32::handle_view{write_pipe}, false, kernel.context()};
+    corehost::conpty::pipe_carrier carrier{win32::handle_view{write_pipe}, false, kernel.context(), false};
     corehost::consoleapi::console_api<corehost::conpty::conpty_console_surface> api{
         kernel.screen(), kernel.state(), kernel.input(), objects,
         window,          processes,      payload,        corehost::conpty::conpty_console_surface{carrier}};

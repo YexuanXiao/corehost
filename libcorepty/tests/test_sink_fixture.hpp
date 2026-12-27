@@ -8,7 +8,7 @@ namespace corehost::conptyio
 struct test_terminal_sink : public terminal_sink
 {
     test_terminal_sink(terminal_writer &writer, console::console_kernel &kernel)
-        : terminal_sink{writer, kernel.context()}
+        : terminal_sink{writer, kernel.context(), false}
     {
     }
 
