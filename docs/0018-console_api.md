@@ -21,8 +21,6 @@ API 通用校验和完成规则见 0017 §6.3；ConDrv 请求、完成和对象�
 | 0x01000006 | `ConsolepWriteConsole` | `CONSOLE_WRITECONSOLE_MSG` |
 | 0x01000008 | `ConsolepGetLangId` | `CONSOLE_LANGID_MSG` |
 
-`ConsolepGetLangId` 列入此表是因为它有固定错误结果，不属于 §5 的通用未实现 API 规则。
-
 ### 1.2 Layer 2
 
 | API 号 | API | 请求消息 |
@@ -79,6 +77,7 @@ API 通用校验和完成规则见 0017 §6.3；ConDrv 请求、完成和对象�
 ## 2. Layer 1 API 消息
 
 Layer 1 API 使用 `CONSOLE_MSG_HEADER` 和 0017 §6.1 的 USER_DEFINED 外层。以下只列实际处理的 Layer 1 API；其字段语义、前置条件和后置条件如下。
+
 ### 2.1 `ConsolepGetCP`
 
 ```c
@@ -594,4 +593,4 @@ typedef struct _CONSOLE_GETHISTORY_MSG {
 
 ## 5. 旧版和未实现 API
 
-ABI 头文件还定义了控制台当前不处理的 Layer 1/2/3 API。这些 API 不列入 §1–§4；调用方发送这些 API 时，服务器按 0017 §6.3.6 返回相应的不支持/非法功能状态。该规则对所有未实现的旧版 API 统一适用，本文档不再逐项列出它们，也不为它们定义成功的空操作行为。§2.7 中固定返回 `STATUS_NOT_SUPPORTED` 的 `ConsolepGetLangId` 不属于这些未实现 API，按 §2.7 单独规定处理。
+ABI 头文件还定义了控制台当前不处理的 Layer 1/2/3 API。这些 API 不列入 §1–§4；调用方发送这些 API 时，服务器按 0017 §6.3.6 返回相应的不支持/非法功能状态。该规则对所有未实现的旧版 API 统一适用，本文档不再逐项列出它们，也不为它们定义成功的空操作行为。
