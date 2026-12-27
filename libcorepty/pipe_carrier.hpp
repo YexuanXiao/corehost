@@ -2,9 +2,9 @@
 
 // ConPTY 载体（L4）：把中立的 console_output 序列化成 VT 字节并写到 vt_out。
 //
-// 载体不再拥有输出线程：状态变更线程持 console lock 生成字节，直接提交给
-// terminal_sink。terminal_sink 保留 front/back 两代缓冲和一个 overlapped 写；
-// 终端过慢时提交路径会阻塞（与 conhost VtIo 一致），没有额外输出队列。
+// 状态变更线程持 console lock 生成字节，按序交给 terminal_sink。ConPTY app
+// 启用输出 worker，在锁外提交管道，终端过慢时不会阻塞输入处理；直接使用
+// pipe_carrier 的同步模式仍保留 front/back 两代缓冲和一个 overlapped 写。
 // 载体建立（P7b）时的初始输出也归这里，而不是 app 的构造体。
 
 #include "libconsole/console_output.hpp"
@@ -23,8 +23,9 @@ namespace corehost::conpty
 class pipe_carrier
 {
   public:
-    pipe_carrier(win32::handle_view vt_out, bool inherit_cursor, console::console_context &context)
-        : writer_{vt_out}, sink_{writer_, context}
+    pipe_carrier(win32::handle_view vt_out, bool inherit_cursor, console::console_context &context,
+                 bool async = false)
+        : writer_{vt_out}, sink_{writer_, context, async}
     {
         // 清屏 + 归位 + Focus Event Mode + Win32 Input Mode；inherit_cursor 时请求一次光标位置。
         vtserializer::append_clear_screen(writer_.buffer());

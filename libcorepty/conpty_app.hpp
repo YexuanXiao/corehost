@@ -44,7 +44,7 @@ class conpty_app
               size, input_event, {}, text_measurement, ambiguous_is_wide, console::console_state::terminal_output_mode,
               0},
           window_{connection.server}, input_{vt_in, *this}, signal_{signal, *this},
-          stop_event_{win32::create_tag, true, false}, carrier_{vt_out, inherit_cursor, context_},
+          stop_event_{win32::create_tag, true, false}, carrier_{vt_out, inherit_cursor, context_, true},
           api_{context_.screen(), context_.state(), context_.input(), objects_,
                window_endpoint_,  processes,        payload_,         conpty_console_surface{carrier_}},
           session_{transport, std::move(connection), connection.server, context_, api_, processes, objects_, *this}
@@ -74,7 +74,7 @@ class conpty_app
         session_.start();
 
         // 输入、信号、ConDrv 都由各自读线程持锁直写。主循环只处理关闭信号
-        // 和 pseudo window 的 visibility 事件；输出由状态变更线程直接提交。
+        // 和 pseudo window 的 visibility 事件；输出由 carrier 的输出 worker 写。
         for (;;)
         {
             const auto result = win32::wait_any(stop_event_, window_.close_requested_event(), session_.stopped_event(),
