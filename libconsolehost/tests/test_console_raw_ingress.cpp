@@ -96,10 +96,34 @@ int main()
         return EXIT_FAILURE;
     }
 
+    // processed input 开启时 ETX 由统一控制键入口消费；关闭时它才会作为
+    // 普通输入进入 raw 行编辑器，并走 raw 行内的 alerted 路径。
+    kernel.state().input_mode &= ~corehost::interop::win32::enable_processed_input;
     input_ingress.feed_input(u"\x03");
     if (raw_ingress.read(std::span<char>{cooked, sizeof(cooked)}) != 0 || !raw_ingress.take_alerted())
     {
         std::fprintf(stderr, "cooked alert failed\n");
+        return EXIT_FAILURE;
+    }
+    kernel.state().input_mode |= corehost::interop::win32::enable_processed_input;
+
+    // 行输入 RAW_READ 被 Ctrl+Break 终止后，未提交的部分行必须丢弃；
+    // 已经完成的行缓冲 raw_ 不属于这次取消，下一次读取应从新输入开始。
+    input_ingress.feed_input(u"A");
+    corehost::coreio::io_msg cancelled_line{};
+    cancelled_line.descriptor.OutputSize = sizeof(cancelled_line.body);
+    if (raw_ingress.handle_raw_read(cancelled_line))
+    {
+        std::fprintf(stderr, "partial line RAW_READ did not suspend\n");
+        return EXIT_FAILURE;
+    }
+    raw_ingress.terminate_pending(cancelled_line, corehost::coreio::error::status_alerted);
+    input_ingress.feed_input(u"B\r");
+    const auto resumed_count = raw_ingress.read(std::span<char>{cooked, sizeof(cooked)});
+    if (cancelled_line.complete.IoStatus.Status != corehost::coreio::error::status_alerted ||
+        resumed_count != 3 || cooked[0] != 'B' || cooked[1] != '\r' || cooked[2] != '\n')
+    {
+        std::fprintf(stderr, "cancelled RAW_READ line leaked into the next read\n");
         return EXIT_FAILURE;
     }
 

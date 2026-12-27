@@ -74,6 +74,7 @@ class console_raw_ingress
 
     void terminate_pending(coreio::io_msg &message, LONG status) noexcept
     {
+        reset_line_session();
         coreio::prepare_completion(message, status, 0, nullptr, 0);
     }
 
@@ -232,6 +233,11 @@ class console_raw_ingress
         {
             write_echo_text(u"\r\n");
         }
+        reset_line_session();
+    }
+
+    void reset_line_session() noexcept
+    {
         line_.reset();
         line_started_ = false;
         line_echo_columns_ = 0;
@@ -297,7 +303,7 @@ class console_raw_ingress
         else if (character == 0x03)
         {
             alerted_ = true;
-            line_.reset();
+            reset_line_session();
         }
         else if (character == 0x1A)
         {
