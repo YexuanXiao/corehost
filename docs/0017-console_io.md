@@ -2,7 +2,7 @@
 
 ## 0. 适用范围和用途
 
-本文描述 Windows 控制台主机端的 I/O 协议、ABI 和启动方式，供控制台主机实现者使用。
+本文描述 Windows 控制台主机端的 I/O 协议、ABI 和启动方式。
 
 本文覆盖：
 
@@ -30,12 +30,12 @@
 | 控制台 | 一个控制台会话，包括它的输入对象、输出对象、进程、句柄和 I/O 状态。一个控制台只有一个逻辑上的 server 对象。 |
 | ConDrv | Windows 控制台内核驱动；客户端控制台句柄的请求通过它到达 server 对象。 |
 | server 对象 | `\Device\ConDrv\Server` 代表的控制台请求对象；每个控制台有一个逻辑 server 对象。 |
-| 控制台主机 | 持有并使用 server 对象句柄、处理 ConDrv 控制台请求并为控制台程序提供服务的进程。一个控制台可以由多个控制台主机进程（例如 handoff 前后的进程）分别持有同一 server 对象的句柄并处理。 |
+| 控制台主机 | 持有并使用 server 对象句柄、处理 ConDrv 控制台请求并为控制台程序提供服务的进程。一个控制台可以由多个控制台主机进程（例如 console handoff 前后的进程）分别持有同一 server 对象的句柄并处理。 |
 | server 句柄 | 指向 `\Device\ConDrv\Server` 对象的进程内句柄。一个 server 对象可以同时有多个进程内句柄，也可以由多个控制台主机进程持有并处理；它不是客户端程序的控制台输入/输出句柄。 |
 | HPCON | `CreatePseudoConsole` 返回的伪控制台句柄；只用于直接 ConPTY 模式，不是 server 句柄。 |
 | 客户端进程 | 使用控制台句柄、通过 ConDrv 与控制台主机交互的进程。 |
 | 控制台句柄 | 控制台主机为客户端进程返回的 `\Input` 或 `\Output` 句柄；客户端通过它们访问控制台输入/输出对象并提交对应的 API 请求。 |
-| 引用句柄 | 相对 server 句柄创建的 `\Reference` 句柄，用于把一个进程绑定到控制台。 |
+| reference 句柄 | 相对 server 句柄创建的 `\Reference` 句柄，用于把一个进程绑定到控制台。 |
 | 源 server 句柄 | ConDrv 或另一个控制台主机已经打开、准备交给当前控制台主机使用的 server 句柄。 |
 | CONNECT | 客户端进程第一次使用控制台时，由 ConDrv 生成并发往控制台主机的 `CONSOLE_IO_CONNECT` 请求。 |
 | 请求消息 | 通过 server 句柄收发的一条 ConDrv 请求，包含 `CD_IO_DESCRIPTOR`、固定消息体和可选的变长输入/输出。 |
@@ -46,8 +46,7 @@
 | 输出对象 | 保存控制台屏幕缓冲区、光标、属性、窗口等输出状态的对象；支持字符输出、屏幕缓冲区读写和输出 API 操作。一个控制台可以有多个输出对象。 |
 | 初始输出对象 | 首个进程连接时为控制台建立的默认输出对象；后续 `NEW_OUTPUT` 可以创建额外输出对象。 |
 | 控制台 API 消息 | `CONSOLE_IO_USER_DEFINED` 请求体中的 `CONSOLE_MSG_HEADER` 和对应 API 描述。 |
-| handoff | 一个控制台主机把尚未完成或已经建立的会话交给另一个控制台主机的过程。 |
-| COM handoff | 通过 `IConsoleHandoff` 接口执行的 handoff。 |
+| console handoff | 通过 `IConsoleHandoff` 接口，一个控制台主机把尚未完成或已经建立的会话交给另一个控制台主机。 |
 | terminal handoff | 控制台主机通过 `ITerminalHandoff` 把显示会话交给终端实现。 |
 | VT 输入管道 | 终端向控制台主机写入 VT 输入字节的管道。 |
 | VT 输出管道 | 控制台主机向终端写出 VT 输出字节的管道。 |
@@ -62,7 +61,7 @@
 同一个 server 对象可以由多个进程各自持有句柄并处理：
 
 - 父进程可以保留一个 server 句柄，子进程可以继承另一个句柄；
-- COM handoff 前，原控制台主机和一个接管方可以同时持有同一 server 对象的句柄；
+- console handoff 前，原控制台主机和一个接管方可以同时持有同一 server 对象的句柄；
 - IConsoleHandoff 激活的新控制台主机在接管后使用同一 server 对象继续处理请求；
 - 一个控制台不会因为 server 句柄值不同或持有者不同而变成两个控制台。
 
@@ -97,7 +96,7 @@ CONNECT 请求为一个客户端进程建立控制台连接。主机为这个进
 
 `CONSOLE_IO_CLOSE_OBJECT` 关闭该进程持有的一个控制台句柄；它关闭的是句柄，不是整个对象。完整语义见 17.3.8。
 
-`CONSOLE_IO_DISCONNECT` 移除该进程在控制台中的连接记录并使其控制台句柄失效；它不终止客户端操作系统进程。完整语义见 17.3.9。
+`CONSOLE_IO_DISCONNECT` 移除该进程在控制台中的连接记录并使其控制台句柄失效；它不终止客户端进程。完整语义见 17.3.9。
 
 ### 2.4 启动的公共条件
 
@@ -109,9 +108,9 @@ CONNECT 请求为一个客户端进程建立控制台连接。主机为这个进
 4. 处理 CONNECT，并为客户端进程创建初始 `\Input`、`\Output` 句柄；
 5. 进入后续控制台 I/O。
 
-这里的“登记输入可用事件”是指把 `InputAvailableEvent` 通过 `IOCTL_CONDRV_SET_SERVER_INFORMATION` 写入 server 对象，使 ConDrv 能在请求/消息就绪或输入队列状态变化时置位它。这个事件是控制台主机的唤醒信号，不是客户端输入队列，也不是客户端句柄。启动路径如果还没有登记事件，就创建事件并登记；如果接管的是已登记该事件的 server 对象，就复制已有事件句柄并沿用该登记，不能为同一个 server 对象再登记第二个事件。
+这里的“登记输入可用事件”是指把 `InputAvailableEvent` 通过 `IOCTL_CONDRV_SET_SERVER_INFORMATION` 写入 server 对象，使 ConDrv 能在请求/消息就绪或输入队列状态变化时置位它。这个事件是控制台主机的唤醒信号。启动路径如果还没有登记事件，就创建事件并登记；如果接管的是已登记该事件的 server 对象，就复制已有事件句柄并沿用该登记，不能为同一个 server 对象再登记第二个事件。
 
-这里的“触发 CONNECT”不是客户端程序调用一个名为 CONNECT 的函数，也不是控制台主机要求客户端发起的动作。客户端程序只执行普通的控制台操作；当它第一次通过已经获得或继承的控制台句柄使用控制台时，ConDrv 生成 `CONSOLE_IO_CONNECT` 请求，携带进程和启动信息，并把它交付给控制台主机。控制台主机在第 4 步处理的就是这条请求。
+当客户端程序第一次通过已经获得或继承的控制台句柄使用控制台时，ConDrv 生成 `CONSOLE_IO_CONNECT` 请求，携带进程和启动信息，并把它交付给控制台主机。控制台主机在第 4 步处理的就是这条请求。
 
 各模式的区别只有 server 句柄的来源、CONNECT 是否已经完成，以及由谁启动客户端程序。第 3 节按模式说明这些差异；第 16 节给出完整流程。
 
@@ -121,11 +120,11 @@ CONNECT 请求为一个客户端进程建立控制台连接。主机为这个进
 
 ### 3.1 创建 server 句柄
 
-控制台程序必须在控制台已经存在之后才能执行。取得 server 句柄是建立控制台的前提：没有指向 server 对象的句柄就不能开始处理该控制台的 CONNECT，也不能为该控制台的客户端程序提供输入/输出句柄。
+控制台程序必须在控制台已经存在之后才能执行。取得 server 句柄是建立控制台的前提。
 
-需要本进程自己取得 server 句柄时，调用 `NtCreateFile` 打开 `\Device\ConDrv\Server` 对象。重点是对象名、根目录、访问权限、共享方式和打开方式；每个参数的详细取值见 17.6.1。
+需要本进程自己取得 server 句柄时，调用 `NtCreateFile` 打开 `\Device\ConDrv\Server` 对象，每个参数的详细取值见 17.6.1。
 
-`NtCreateFile` 返回的进程内句柄就是 server 句柄。它不是控制台程序的输入或输出句柄，也不是 `\Reference` 句柄。
+`NtCreateFile` 打开 `\Device\ConDrv\Server` 返回的进程内句柄就是 server 句柄。
 
 ### 3.2 客户端进程的创建方式
 
@@ -146,9 +145,9 @@ CONNECT 请求为一个客户端进程建立控制台连接。主机为这个进
    - `\Reference` 句柄；
    - `\Input` 句柄；
    - `\Output` 句柄。
-2. 把 `\Input` 和 `\Output` 句柄标记为可继承。`\Reference` 通过 `STARTUPINFOEXW` 的进程属性传递（见 4.1.1），不要求子进程直接继承该句柄值。
-3. 复制一份 `\Output` 句柄作为标准错误句柄。
-4. 用 `STARTUPINFOEXW` 设置标准输入、标准输出和标准错误句柄；具体字段值见 17.6.2。
+2. 把 `\Input` 和 `\Output` 句柄标记为可继承。
+3. 复制一份 `\Output` 句柄作为标准错误句柄，标记为可继承。
+4. 用 `STARTUPINFOEXW` 设置标准输入、标准输出和标准错误句柄；具体字段值见 17.6.2。`\Reference` 通过 `STARTUPINFOEXW` 的进程属性传递（见 4.1.1），子进程不继承该句柄。
 5. 用 `UpdateProcThreadAttribute` 设置标准句柄列表和控制台 reference 属性；属性值见 17.6.2。
 6. 调用 `CreateProcessW` 创建客户端，继承标准句柄并使用扩展启动信息；具体参数见 17.6.2。
 7. 子进程启动后，`\Input`、`\Output`、错误句柄由子进程使用。主机不得关闭仍需用于子进程的句柄；主机必须保留自己的 server 句柄和控制台状态，直到会话结束。
@@ -166,7 +165,7 @@ CONNECT 请求为一个客户端进程建立控制台连接。主机为这个进
 2. 使用 `STARTUPINFOEXW` 和 `STARTUPINFO`，并设置 `EXTENDED_STARTUPINFO_PRESENT`；
 3. 用 `UpdateProcThreadAttribute` 设置 `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`；具体参数见 17.6.2；
 4. 调用 `CreateProcessW` 创建客户端；具体参数见 17.6.2；
-5. 子进程通过该属性连接到伪控制台，不使用继承的 server 句柄作为标准句柄。
+5. 子进程通过该属性连接到伪控制台。
 
 直接 ConPTY 模式下，server 句柄由控制台主机的创建者持有并传给主机；控制台主机不使用 server 句柄创建客户端的标准输入/输出句柄。该模式的 server 句柄来源见 3.7，完整启动流程见 16.5。
 
@@ -174,7 +173,7 @@ CONNECT 请求为一个客户端进程建立控制台连接。主机为这个进
 
 server 句柄的生存期从它被本进程取得开始，到控制台主机结束该会话为止。具体取得方式按模式不同。
 
-进程退出时，操作系统关闭该进程所有未关闭的句柄；即使实现没有显式清理，server 句柄也会随进程退出关闭。主机在会话结束前必须保持自己使用的 server 句柄有效，不得提前关闭。
+进程退出时，操作系统关闭该进程所有未关闭的句柄。主机在会话结束前必须保持自己使用的 server 句柄有效，不得提前关闭。
 
 复制或继承得到的 server 句柄是同一 server 对象的独立进程内句柄值；关闭其中一个句柄不关闭其他句柄。最后一个引用关闭后，该 server 对象不再有可用句柄。
 
@@ -183,26 +182,26 @@ server 句柄的生存期从它被本进程取得开始，到控制台主机结�
 DefTerm 模式用于系统启动控制台主机并传入一个已经打开的 server 句柄。
 
 - server 句柄由系统/ConDrv 在启动控制台主机之前打开；
-- 系统把该句柄的进程内数值作为命令行参数传给控制台主机（形式是 `0x...`）；
+- 系统把该句柄的进程内数值作为命令行参数传给控制台主机（命令行 `0x...`）；
 - 该句柄已经存在于控制台主机的进程句柄表中；主机不得把命令行数值当成“重新打开”的对象；
 - 主机从命令行取得这个句柄并接管其生存期；
 - 主机结束这次控制台会话时关闭该句柄。
 
-该句柄的来源是 ConDrv；不是 COM handoff，也不是 `CreatePseudoConsole` 创建的句柄。
+该句柄的来源是操作系统；不是 console handoff，也不是 `CreatePseudoConsole` 创建的句柄。
 
 ### 3.5 COM 模式：handoff 传入的 server 句柄
 
 COM 模式下，控制台主机由 `-Embedding` 形式的 COM 入口启动，server 句柄由 `IConsoleHandoff::EstablishHandoff` 传入。
 
-- 调用方是发起 handoff 的控制台主机；
+- 调用方是发起 console handoff 的控制台主机；
 - `EstablishHandoff` 的 `server` 参数是一个已经打开的 server 句柄；
 - 调用方在 `EstablishHandoff` 返回后释放自己交给新主机的原始句柄；新主机必须复制自己需要保留的句柄；
-- 新主机的复制句柄从 handoff 返回开始，到它结束这次会话为止；
-- handoff 调用方和新主机可以同时持有同一个 server 对象的不同句柄值。
+- 新主机的复制句柄从 console handoff 返回开始，到它结束这次会话为止；
+- console handoff 调用方和新主机可以同时持有同一个 server 对象的不同句柄值。
 
 调用方把 `server` 参数交给新主机。`EstablishHandoff` 返回后，调用方仍按自己的生命周期持有和关闭原始句柄；新主机必须复制出自己需要的句柄，并在自己的会话结束前保持该复制句柄有效。若不复制，调用方关闭原始句柄会使新主机失去该 server 对象的句柄。
 
-COM handoff 的新主机是否接收已经完成的 CONNECT、还是继续处理尚未完成的 CONNECT，由具体路径决定，见第 16 节。本节只规定 server 句柄的来源和生存期。
+console handoff 的新主机是否接收已经完成的 CONNECT、还是继续处理尚未完成的 CONNECT，由具体路径决定，见第 16 节。本节只规定 server 句柄的来源和生存期。
 
 ### 3.6 直接窗口模式：主机自己创建的 server 句柄
 
@@ -213,19 +212,19 @@ COM handoff 的新主机是否接收已经完成的 CONNECT、还是继续处理
 3. 主机按 3.2.1 创建首个客户端进程；
 4. 主机保留 server 句柄，直到窗口会话结束。
 
-这个模式的 server 句柄由本进程创建，因此没有外部传递或复制步骤。主机必须自己保证 socket/端点创建失败时不会启动客户端进程。
+这个模式的 server 句柄由本进程创建，因此没有外部传递或复制步骤。
 
 ### 3.7 直接 ConPTY 模式：调用方创建并传入的 server 句柄
 
-直接 ConPTY 模式下，`CreatePseudoConsole` 或等价调用方负责创建 server 句柄和 引用句柄：
+直接 ConPTY 模式下，`CreatePseudoConsole` 或等价调用方负责创建 server 句柄和 reference 句柄：
 
 - 调用方打开 `\Device\ConDrv\Server`，得到 server 句柄；
-- 调用方打开 `\Reference`，得到 引用句柄；
+- 调用方打开 `\Reference`，得到 reference 句柄；
 - 调用方创建信号管道和 VT 输入/输出管道；
 - 调用方继承 server 句柄，把它的数值通过 `--server` 形式的参数传给控制台主机；
 - 控制台主机从继承的 server 句柄和标准输入/输出/信号句柄启动；
 - 调用方保留自己的 server 句柄；控制台主机持有继承得到的 server 句柄；
-- 关闭 `HPCON` 时，调用方释放自己的 server 句柄和 引用句柄；控制台主机结束时释放继承的 server 句柄；
+- 关闭 `HPCON` 时，调用方释放自己的 server 句柄和 reference 句柄；控制台主机结束时释放继承的 server 句柄；
 - 调用方另外用 `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` 创建控制台程序，控制台程序不继承 server 句柄。
 
 该模式的 server 句柄只在创建伪控制台的进程和控制台主机之间传递；它不传给控制台程序。
@@ -243,7 +242,7 @@ COM handoff 的新主机是否接收已经完成的 CONNECT、还是继续处理
 - 不作为输入或输出数据通道；客户端控制台 API 通过 `\Input`、`\Output` 和 `\Reference` 建立连接；
 - 直接窗口模式中，控制台主机在调用 `CreateProcessW` 前创建 `\Reference`，并把其值放入进程属性；`CreateProcessW` 成功后，主机可以关闭自己的 `\Reference` 句柄，子进程持有的引用仍然有效；
 - 直接 ConPTY 模式中，`CreatePseudoConsole` 创建并持有 `\Reference`，该引用保存在返回的 `HPCON` 中；`ReleasePseudoConsole` 可以释放该引用，`ClosePseudoConsole` 在释放 `HPCON` 时关闭剩余对象；
-- COM handoff 中，`ITerminalHandoff` 的目标终端使用 引用句柄绑定控制台程序进程；其生命周期由 handoff 调用和进程绑定关系管理；
+- terminal handoff 中，`ITerminalHandoff` 的目标终端使用 reference 句柄绑定控制台程序进程；其生命周期由 handoff 调用和进程绑定关系管理；
 - `\Reference` 与 server 句柄是不同对象。关闭 `\Reference` 不等于关闭 server 句柄。
 
 #### 4.1.1 通过进程属性传递
@@ -294,7 +293,7 @@ COM handoff 的新主机是否接收已经完成的 CONNECT、还是继续处理
 
 | 句柄 | 来源 | 创建者 | 使用者 | 关闭时机 |
 |---|---|---|---|---|
-| server 句柄 | `NtCreateFile(\Device\ConDrv\Server)`、继承或 handoff | 系统、本进程、调用方或原控制台主机 | 控制台主机 | 会话结束或进程退出 |
+| server 句柄 | `NtCreateFile(\Device\ConDrv\Server)`、继承或 console handoff | 系统、本进程、调用方或原控制台主机 | 控制台主机 | 会话结束或进程退出 |
 | `\Reference` | 相对 server 句柄打开 `\Reference` | 控制台主机或 ConPTY 创建者 | 客户端附着的进程/终端绑定 | 创建者关闭自己的句柄；客户端退出或 HPCON 释放后结束 |
 | 初始 `\Input` | `CONSOLE_IO_CONNECT` 返回 | 控制台主机 | 初始客户端进程 | 客户端关闭或进程断开 |
 | 初始 `\Output` | `CONSOLE_IO_CONNECT` 返回 | 控制台主机 | 初始客户端进程 | 客户端关闭或进程断开 |
@@ -355,14 +354,14 @@ COM handoff 的新主机是否接收已经完成的 CONNECT、还是继续处理
 
 处理 CONNECT 时，控制台主机必须先在进程表中登记该进程。进程记录至少按客户端进程 ID 区分，并拥有该进程的等待状态。
 
-CONNECT 可能来自该控制台的第一个进程，也可能来自后续进程。判断依据是该 server 对象是否已经接受过 CONNECT，而不是当前进程表中是否还有进程：
+CONNECT 可能来自该控制台的第一个进程，也可能来自后续进程。判断依据是该 server 对象是否已经接受过 CONNECT：
 
 - 首个进程：该 server 对象尚未接受过 CONNECT；
 - 后续进程：该 server 对象已经接受过 CONNECT。
 
-这个状态在逻辑上属于该 server 对象的控制台会话，不是每个 server 句柄各自独立的属性；由当前处理 CONNECT 的控制台主机维护。它不是 CONNECT 请求中的字段，也不能从进程列表推导。控制台主机接受一条 CONNECT 后把该状态置为“已接受”，并保持到该控制台会话结束；进程表变空不会自动把状态复位。
+这个状态在逻辑上属于该 server 对象的控制台会话，不是每个 server 句柄各自独立的属性；由当前处理 CONNECT 的控制台主机维护。控制台主机接受一条 CONNECT 后把该状态置为“已接受”，并保持到该控制台会话结束。
 
-handoff 路径必须根据交接内容初始化这个状态：
+console handoff 路径必须根据交接内容初始化这个状态：
 
 - 接管的是尚未接受的 CONNECT（例如 IConsoleHandoff 把首条 CONNECT 交给接管方处理），状态仍为“未接受”，接管方按首个进程处理；
 - 接管的是已经接受、并带有已有初始 `\Input`/`\Output` 的连接，状态为“已接受”，后续 CONNECT 按后续进程处理。
@@ -407,7 +406,6 @@ CONNECT 期间控制台主机为进程创建的“两个初始客户端句柄”
 - 两个句柄值写入 `CD_CONNECTION_INFORMATION.Input` 和 `CD_CONNECTION_INFORMATION.Output`；
 - 后续请求中的 `CD_IO_DESCRIPTOR.Object` 使用这些句柄值或由 CREATE_OBJECT 创建的其他句柄值；控制台主机根据句柄值找到对应的输入/输出对象；
 - 每个进程有自己的初始句柄；一个进程不能把其他进程的初始句柄当作自己的初始句柄；不同进程的句柄可以指向同一个输入/输出对象；
-- 初始句柄不是 server 句柄，也不是 `\Reference`。
 
 直接窗口启动路径中，控制台主机在启动子进程前另行打开 `\Input`/`\Output` 句柄，并把它们作为标准输入/输出句柄放入 `STARTUPINFO.hStdInput`/`hStdOutput`。这些标准句柄与 CONNECT 返回的初始客户端句柄是不同的句柄值；实现必须分别记录它们的创建、所有权和关闭，不能因为对象名相同就把它们视为同一个句柄。两个句柄可以指向同一个输入/输出对象。具体创建和传入步骤见 3.2.1，标准错误句柄的复制见 4.4，句柄来源和关闭责任见 4.5，`CreateProcessW` 及进程属性参数见 17.6.2。
 
@@ -438,9 +436,9 @@ CONNECT 完成结果必须包含一个 `CD_CONNECTION_INFORMATION`：
 
 DefTerm 模式中，server 句柄由系统通过启动参数传入。处理 CONNECT 前，控制台主机根据 `CONSOLE_SERVER_MSG` 的可见窗口/启动标志决定是否尝试把会话交给默认终端实现。
 
-- 不尝试 handoff 的静默路径：控制台主机自己处理 CONNECT，建立输入/输出对象和客户端句柄。
-- 尝试 handoff 且被接受：原控制台主机把 server 句柄、输入可用事件、CONNECT 的 portable attach 信息和相关句柄交给接管方；原主机不再为该 CONNECT 建立进程记录或客户端句柄。接管方用收到的 server 句柄处理该 CONNECT。
-- 尝试 handoff 但被拒绝或没有可用接管方：原控制台主机继续自己的本地处理路径处理 CONNECT。
+- 不尝试 console handoff 的静默路径：控制台主机自己处理 CONNECT，建立输入/输出对象和客户端句柄。
+- 尝试 console handoff 且被接受：原控制台主机把 server 句柄、输入可用事件、CONNECT 的 portable attach 信息和相关句柄交给接管方；原主机不再为该 CONNECT 建立进程记录或客户端句柄。接管方用收到的 server 句柄处理该 CONNECT。
+- 尝试 console handoff 但被拒绝或没有可用接管方：原控制台主机继续自己的本地处理路径处理 CONNECT。
 - 无论走哪种路径，CONNECT 完成结果都必须满足 5.2.3；不能由原主机和接管方各提交一次。
 
 ### 5.3 `CONSOLE_IO_CREATE_OBJECT`
@@ -491,13 +489,13 @@ DefTerm 模式中，server 句柄由系统通过启动参数传入。处理 CONN
 
 #### 5.3.3 DefTerm 模式的 CREATE_OBJECT 处理
 
-DefTerm 模式没有改变 `CONSOLE_IO_CREATE_OBJECT` 的协议。CONNECT 被原主机接受时，由原主机处理后续 CREATE_OBJECT；CONNECT 被 handoff 接管时，由接管方处理后续 CREATE_OBJECT。CREATE_OBJECT 不重新执行 handoff，也不重新决定 CONNECT 归属。
+DefTerm 模式没有改变 `CONSOLE_IO_CREATE_OBJECT` 的协议。CONNECT 被原主机接受时，由原主机处理后续 CREATE_OBJECT；CONNECT 被 console handoff 接管时，由接管方处理后续 CREATE_OBJECT。CREATE_OBJECT 不重新执行 console handoff，也不重新决定 CONNECT 归属。
 
 ## 6. `CONSOLE_IO_USER_DEFINED` 子消息
 
-### 6.1 协议
+### 6.1 控制台 API 协议
 
-`CONSOLE_IO_USER_DEFINED` 是顶层 `CD_IO_DESCRIPTOR.Function` 的一种。它表示请求体承载一个控制台 API 消息，而不是控制台连接或原始字节流消息。
+`CONSOLE_IO_USER_DEFINED` 是 `CD_IO_DESCRIPTOR.Function` 的一种。它表示请求体承载一个控制台 API 消息。
 
 请求体布局：
 
@@ -540,7 +538,7 @@ API 固定描述符和变长输出的具体字段、输出长度含义、错误�
 
 ### 6.2 API 定义位置
 
-Layer 1/2/3 的已实现 API 表、消息结构、字段语义和前置/后置条件已移至 [0018-console_api.md](0018-console_api.md)。本节的 USER_DEFINED 外层协议仍按 6.1 和 6.3 处理。
+Layer 1/2/3 的已实现 API 表、消息结构、字段语义和前置/后置条件在 [0018-console_api.md](0018-console_api.md)。本节的 USER_DEFINED 外层协议仍按 6.1 和 6.3 处理。
 
 ### 6.3 API 通用实现规则
 
@@ -552,14 +550,14 @@ Layer 1/2/3 的已实现 API 表、消息结构、字段语义和前置/后置�
 2. `ApiDescriptorSize` 非零时，必须不超过请求体容量，也不超过 `InputSize - sizeof(CONSOLE_MSG_HEADER)`。不满足时返回 `STATUS_ILLEGAL_FUNCTION`。
 3. `ApiNumber` 的层号必须为 1、2 或 3，且层内序号必须在对应层已经定义的 API 范围内。未知 API 返回 `STATUS_INVALID_PARAMETER` 或 `STATUS_ILLEGAL_FUNCTION`。
 4. API 固定描述符必须完整位于 `InputSize` 中。需要固定描述符的 API 如果 `InputSize` 不足，返回 `STATUS_INVALID_PARAMETER`。
-5. 如果 API 需要固定描述符的输出，`OutputSize` 必须至少容纳该固定描述符。容量不足按该 API 的错误语义返回状态，不能用固定消息体容量判断。
+5. 如果 API 需要固定描述符的输出，`OutputSize` 必须至少容纳该固定描述符。容量不足按该 API 的错误语义返回状态。
 
 #### 6.3.2 变长输入和输出
 
 - API 固定描述符之后的输入数据由 `InputSize` 决定；超过本地消息大小的部分通过 `IOCTL_CONDRV_READ_INPUT` 读取。
 - API 固定描述符之后的输出数据由 `OutputSize` 决定；超过本地消息大小的部分通过 `IOCTL_CONDRV_WRITE_OUTPUT` 写回。
 - 输入数据容量不足以满足 API 需要的字段时，API 必须返回参数错误，不得读取请求体以外的数据。
-- 输出容量不足时，按 API 约定返回 `STATUS_BUFFER_TOO_SMALL`、实际可写数量或部分结果；不能仅因本地固定消息体放不下而判定客户端容量不足。
+- 输出容量不足时，按 API 约定返回 `STATUS_BUFFER_TOO_SMALL`、实际可写数量或部分结果。
 - `ApiDescriptorSize` 只在 6.3.1 的请求校验中使用；API 固定描述符的实际大小由该 API 的消息类型决定。
 
 #### 6.3.3 句柄和进程
@@ -567,13 +565,13 @@ Layer 1/2/3 的已实现 API 表、消息结构、字段语义和前置/后置�
 - 请求的 `Process` 必须指向当前控制台的客户端进程；否则返回 `STATUS_INVALID_HANDLE` 或对应的进程错误。
 - 带 `Object` 的 API 必须校验该对象句柄存在、属于当前客户端进程的句柄集合，并满足该 API 要求的输入或输出类型。
 - API 不能接受已经被 `CONSOLE_IO_CLOSE_OBJECT` 关闭或已经因进程断开而清除的句柄。
-- API 发现句柄类型不匹配时返回 `STATUS_INVALID_HANDLE`，不能把它当成默认输入或默认输出对象。
+- API 发现句柄类型不匹配时返回 `STATUS_INVALID_HANDLE`。
 
 #### 6.3.4 完成和等待
 
 - API 可以立即完成时，必须在控制台状态和完成结果一致的条件下填写 `CD_IO_COMPLETE`、固定描述符和实际输出信息；完成状态使用 NTSTATUS。
-- API 不能立即完成时，返回 pending，并保存该请求的 API 消息、输入数据、输出缓冲区和 API 类型。不能只保存一个全局“最后 pending API”标志。
-- pending API 的完成条件只能由该 API 对应的输入、输出、关闭、断开或控制事件触发；不能让另一个 API 的完成事件填充该请求。
+- API 不能立即完成时，返回 pending，并保存该请求的 API 消息、输入数据、输出缓冲区和 API 类型。
+- pending API 的完成条件只能由该 API 对应的输入、输出、关闭、断开或控制事件触发。
 - pending API 完成时必须先写大输出，再提交 `CD_IO_COMPLETE`。
 - 一个 API 请求只能完成一次。完成提交失败不能把请求重新放回 pending。
 
@@ -607,13 +605,13 @@ Layer 1/2/3 的已实现 API 表、消息结构、字段语义和前置/后置�
 
 #### 6.4.3 可见性
 
-伪窗口的可见性状态不是控制台业务状态，只用于宿主/终端侧的通知。窗口显示/隐藏策略以及 `CSI 1 t`/`CSI 2 t` 的约定见 [0004-window-show-hide-policy.md](0004-window-show-hide-policy.md)；本节说明可见性信号和终端通知的处理。两个方向的机制不同：
+本节说明可见性信号和终端通知的处理。两个方向的机制不同：
 
 - 终端或伪控制台创建方可以向信号管道写入 `PTY_SIGNAL_SHOWHIDE_WINDOW` 消息，由控制台主机接收；消息格式和处理见 9.2、9.3；
 - 控制台主机通过 `ShowWindow` 改变伪窗口可见性；`WM_SHOWWINDOW` 更新可见状态，并置位可见性事件；
 - 可见性变化后，控制台主机通过 VT 输出管道向终端发送 `CSI 1 t`（显示）或 `CSI 2 t`（隐藏）；这两个序列及显示/隐藏策略见 [0004-window-show-hide-policy.md](0004-window-show-hide-policy.md)；终端据此更新其窗口可见性；
 - 这条主机到终端的通知走 VT 输出管道；VT 输出管道见 13.2；
-- 可见性变化时，如果 server 对象上有未完成的读取等待（通常是阻塞中的 `READ_IO`），控制台主机必须取消该等待，使它从阻塞中返回并重新进入请求等待；该操作只影响 server I/O，不读取输入队列，也不修改屏幕缓冲区或控制台屏幕状态。
+- 可见性变化时，如果 server 对象上有未完成的读取等待（通常是阻塞中的 `READ_IO`），控制台主机必须取消该等待，使它从阻塞中返回并重新进入请求等待。
 
 #### 6.4.4 owner 和激活
 
@@ -708,7 +706,6 @@ typedef struct _CONSOLE_CTRLEVENT_MSG {
 
 Windows 的控制事件通过 `user32!ConsoleControl` 交付到客户端进程：
 
-
 控制事件使用 `ConsoleEndTask` 命令和 `CONSOLEENDTASK`。每个目标进程的字段值见 17.6.5。
 
 同一个进程只接收一次该事件。进程组选择由 控制台主机根据 `ProcessGroupId` 和进程注册信息完成；`ConsoleControl` 的目标是单个进程。
@@ -724,9 +721,9 @@ Windows 的控制事件通过 `user32!ConsoleControl` 交付到客户端进程�
 
 控制事件不是普通输入事件：它不作为 `INPUT_RECORD`（定义见 0018）进入输入队列，也不能由 `ReadConsoleInput` 读取。输入侧的 Ctrl+C/Ctrl+Break 处理可以同时终止等待中的输入请求，但控制事件本身的交付仍需面向目标进程执行。
 
-### 8.4 handoff 中的控制事件
+### 8.4 console handoff 中的控制事件
 
-COM handoff 后，控制事件可能由原控制台主机或 handoff 接管方产生。接管方没有直接持有原控制台的 `ConsoleControl` 路由时，使用 handoff 信号管道传递：
+console handoff 后，控制事件可能由原控制台主机或 console handoff 接管方产生。接管方没有直接持有原控制台的 `ConsoleControl` 路由时，使用 console handoff 信号管道传递：
 
 ```text
 1 字节 code（ConsoleEndTask）
@@ -748,7 +745,7 @@ typedef struct _CONSOLEENDTASKDATA {
 
 ### 8.5 完成和控制事件的区别
 
-`ConsolepGenerateCtrlEvent` 的完成结果表示控制台主机已经接受该控制事件请求；控制事件的实际接收者是目标进程。控制台主机不能在 API 完成结果中把尚未交付的进程当作已收到事件。控制事件交付失败按控制通道错误处理；不能用控制事件的失败替代控制台 API 的完成状态，也不能让同一个控制事件被 delivery 和 handoff 两条路径重复交付给同一进程。
+`ConsolepGenerateCtrlEvent` 的完成结果表示控制台主机已经接受该控制事件请求；控制事件的实际接收者是目标进程。控制台主机不能在 API 完成结果中把尚未交付的进程当作已收到事件。控制事件交付失败按控制通道错误处理；不能用控制事件的失败替代控制台 API 的完成状态，也不能让同一个控制事件被 delivery 和 console handoff 两条路径重复交付给同一进程。
 
 ## 9. ConPTY 信号管道
 
@@ -760,9 +757,9 @@ ConPTY 信号管道由 `CreatePseudoConsole`/`ConptyCreatePseudoConsole` 创建�
 2. 管道读端给控制台主机，作为控制台主机的信号输入；
 3. 管道写端保存在 `HPCON` 中，由终端/控制台创建者使用；
 4. 控制台主机在收到管道读端的 EOF 后进入会话终止流程；
-5. `ReleasePseudoConsole` 释放 `HPCON` 中的 引用句柄，但不关闭信号管道写端；`ClosePseudoConsole` 关闭 `HPCON` 持有的全部句柄，写端关闭后读端得到 EOF。
+5. `ReleasePseudoConsole` 释放 `HPCON` 中的 reference 句柄，但不关闭信号管道写端；`ClosePseudoConsole` 关闭 `HPCON` 持有的全部句柄，写端关闭后读端得到 EOF。
 
-信号管道独立于 server 句柄、VT 输入管道和 VT 输出管道。它不是 `CONSOLE_IO_RAW_WRITE`，也不承载控制台 API 消息。
+信号管道独立于 server 句柄、VT 输入管道和 VT 输出管道。
 
 ### 9.2 消息格式
 
@@ -808,7 +805,7 @@ payload            Id 决定的固定长度
 - 信号管道读端关闭：会话进入结束路径；不能在读端关闭后继续把信号回调交给已经销毁的会话。
 - 信号管道写端关闭（通常由 `ClosePseudoConsole` 导致）：读端得到 EOF，控制台主机结束会话。
 - 控制台主机停止信号读取时，必须先结束未完成的读取，并保证之后不再访问已经关闭的管道句柄或会话状态；不能用直接关闭管道代替取消未完成读取。
-- 控制事件（Ctrl+C/Break/Close）不走本节的信号消息格式；它们由第 8 节的 `ConsoleControl` 或 handoff 控制事件通道交付。
+- 控制事件（Ctrl+C/Break/Close）不走本节的信号消息格式；它们由第 8 节的 `ConsoleControl` 或 console handoff 控制事件通道交付。
 
 ## 10. `IConsoleHandoff`
 
@@ -839,7 +836,7 @@ typedef struct _CONSOLE_PORTABLE_ATTACH_MSG {
 
 调用 `EstablishHandoff` 前：
 
-- 发起 handoff 的控制台主机已经读到一条 `CONSOLE_IO_CONNECT`；
+- 发起 console handoff 的控制台主机已经读到一条 `CONSOLE_IO_CONNECT`；
 - 该 CONNECT 还没有被发起方接受或完成；
 - 发起方持有有效的 server 句柄和输入可用事件；
 - `msg` 的 `Function` 为 `CONSOLE_IO_CONNECT`；
@@ -847,7 +844,7 @@ typedef struct _CONSOLE_PORTABLE_ATTACH_MSG {
 - 发起方提供 signal pipe 和 inboxProcess 句柄；
 - `process` 不为空，且能够接收一个进程句柄。
 
-接管方必须在 handoff 成功前取得自己所需对象的独立句柄；不能长期借用发起方的入参句柄。
+接管方必须在 console handoff 成功前取得自己所需对象的独立句柄；不能长期借用发起方的入参句柄。
 
 ### 10.3 流程
 
@@ -864,7 +861,7 @@ typedef struct _CONSOLE_PORTABLE_ATTACH_MSG {
    - 终端模式：建立终端会话的 VT 管道和信号管道，完成 CONNECT，创建初始 input/output 句柄。
 8. 接管方把 `CONSOLE_SERVER_MSG` 和客户端进程信息用于自己的会话初始化；后续 CONNECT/CREATE_OBJECT/USER_DEFINED 请求由接管方在取得 server 句柄后处理。
 9. 接管方在 `*process` 中返回自己的进程句柄；该句柄至少具有同步权限。
-10. 发起方在成功后不再处理这条 CONNECT，也不再为它创建进程记录或初始句柄；发起方等待返回的进程句柄结束，随后退出自己的 handoff 路径。
+10. 发起方在成功后不再处理这条 CONNECT，也不再为它创建进程记录或初始句柄；发起方等待返回的进程句柄结束，随后退出自己的 console handoff 路径。
 
 ### 10.4 对象和生存期
 
@@ -873,7 +870,7 @@ typedef struct _CONSOLE_PORTABLE_ATTACH_MSG {
 | `server` | 保持原始句柄有效直到调用返回；成功后不再处理该 server 对象的请求 | 复制并持有自己的 server 句柄 | 接管方会话结束 |
 | `inputEvent` | 保持原始事件有效直到调用返回 | 需要保留时复制 | 接管方会话结束 |
 | `msg` | 只在调用期间保证可读 | 必须复制需要的内容；不能在返回后继续引用 `msg` 指针 | 调用返回 |
-| `signalPipe` | 保持原始管道句柄；发起方继续使用自己那一端 | 需要保留时复制 | handoff 生命周期 |
+| `signalPipe` | 保持原始管道句柄；发起方继续使用自己那一端 | 需要保留时复制 | console handoff 生命周期 |
 | `inboxProcess` | 保持原进程句柄有效直到调用返回 | 需要观察发起方进程时复制 | 接管方决定不再观察时 |
 | `process` | 调用成功后拥有返回的进程句柄并关闭 | 返回自己进程的副本，不关闭返回给调用方的句柄 | 发起方等待/关闭 |
 | CONNECT 主体 | 不能接受或完成 | 必须读取并接管 | 接管方会话结束 |
@@ -894,7 +891,7 @@ typedef struct _CONSOLE_PORTABLE_ATTACH_MSG {
 
 - 发起方仍保有未完成的 CONNECT；
 - 接管方必须释放本次调用中已经创建的句柄和对象，不留下对 server 对象或客户端的半初始化引用；
-- 发起方可以继续自己的本地控制台路径，或按调用方策略终止 handoff。
+- 发起方可以继续自己的本地控制台路径，或按调用方策略终止 console handoff。
 
 `EstablishHandoff` 不能由发起方和接管方各完成一次同一条 CONNECT。所有权转移点在调用成功返回时确定，不能由两条路径分别提交完成。
 
@@ -928,7 +925,7 @@ typedef struct _CONSOLE_PORTABLE_ATTACH_MSG {
 6. 终端接管显示和终端输入侧；控制台主机取得的管道按方向使用：
    - `in` 是终端输入管道：终端读取 VT 输出，控制台主机写入，对应控制台主机的 `vt_out`；
    - `out` 是终端输出管道：终端写入 VT 输入，控制台主机读取，对应控制台主机的 `vt_in`。
-7. 控制台主机继续处理 ConDrv 的 CONNECT；终端 handoff 不从控制台主机接管 ConDrv 请求处理或 CONNECT 完成权。
+7. 控制台主机继续处理 ConDrv 的 CONNECT；terminal handoff 不从控制台主机接管 ConDrv 请求处理或 CONNECT 完成权。
 
 ### 11.4 对象和生存期
 
@@ -959,7 +956,7 @@ typedef struct _CONSOLE_PORTABLE_ATTACH_MSG {
 
 - 控制台主机不能继续把终端管道作为有效会话使用；
 - 只能按控制台主机的失败/回退策略处理原 CONNECT；
-- 不得把已经部分创建的终端会话与另一个 handoff 结果同时保留。
+- 不得把已经部分创建的终端会话与另一个 terminal handoff 结果同时保留。
 
 ## 12. VT 输入管道
 
@@ -1020,7 +1017,6 @@ VT 输出管道把控制台主机产生的 VT 输出字节送到终端。控制�
 
 控制台主机使用 `WriteFile` 写入 VT 输出：
 
-
 输出管道的写端按字节流写入：
 
 - 输出内容是 UTF-8 编码的 VT 字节流，不包含消息头、长度字段或消息边界；
@@ -1037,7 +1033,6 @@ VT 输出管道把控制台主机产生的 VT 输出字节送到终端。控制�
 完整函数原型见 17.6.3。
 
 终端使用 `ReadFile` 从输出管道读取：
-
 
 - `ReadFile` 可以一次返回任意数量的字节，不能要求每次返回完整文本行、转义序列或屏幕更新；
 - 终端必须在连续读取之间保留 VT 解析状态；
@@ -1067,7 +1062,7 @@ typedef struct _CD_IO_SERVER_INFORMATION {
 } CD_IO_SERVER_INFORMATION, *PCD_IO_SERVER_INFORMATION;
 ```
 
-它是 Windows 事件对象，不是 ConDrv 客户端句柄，也不是 ConPTY 信号管道。控制台主机调用 `CreateEventW` 创建事件；创建参数见 17.6.4。
+控制台主机调用 `CreateEventW` 创建事件；创建参数见 17.6.4。
 
 控制输入队列非空和请求就绪都是通过置位该事件通知；输入队列读空或清空时复位。事件登记通过 `DeviceIoControl(IOCTL_CONDRV_SET_SERVER_INFORMATION, ...)` 和 `CD_IO_SERVER_INFORMATION` 完成，具体参数值见 17.6.1。
 
@@ -1081,7 +1076,7 @@ typedef struct _CD_IO_SERVER_INFORMATION {
 2. 把该事件句柄填入 `CD_IO_SERVER_INFORMATION.InputAvailableEvent`；
 3. 对该 server 句柄调用 `DeviceIoControl`，使用 `IOCTL_CONDRV_SET_SERVER_INFORMATION`，输入缓冲区为该结构，输出缓冲区为空；完整参数值见 17.6.1；
 4. 调用成功后，该 server 对象保存这个事件，之后由 ConDrv 置位它作为控制台主机的唤醒信号；
-5. 同一 server 对象不能再次登记另一个事件。handoff 接管方复制发起方已登记的事件句柄并直接使用，不能重新调用该 IOCTL。
+5. 同一 server 对象不能再次登记另一个事件。console handoff 接管方复制发起方已登记的事件句柄并直接使用，不能重新调用该 IOCTL。
 
 ### 14.3 作用
 
@@ -1102,9 +1097,9 @@ typedef struct _CD_IO_SERVER_INFORMATION {
 - DefTerm 启动：系统传入 server 句柄后，控制台主机创建事件并登记；
 - 直接窗口启动：控制台主机创建 server 句柄后创建事件并登记；
 - 直接 ConPTY 启动：控制台主机入口创建事件并登记；
-- COM handoff：发起方创建并登记事件，把 `inputEvent` 作为 `IConsoleHandoff` 的入参传给接管方；接管方复制并使用自己的事件句柄。
+- console handoff：发起方创建并登记事件，把 `inputEvent` 作为 `IConsoleHandoff` 的入参传给接管方；接管方复制并使用自己的事件句柄。
 
-接管方不能复用未登记到同一 server 对象的另一个事件，也不能为已登记的 server 对象再登记第二个事件。COM handoff 返回后，如果接管方持有副本，发起方的原始句柄可以关闭，但接管方副本必须覆盖接管方等待 server 对象请求的整个期间。
+接管方不能复用未登记到同一 server 对象的另一个事件，也不能为已登记的 server 对象再登记第二个事件。console handoff 返回后，如果接管方持有副本，发起方的原始句柄可以关闭，但接管方副本必须覆盖接管方等待 server 对象请求的整个期间。
 
 ### 14.5 生存期
 
@@ -1113,7 +1108,7 @@ typedef struct _CD_IO_SERVER_INFORMATION {
 - 会话结束后，控制台主机按自己的句柄管理关闭事件；
 - 输入通道只保存事件的非拥有视图，不负责关闭事件；
 - 事件关闭前必须结束对该事件的等待；不能在仍有等待使用该句柄时关闭或复用句柄；
-- 事件不继承给控制台客户端；客户端控制台句柄是 `\Input`/`\Output`，不是这个事件。
+- 事件不继承给控制台客户端。
 
 ### 14.6 与 ConPTY 信号管道的关系
 
@@ -1187,12 +1182,12 @@ pending 读请求属于发起它的客户端进程；请求进程断开后，其
 | 2. 登记信号句柄 | server 句柄已有效 | `InputAvailableEvent` 已登记，控制台主机可等待请求/输入就绪 |
 | 3. 客户端进程存在 | 客户端进程已经由系统、控制台主机或调用方创建 | 客户端即将或已经发起 CONNECT |
 | 4. 读取首条 CONNECT | 控制台主机收到 `CONSOLE_IO_CONNECT` 和 `CONSOLE_SERVER_MSG` | 控制台知道启动标题、可见性、尺寸、进程组等 |
-| 5. 判定是否 handoff | CONNECT 尚未接受 | 可选地把会话交给默认终端/终端实现 |
-| 6. 接受 CONNECT | CONNECT 尚未完成，且没有成功 handoff | 进程加入控制台，取得初始 `\Input`/`\Output` 句柄 |
+| 5. 判定是否经过了 console handoff | CONNECT 尚未接受 | 可选地把会话交给默认终端/终端实现 |
+| 6. 接受 CONNECT | CONNECT 尚未完成，且没有成功 console handoff | 进程加入控制台，取得初始 `\Input`/`\Output` 句柄 |
 | 7. 建立显示/终端连接 | 采用窗口、终端或 headless 会话 | 建立窗口、VT 管道或纯控制台会话 |
 | 8. 处理后续 I/O | CONNECT 已完成 | 处理 CREATE_OBJECT、USER_DEFINED、断连和生命周期 |
 
-阶段 4 到 6 之间最多有一个成功 handoff。CONNECT 一旦被一个控制台主机接受或完成，其他控制台主机不得再次接受或完成同一条 CONNECT。后续进程的 CONNECT 不重新执行 handoff，也不重新创建控制台。
+阶段 4 到 6 之间最多有一个成功 console handoff。CONNECT 一旦被一个控制台主机接受或完成，其他控制台主机不得再次接受或完成同一条 CONNECT。后续进程的 CONNECT 不重新执行 console handoff，也不重新创建控制台。
 
 阶段 7 的窗口或终端连接可以在接受 CONNECT 之前或之后建立：直接窗口和直接 ConPTY 可以先建立显示/终端载体，DefTerm 和 COM 路径也可以先接受 CONNECT 再建立/接管显示。阶段 1 到 6 是公共责任，阶段 7 的顺序由模式决定。
 
@@ -1210,7 +1205,7 @@ DefTerm 的 server 句柄由系统通过进程启动参数传入。控制台主�
 1. 系统把已打开的 server 句柄交给控制台主机；
 2. 控制台主机创建并登记 `InputAvailableEvent`；
 3. 控制台主机读取首条 CONNECT；
-4. `CONSOLE_SERVER_MSG` 不要求终端窗口，控制台主机不尝试 handoff；
+4. `CONSOLE_SERVER_MSG` 不要求终端窗口，控制台主机不尝试 console handoff；
 5. 控制台主机登记客户端进程；
 6. 控制台主机接受 CONNECT，创建初始 `\Input`/`\Output` 句柄并完成；
 7. 控制台主机不创建窗口、不建立 VT 管道；
@@ -1220,12 +1215,12 @@ DefTerm 的 server 句柄由系统通过进程启动参数传入。控制台主�
 
 #### 16.2.2 DefTerm window 流程
 
-适用条件：CONNECT 要求可见控制台窗口且当前会话允许 GUI（见 16.2.1），但默认终端 handoff 不可用或未被接受。
+适用条件：CONNECT 要求可见控制台窗口且当前会话允许 GUI（见 16.2.1），但默认终端 console handoff 不可用或未被接受。
 
 1. 系统把 server 句柄交给控制台主机；
 2. 控制台主机创建并登记 `InputAvailableEvent`，读取首条 CONNECT；
 3. 控制台主机检查 `CONSOLE_SERVER_MSG` 的可见性、ShowWindow 和会话环境；
-4. 如果尝试 handoff 而 handoff 失败，或该路径不允许 handoff，控制台主机进入自己的窗口会话；
+4. 如果尝试 console handoff 而 console handoff 失败，或该路径不允许 console handoff，控制台主机进入自己的窗口会话；
 5. 控制台主机登记客户端进程，接受 CONNECT，创建初始 `\Input`/`\Output` 句柄；
 6. 控制台主机按 CONNECT 的标题、尺寸、位置和窗口显示标志建立窗口；
 7. 客户端继续使用既有进程和句柄；控制台主机不重新创建客户端；
@@ -1233,21 +1228,21 @@ DefTerm 的 server 句柄由系统通过进程启动参数传入。控制台主�
 
 #### 16.2.3 DefTerm IConsoleHandoff 流程
 
-适用条件：CONNECT 要求可见控制台窗口，当前会话允许 GUI（见 16.2.1），且存在接受 handoff 的 IConsoleHandoff 目标。
+适用条件：CONNECT 要求可见控制台窗口，当前会话允许 GUI（见 16.2.1），且存在接受 console handoff 的 IConsoleHandoff 目标。
 
 1. 系统把 server 句柄交给原控制台主机；
 2. 原控制台主机创建并登记 `InputAvailableEvent`，读取首条 CONNECT；
 3. 原控制台主机不先登记该 CONNECT 的进程；
-4. 原控制台主机创建 handoff signal 管道，把自己的进程句柄和 `CONSOLE_PORTABLE_ATTACH_MSG` 交给目标；
+4. 原控制台主机创建 console handoff signal 管道，把自己的进程句柄和 `CONSOLE_PORTABLE_ATTACH_MSG` 交给目标；
 5. 原控制台主机调用 `IConsoleHandoff::EstablishHandoff`；
 6. 目标复制 server 句柄、inputEvent 和 signalPipe，读取 CONSOLE_SERVER_MSG，接管 CONNECT；
-7. 目标按自己的会话实现处理后续 handoff：
+7. 目标按自己的会话实现处理后续 console handoff：
    - 作为窗口会话接管：接受 CONNECT 并建立窗口；
    - 需要终端会话时：再调用 `ITerminalHandoff3`，取得 VT 管道和终端信号连接，然后接受 CONNECT；
 8. 目标返回自己的进程句柄；
 9. 原控制台主机等待该进程句柄，并从原路径退出；原控制台主机不再接受或完成这条 CONNECT。
 
-如果 handoff 目标拒绝或失败，原控制台主机保留未完成的 CONNECT，并按自己的回退路径处理；它不能把一次失败调用中的部分对象当作成功接管。
+如果 console handoff 目标拒绝或失败，原控制台主机保留未完成的 CONNECT，并按自己的回退路径处理；它不能把一次失败调用中的部分对象当作成功接管。
 
 ### 16.3 COM 启动
 
@@ -1261,13 +1256,13 @@ COM 启动时，控制台主机进程由 COM 调用激活。控制台客户端�
 4. COM 启动的控制台主机返回自己的进程句柄；
 5. COM 启动的控制台主机使用已读取的 CONNECT 进入窗口会话，接受 CONNECT，创建初始句柄；
 6. COM 启动的控制台主机建立窗口；客户端继续使用原有进程和 `\Reference`；
-7. 后续控制事件通过 handoff signal 管道或窗口控制路径处理。
+7. 后续控制事件通过 console handoff signal 管道或窗口控制路径处理。
 
 #### 16.3.2 COM 的 ITerminalHandoff3 流程
 
 1. COM 启动的控制台主机进程注册 COM 入口并等待 `IConsoleHandoff` 调用；
 2. 发起方调用 `EstablishHandoff`，传入 server 句柄、inputEvent、portable attach 信息、signalPipe、inboxProcess；
-3. COM 启动的控制台主机复制 server 句柄/inputEvent，创建 `\Reference`，打开客户端进程，并创建自己的 handoff signal 管道；
+3. COM 启动的控制台主机复制 server 句柄/inputEvent，创建 `\Reference`，打开客户端进程，并创建自己的 terminal handoff signal 管道；
 4. COM 启动的控制台主机读取 CONSOLE_SERVER_MSG；
 5. COM 启动的控制台主机登记客户端进程，并根据 CONNECT 初始化会话尺寸；
 6. COM 启动的控制台主机激活 `ITerminalHandoff3`，传入 signal 写端、reference、控制台主机进程句柄、client 进程句柄和 `TERMINAL_STARTUP_INFO`；
@@ -1290,7 +1285,7 @@ COM 启动时，控制台主机进程由 COM 调用激活。控制台客户端�
 7. 控制台主机登记进程，应用 CONSOLE_SERVER_MSG，接受并完成 CONNECT，创建进程自己的初始 `\Input`/`\Output` 句柄；
 8. 客户端继续使用启动时继承的标准句柄和自己的控制台句柄；控制台主机处理后续 I/O 并更新窗口。
 
-直接窗口模式不执行 handoff。`CreateProcessW` 的 `\Reference` 通过进程属性传递（见 4.1.1），不通过继承的 server 句柄建立连接。
+直接窗口模式不执行 console handoff。`CreateProcessW` 的 `\Reference` 通过进程属性传递（见 4.1.1），不通过继承的 server 句柄建立连接。
 
 ### 16.5 直接进入 ConPTY 模式
 
@@ -1304,15 +1299,15 @@ COM 启动时，控制台主机进程由 COM 调用激活。控制台客户端�
 6. 控制台主机读取首条 CONNECT，登记进程，接受并完成 CONNECT，创建初始 `\Input`/`\Output` 句柄；
 7. 控制台主机不创建窗口，不执行 IConsoleHandoff/ITerminalHandoff；
 8. 终端通过 VT 输入/输出管道与 ConPTY 通信，通过 ConPTY signal 管道发送窗口尺寸、清屏、owner 等信号；
-9. `HPCON` 的 引用句柄和 signal 写端句柄由调用方持有；控制台主机不拥有客户端进程，也不调用 `CreateProcessW` 创建客户端。
+9. `HPCON` 的 reference 句柄和 signal 写端句柄由调用方持有；控制台主机不拥有客户端进程，也不调用 `CreateProcessW` 创建客户端。
 
 ### 16.6 模式共同点
 
 - 首个 CONNECT 是控制台从“只有 server 句柄”进入“有控制台客户端”的唯一切换点；
-- 第二个及后续 CONNECT 只把新进程加入既有控制台，不重新执行 handoff；
+- 第二个及后续 CONNECT 只把新进程加入既有控制台，不重新执行 console handoff；
 - 无论窗口、终端还是 headless，进程加入控制台后都通过初始 `\Input`/`\Output` 句柄和后续 CREATE_OBJECT 句柄交互；
 - 窗口、终端和 headless 的区别只在显示/终端载体，不改变 CONSOLE_IO_CONNECT、CREATE_OBJECT、USER_DEFINED 的消息含义；
-- 每种模式都遵守同一个 CONNECT 所有权规则：成功 handoff 后由接管方接受，未成功时由原控制台主机接受。
+- 每种模式都遵守同一个 CONNECT 所有权规则：成功 console handoff 后由接管方接受，未成功时由原控制台主机接受。
 
 ## 17. API 参考
 
@@ -1460,7 +1455,7 @@ typedef struct _CD_CREATE_OBJECT_INFORMATION {
 | server 句柄 | `\Device\ConDrv\Server` 文件/设备句柄 | server 对象的句柄，不是客户端输入/输出句柄 |
 | `\Input` | ConDrv 客户端控制台句柄 | 指向输入对象；用于原始输入读取、输入记录读写、输入 API 和输入状态操作 |
 | `\Output` | ConDrv 客户端控制台句柄 | 指向输出对象；用于原始输出写入、屏幕缓冲区读写、输出 API 和输出状态操作 |
-| `\Reference` | ConDrv 引用句柄 | 把进程绑定到控制台；不是输入/输出通道 |
+| `\Reference` | ConDrv reference 句柄 | 把进程绑定到控制台；不是输入/输出通道 |
 | `InputAvailableEvent` | Windows 事件句柄 | 控制台主机的唤醒信号；不是 ConDrv 句柄 |
 | ConPTY signal 管道 | Windows 管道句柄 | 传递 `PTY_SIGNAL_*` 消息；不是 VT 数据管道 |
 | VT input 管道 | Windows 管道/流句柄 | 终端写、控制台主机读的字节流 |
@@ -1556,7 +1551,7 @@ typedef struct _CD_CREATE_OBJECT_INFORMATION {
 - 请求输入至少包含 `CONSOLE_SERVER_MSG`；
 - 当前 CONNECT 尚未被其他控制台主机接受或完成；
 - 如果是后续进程，该 server 对象已经接受过 CONNECT，且首个进程建立的输入对象和初始输出对象仍有效；
-- 如果是需要 handoff 的可见会话，handoff 已经成功或被明确拒绝。
+- 如果是需要 console handoff 的可见会话，console handoff 已经成功或被明确拒绝。
 
 **后条件**：
 
@@ -1675,7 +1670,7 @@ typedef struct _CD_CREATE_OBJECT_INFORMATION {
 - pending API：请求保存到该 API 对应的等待状态，直到输入或控制事件满足；
 - 错误 API：返回错误状态，不留下未完成的 API 请求。
 
-### 17.4 Handoff、控制事件和管道协议类型
+### 17.4 Console handoff、控制事件和管道协议类型
 
 #### 17.4.1 `CONSOLE_PORTABLE_ATTACH_MSG`
 
@@ -1765,7 +1760,7 @@ typedef struct _CONSOLEENDTASKDATA {
 } CONSOLEENDTASKDATA, *PCONSOLEENDTASKDATA;
 ```
 
-handoff signal 管道上的 `ConsoleEndTask` 消息是：
+console handoff signal 管道上的 `ConsoleEndTask` 消息是：
 
 ```text
 1 字节 code（ConsoleEndTask）
@@ -1774,7 +1769,7 @@ handoff signal 管道上的 `ConsoleEndTask` 消息是：
 
 `CONSOLEENDTASKDATA.dwSize` 是该结构体大小，接收方按它确定主体长度；`ProcessId` 是目标进程 id，其余字段按 17.4.3 规则解释。
 
-其它 handoff 控制消息使用的结构：
+其它 console handoff 控制消息使用的结构：
 
 ```c
 typedef struct _CONSOLE_PROCESS_INFO {
@@ -1811,7 +1806,7 @@ typedef struct _CONSOLESETFOREGROUNDDATA {
 
 - ConDrv 顶层请求/完成使用 `CD_IO_DESCRIPTOR`、`CD_IO_COMPLETE` 和 `CD_IO_OPERATION`；
 - 控制台 API 使用 `CONSOLE_MSG_HEADER` 和 0018 中的 Layer 1/2/3 消息结构；
-- handoff 使用 `CONSOLE_PORTABLE_ATTACH_MSG`、`TERMINAL_STARTUP_INFO` 和 COM 方法参数；
+- console handoff、terminal handoff 使用 `CONSOLE_PORTABLE_ATTACH_MSG`、`TERMINAL_STARTUP_INFO` 和 COM 方法参数；
 - 控制事件使用 `CONSOLE_CTRLEVENT_MSG`、`CONSOLEENDTASK` 和 `CONSOLEENDTASKDATA`；
 - 控制台对象使用 `\Input`/`\Output`/`\Reference` 句柄，控制台主机信号使用 `InputAvailableEvent`，ConPTY 使用 signal 管道及 VT 输入/输出管道。
 
@@ -1837,7 +1832,7 @@ typedef struct _CONSOLESETFOREGROUNDDATA {
 | `HWINSTA` | 进程窗口站（window station）句柄 |
 | `USEROBJECTFLAGS` | 窗口站等用户对象的标志结构；`dwFlags` 使用 `WSF_VISIBLE` |
 
-上述 SDK 类型中的坐标和标志位按 Windows SDK 定义解释；本文件没有定义替代布局。控制台 ABI 新增的字段和结构体使用 `common/os/Console` 和 handoff 头文件中的定义。
+上述 SDK 类型中的坐标和标志位按 Windows SDK 定义解释；本文件没有定义替代布局。控制台 ABI 新增的字段和结构体使用 `common/os/Console` 和 COM 头文件中的定义。
 
 ### 17.6 ABI 函数原型与参数
 
@@ -2240,4 +2235,4 @@ FARPROC GetProcAddress(
 1. 调用 `GetModuleHandleExW`，`dwFlags = GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT`，`lpModuleName = L"user32.dll"`，`phModule` 指向接收模块句柄的 `HMODULE`；
 2. 如果 `user32.dll` 尚未加载，调用 `LoadLibraryExW`，`lpLibFileName = L"user32.dll"`，`hFile = NULL`，`dwFlags = LOAD_LIBRARY_SEARCH_SYSTEM32`；
 3. 调用 `GetProcAddress`，`hModule` 为取得模块句柄，`lpProcName = "ConsoleControl"`；把返回值转换为 `PFN_ConsoleControl`；
-4. 缓存该函数指针，后续控制事件交付直接通过它调用 `ConsoleControl(ConsoleEndTask, ...)`；解析失败时不能调用空函数指针。
+4. 缓存该函数指针，后续控制事件交付直接通过它调用 `ConsoleControl(ConsoleEndTask, ...)`。
