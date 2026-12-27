@@ -6,7 +6,7 @@
 // 顺序固定：登记 → 应用 body → 分配句柄并完成。
 
 #include "libcoreio/condrv_io.hpp"
-#include "libcorepty/console_connect.hpp"
+#include "libconsolehost/console_connect.hpp"
 #include "libconsole/console_context.hpp"
 #include "libcoreio/console_server_msg.hpp"
 #include "win32/handle.hpp"
@@ -44,7 +44,7 @@ struct connect_initializer
     template <typename Connection>
     void apply(Connection &connection, console::console_context &context, win32::handle_view server) const
     {
-        conpty::apply_connect_sequence(connection, message, context, server);
+        consolehost::apply_connect_sequence(connection, message, context, server);
     }
 };
 

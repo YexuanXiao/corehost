@@ -10,9 +10,11 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 namespace corehost::coreio
 {
@@ -80,22 +82,17 @@ template <typename Connection>
 class io_state
 {
   public:
-    enum class object_kind
-    {
-        unknown,
-        input,
-        output,
-        alternate_output,
-    };
-
-    io_state(Connection connection, process_registry &processes) noexcept
+    io_state(Connection connection, process_registry &processes)
         : connection_{std::move(connection)}, processes_{processes}
     {
         if constexpr (Connection::already_connected)
         {
-            // COM handoff already completed CONNECT in inbox conhost.
-            input_id_ = reinterpret_cast<std::uintptr_t>(connection_.input_handle().get());
-            output_id_ = reinterpret_cast<std::uintptr_t>(connection_.output_handle().get());
+            // COM handoff already completed the first CONNECT. The borrowed
+            // pair belongs to the first registered process; later CONNECTs on
+            // the retained server handle get their own pair.
+            assert(!processes_.processes().empty());
+            const auto initial_process = static_cast<DWORD>(processes_.processes().front());
+            publish_initial_ids(initial_process);
             accepted_ = true;
         }
     }
@@ -115,14 +112,19 @@ class io_state
         return input_id_;
     }
 
-    [[nodiscard]] std::uintptr_t output_id() const noexcept
+    [[nodiscard]] const std::vector<std::uintptr_t> &input_ids() const noexcept
     {
-        return output_id_;
+        return input_ids_;
     }
 
-    [[nodiscard]] std::uintptr_t alternate_output_id() const noexcept
+    [[nodiscard]] const std::vector<std::uintptr_t> &output_ids() const noexcept
     {
-        return alternate_output_id_;
+        return output_ids_;
+    }
+
+    [[nodiscard]] const std::vector<std::uintptr_t> &alternate_output_ids() const noexcept
+    {
+        return alternate_output_ids_;
     }
 
     [[nodiscard]] bool connected() const noexcept
@@ -160,18 +162,25 @@ class io_state
             // 差异全部封装在 connection 的 connect() 里：server 走 ConDrv IOCTL，
             // fixed 只补完成包。这里只负责记下句柄 id 与状态。
             connection_.connect(message, pid);
-            input_id_ = reinterpret_cast<std::uintptr_t>(connection_.input_handle().get());
-            output_id_ = reinterpret_cast<std::uintptr_t>(connection_.output_handle().get());
+            publish_initial_ids(pid);
             accepted_ = true;
             return;
         }
 
-        prepare_connection_completion(message, input(), output(), static_cast<ULONG_PTR>(pid));
+        // Each later process gets its own initial input/output handle pair.
+        create_process_connection(pid, message);
     }
 
     void handle_disconnect(io_msg &message) noexcept
     {
-        processes_.remove(static_cast<DWORD>(message.descriptor.Process));
+        const auto pid = static_cast<DWORD>(message.descriptor.Process);
+        processes_.remove(pid);
+        remove_process_handles(pid);
+        remove_process_connections(pid);
+        if (processes_.size() == 0)
+        {
+            clear_handles();
+        }
         prepare_completion(message);
     }
 
@@ -180,7 +189,7 @@ class io_state
         if (message.descriptor.InputSize < sizeof(CD_CREATE_OBJECT_INFORMATION))
         {
             prepare_completion(message, error::status_invalid_parameter);
-            coreio::complete_io(connection_.server, message.complete);
+            (void)coreio::complete_io(connection_.server, message.complete);
             return;
         }
 
@@ -200,61 +209,199 @@ class io_state
         }
 
         win32::handle created;
+        bool is_input = false;
+        bool is_output = false;
+        bool is_alternate = false;
+        const auto owner = static_cast<DWORD>(message.descriptor.Process);
         switch (type)
         {
         case CD_IO_OBJECT_TYPE_CURRENT_INPUT:
             created = condrv::create_client_handle(connection_.server, u"\\Input");
-            input_id_ = reinterpret_cast<std::uintptr_t>(created.get());
+            input_ids_.push_back(reinterpret_cast<std::uintptr_t>(created.get()));
+            owned_handles_.push_back(owned_handle{reinterpret_cast<std::uintptr_t>(created.get()), owner});
+            is_input = true;
             break;
         case CD_IO_OBJECT_TYPE_CURRENT_OUTPUT:
             created = condrv::create_client_handle(connection_.server, u"\\Output");
-            output_id_ = reinterpret_cast<std::uintptr_t>(created.get());
+            output_ids_.push_back(reinterpret_cast<std::uintptr_t>(created.get()));
+            owned_handles_.push_back(owned_handle{reinterpret_cast<std::uintptr_t>(created.get()), owner});
+            is_output = true;
             break;
         case CD_IO_OBJECT_TYPE_NEW_OUTPUT:
             // 单 screen buffer 模型：不创建独立 buffer，也不打开新的 console
             // object；只复制当前 output handle，所有别名指向同一个后端对象。
             // 返回值仍是独立 handle，CloseHandle 不会影响原始 output handle。
             created = win32::duplicate_handle(connection_.output_handle());
-            alternate_output_id_ = reinterpret_cast<std::uintptr_t>(created.get());
+            output_ids_.push_back(reinterpret_cast<std::uintptr_t>(created.get()));
+            alternate_output_ids_.push_back(reinterpret_cast<std::uintptr_t>(created.get()));
+            owned_handles_.push_back(owned_handle{reinterpret_cast<std::uintptr_t>(created.get()), owner});
+            is_output = true;
+            is_alternate = true;
             break;
         default:
             prepare_completion(message, error::status_invalid_parameter);
-            coreio::complete_io(connection_.server, message.complete);
+            (void)coreio::complete_io(connection_.server, message.complete);
             return;
         }
 
-        prepare_completion(message, 0, reinterpret_cast<ULONG_PTR>(created.get()));
+        const auto id = reinterpret_cast<std::uintptr_t>(created.get());
+        assert(id != 0);
+        prepare_completion(message, 0, id);
         // CREATE_OBJECT 的 handle 立即提交，避免把它的所有权推迟到下一次
         // READ_IO；只有完成 IOCTL 成功后才把 handle 交给客户端。
-        coreio::complete_io(connection_.server, message.complete);
+        if (!coreio::complete_io(connection_.server, message.complete))
+        {
+            if (is_input)
+            {
+                input_ids_.pop_back();
+            }
+            if (is_output)
+            {
+                output_ids_.pop_back();
+            }
+            if (is_alternate)
+            {
+                alternate_output_ids_.pop_back();
+            }
+            owned_handles_.pop_back();
+            return;
+        }
+
+        if (is_input)
+        {
+            input_id_ = id;
+        }
         created.release();
     }
 
     void handle_close_object(io_msg &message) noexcept
     {
         const auto id = static_cast<std::uintptr_t>(message.descriptor.Object);
-        if (id != 0 && id == input_id_)
+        if (id != 0)
         {
-            input_id_ = 0;
-        }
-        if (id != 0 && id == output_id_)
-        {
-            output_id_ = 0;
-        }
-        if (id != 0 && id == alternate_output_id_)
-        {
-            alternate_output_id_ = 0;
+            remove_handle(id);
         }
         prepare_completion(message);
     }
 
   private:
+    struct owned_handle
+    {
+        std::uintptr_t id{};
+        DWORD process{};
+    };
+
+    struct process_connection
+    {
+        DWORD process{};
+        win32::handle input;
+        win32::handle output;
+    };
+
+    void create_process_connection(DWORD pid, io_msg &message)
+    {
+        win32::handle input_handle = condrv::create_client_handle(connection_.server, u"\\Input");
+        win32::handle output_handle = condrv::create_client_handle(connection_.server, u"\\Output");
+        const auto new_input_id = reinterpret_cast<std::uintptr_t>(input_handle.get());
+        const auto new_output_id = reinterpret_cast<std::uintptr_t>(output_handle.get());
+        assert(new_input_id != 0 && new_output_id != 0);
+        input_ids_.push_back(new_input_id);
+        output_ids_.push_back(new_output_id);
+        owned_handles_.push_back(owned_handle{new_input_id, pid});
+        owned_handles_.push_back(owned_handle{new_output_id, pid});
+        process_connections_.push_back(process_connection{pid, std::move(input_handle), std::move(output_handle)});
+        input_id_ = new_input_id;
+        prepare_connection_completion(message, process_connections_.back().input.view(),
+                                      process_connections_.back().output.view(), static_cast<ULONG_PTR>(pid));
+    }
+
+    void publish_initial_ids(DWORD owner = 0)
+    {
+        input_id_ = reinterpret_cast<std::uintptr_t>(connection_.input_handle().get());
+        assert(input_id_ != 0);
+        if (std::ranges::find(input_ids_, input_id_) == input_ids_.end())
+        {
+            input_ids_.push_back(input_id_);
+        }
+
+        const auto output_id = reinterpret_cast<std::uintptr_t>(connection_.output_handle().get());
+        assert(output_id != 0);
+        if (std::ranges::find(output_ids_, output_id) == output_ids_.end())
+        {
+            output_ids_.push_back(output_id);
+        }
+
+        if (owner != 0)
+        {
+            owned_handles_.push_back(owned_handle{input_id_, owner});
+            owned_handles_.push_back(owned_handle{output_id, owner});
+        }
+    }
+
+    static void erase_id(std::vector<std::uintptr_t> &ids, std::uintptr_t id) noexcept
+    {
+        ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
+    }
+
+    void remove_id_from_lists(std::uintptr_t id) noexcept
+    {
+        erase_id(input_ids_, id);
+        erase_id(output_ids_, id);
+        erase_id(alternate_output_ids_, id);
+        if (input_id_ == id)
+        {
+            input_id_ = input_ids_.empty() ? 0 : input_ids_.back();
+        }
+    }
+
+    void remove_handle(std::uintptr_t id) noexcept
+    {
+        remove_id_from_lists(id);
+        std::erase_if(owned_handles_, [&](const owned_handle &handle) { return handle.id == id; });
+    }
+
+    void remove_process_handles(DWORD process) noexcept
+    {
+        for (auto it = owned_handles_.begin(); it != owned_handles_.end();)
+        {
+            if (it->process != process)
+            {
+                ++it;
+                continue;
+            }
+            const auto id = it->id;
+            it = owned_handles_.erase(it);
+            remove_id_from_lists(id);
+        }
+    }
+
+    void remove_process_connections(DWORD process) noexcept
+    {
+        std::erase_if(process_connections_,
+                      [&](const process_connection &connection) { return connection.process == process; });
+    }
+
+    void clear_handles() noexcept
+    {
+        input_ids_.clear();
+        output_ids_.clear();
+        alternate_output_ids_.clear();
+        owned_handles_.clear();
+        process_connections_.clear();
+        input_id_ = 0;
+    }
+
     Connection connection_;
     process_registry &processes_;
     // 客户端可见的对象 id（= 句柄值）：与 condrv_objects 统一用 uintptr_t。
     std::uintptr_t input_id_{};
-    std::uintptr_t output_id_{};
-    std::uintptr_t alternate_output_id_{};
+    // All currently open client input/output handle ids. condrv_objects
+    // publishes read-only views of these lists; io_state remains the owner.
+    std::vector<std::uintptr_t> input_ids_;
+    std::vector<std::uintptr_t> output_ids_;
+    std::vector<std::uintptr_t> alternate_output_ids_;
+    std::vector<owned_handle> owned_handles_;
+    std::vector<process_connection> process_connections_;
     bool accepted_{};
 };
 

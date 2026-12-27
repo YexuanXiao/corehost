@@ -16,7 +16,7 @@
 #include <span>
 #include <string>
 
-namespace corehost::conpty
+namespace corehost::consolehost
 {
 
 // Raw input engine: converts input events into the byte stream served by
@@ -47,66 +47,34 @@ class console_raw_ingress
                 raw_offset_ = 0;
             }
         }
-        read_pending_ = count == 0;
         return count;
-    }
-    [[nodiscard]] bool read_pending() const noexcept
-    {
-        return read_pending_;
     }
 
     // Server RAW_READ entry. Returns true when the request completed inline;
-    // false means the request is suspended until complete_pending().
+    // false means the request is suspended and will be retried with the same
+    // message by console_server_frame_pump.
     [[nodiscard]] bool handle_raw_read(coreio::io_msg &message)
     {
-        const auto capacity = std::min<std::size_t>(message.descriptor.OutputSize, sizeof(message.body));
+        std::size_t capacity = 0;
+        (void)raw_output(message, capacity);
         if (capacity == 0)
         {
-            read_pending_ = false;
             coreio::prepare_completion(message, 0, 0, message.body, 0);
             return true;
         }
 
-        if (complete_read(message))
-        {
-            return true;
-        }
-
-        pending_message_ = &message;
-        return false;
+        return complete_read(message);
     }
 
-    // Called by the app when input or close arrives for a suspended RAW_READ.
-    [[nodiscard]] bool complete_pending()
+    // Called by the frame pump when input or close arrives for a suspended RAW_READ.
+    [[nodiscard]] bool complete_pending(coreio::io_msg &message)
     {
-        if (pending_message_ == nullptr)
-        {
-            return false;
-        }
-
-        auto &message = *pending_message_;
-        if (complete_read(message))
-        {
-            pending_message_ = nullptr;
-            return true;
-        }
-
-        return false;
+        return complete_read(message);
     }
 
-    void cancel_pending() noexcept
+    void terminate_pending(coreio::io_msg &message, LONG status) noexcept
     {
-        read_pending_ = false;
-    }
-
-    [[nodiscard]] bool pending() const noexcept
-    {
-        return raw_offset_ < raw_.size();
-    }
-
-    void on_input_eof() noexcept
-    {
-        eof_ = true;
+        coreio::prepare_completion(message, status, 0, nullptr, 0);
     }
 
     [[nodiscard]] bool take_alerted() noexcept
@@ -122,20 +90,45 @@ class console_raw_ingress
     }
 
   private:
+    [[nodiscard]] BYTE *raw_output(coreio::io_msg &message, std::size_t &capacity)
+    {
+        const auto requested = static_cast<std::size_t>(message.descriptor.OutputSize);
+        if (!message.output_external && requested <= sizeof(message.body))
+        {
+            capacity = requested;
+            return message.body;
+        }
+
+        message.output_external = true;
+        message.output_offset = 0;
+        if (message.output_payload.size() < requested)
+        {
+            message.output_payload.resize(requested);
+        }
+        capacity = requested;
+        return message.output_payload.data();
+    }
+
     [[nodiscard]] bool complete_read(coreio::io_msg &message)
     {
-        const auto capacity = std::min<std::size_t>(message.descriptor.OutputSize, sizeof(message.body));
-        const auto written = read(std::span<char>{reinterpret_cast<char *>(message.body), capacity});
+        std::size_t capacity = 0;
+        auto *output = raw_output(message, capacity);
+        const auto written = read(std::span<char>{reinterpret_cast<char *>(output), capacity});
         if (written != 0)
         {
-            read_pending_ = false;
-            coreio::prepare_completion(message, 0, written, message.body, written);
+            if (message.output_external)
+            {
+                coreio::prepare_completion(message, 0, written, nullptr, 0);
+            }
+            else
+            {
+                coreio::prepare_completion(message, 0, written, message.body, written);
+            }
             return true;
         }
 
         if (take_alerted())
         {
-            read_pending_ = false;
             coreio::prepare_completion(message, coreio::error::status_alerted, 0, nullptr, 0);
             return true;
         }
@@ -143,7 +136,6 @@ class console_raw_ingress
         if (eof())
         {
             eof_ = false;
-            read_pending_ = false;
             coreio::prepare_completion(message, 0, 0, nullptr, 0);
             return true;
         }
@@ -385,13 +377,11 @@ class console_raw_ingress
     consoleinput::line_editor line_;
     std::u16string line_echo_text_;
     utility::raw_u16buffer blanks_;
-    coreio::io_msg *pending_message_{};
     std::size_t line_echo_columns_{};
     screen::coord line_start_{};
     bool eof_{};
-    bool read_pending_{};
     bool alerted_{};
     bool line_started_{};
 };
 
-} // namespace corehost::conpty
+} // namespace corehost::consolehost

@@ -2,13 +2,13 @@
 
 // ConPTY 载体（L4）：把中立的 console_output 序列化成 VT 字节并写到 vt_out。
 //
-// 两阶段接口是刻意的：compose 只在控制台锁内生成字节，submit 在锁外写管道
-// （终端过慢时 submit 会阻塞）。把 submit 并进 compose 会让慢终端拖住控制台锁。
+// 载体不再拥有输出线程：状态变更线程持 console lock 生成字节，直接提交给
+// terminal_sink。terminal_sink 保留 front/back 两代缓冲和一个 overlapped 写；
+// 终端过慢时提交路径会阻塞（与 conhost VtIo 一致），没有额外输出队列。
 // 载体建立（P7b）时的初始输出也归这里，而不是 app 的构造体。
 
 #include "libconsole/console_output.hpp"
 #include "libconsole/console_context.hpp"
-#include "libconsole/console_shared_state.hpp"
 #include "terminal_sink.hpp"
 #include "terminal_writer.hpp"
 #include "utility/raw_buffer.hpp"
@@ -16,7 +16,6 @@
 #include "win32/handle.hpp"
 
 #include <string_view>
-#include <atomic>
 
 namespace corehost::conpty
 {
@@ -24,10 +23,8 @@ namespace corehost::conpty
 class pipe_carrier
 {
   public:
-    pipe_carrier(win32::handle_view vt_out, bool inherit_cursor, console::console_context &context,
-                 console::console_shared_state &shared, win32::event_view render_event,
-                 win32::event_view visibility_event, const std::atomic<bool> &visible_state)
-        : writer_{vt_out}, sink_{writer_, context, shared, render_event, visibility_event, visible_state}
+    pipe_carrier(win32::handle_view vt_out, bool inherit_cursor, console::console_context &context)
+        : writer_{vt_out}, sink_{writer_, context}
     {
         // 清屏 + 归位 + Focus Event Mode + Win32 Input Mode；inherit_cursor 时请求一次光标位置。
         vtserializer::append_clear_screen(writer_.buffer());
@@ -44,9 +41,9 @@ class pipe_carrier
     pipe_carrier(const pipe_carrier &) = delete;
     pipe_carrier &operator=(const pipe_carrier &) = delete;
 
-    void start()
+    void write_window_visibility(bool visible)
     {
-        sink_.start();
+        sink_.write_window_visibility(visible);
     }
 
     // 控制台锁内调用：生成这一帧的字节，无变化时返回空。

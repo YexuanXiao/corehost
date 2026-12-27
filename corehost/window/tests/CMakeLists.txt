@@ -124,10 +124,17 @@ set_tests_properties(Window.RendererViewKernelSmoke PROPERTIES LABELS "window" T
 add_executable(test_real_window_app
     test_real_window_app.cpp
 )
-target_link_libraries(test_real_window_app PRIVATE libcorewindow libcorepty)
+target_link_libraries(test_real_window_app PRIVATE libcorewindow libconsolehost)
 target_include_directories(test_real_window_app PRIVATE ${CMAKE_SOURCE_DIR}/corehost/window)
 add_test(NAME Window.RealWindowApp COMMAND test_real_window_app)
 set_tests_properties(Window.RealWindowApp PROPERTIES LABELS "window" TIMEOUT 30)
+add_executable(test_window_ctrl_c
+    test_window_ctrl_c.cpp
+)
+target_link_libraries(test_window_ctrl_c PRIVATE libcorewindow libconsolehost)
+target_include_directories(test_window_ctrl_c PRIVATE ${CMAKE_SOURCE_DIR}/corehost/window)
+add_test(NAME Window.CtrlCInput COMMAND test_window_ctrl_c)
+set_tests_properties(Window.CtrlCInput PROPERTIES LABELS "window;controlevent" TIMEOUT 30)
 add_executable(test_console_control_transport
     test_console_control_transport.cpp
 )
@@ -138,10 +145,30 @@ set_tests_properties(Window.ConsoleControlTransport PROPERTIES LABELS "window" T
 add_executable(test_defterm_app_client
     test_defterm_app_client.cpp
     )
-target_link_libraries(test_defterm_app_client PRIVATE libcorewindow libcorepty)
+target_link_libraries(test_defterm_app_client PRIVATE libcorewindow libconsolehost)
 target_include_directories(test_defterm_app_client PRIVATE ${CMAKE_SOURCE_DIR}/corehost/window ${CMAKE_SOURCE_DIR}/corehost)
 add_test(NAME Window.DeftermAppClient COMMAND test_defterm_app_client)
 set_tests_properties(Window.DeftermAppClient PROPERTIES LABELS "window;defterm" TIMEOUT 30)
+add_executable(test_control_event_client
+    test_control_event_client.cpp
+)
+add_dependencies(test_real_window_app test_control_event_client)
+add_executable(test_defterm_control_event
+    test_defterm_control_event.cpp
+)
+target_link_libraries(test_defterm_control_event PRIVATE libcorewindow libconsolehost)
+target_include_directories(test_defterm_control_event PRIVATE ${CMAKE_SOURCE_DIR}/corehost/window ${CMAKE_SOURCE_DIR}/corehost)
+add_dependencies(test_defterm_control_event test_control_event_client)
+add_test(NAME Window.DeftermControlEvent COMMAND test_defterm_control_event)
+set_tests_properties(Window.DeftermControlEvent PROPERTIES LABELS "window;defterm;controlevent" TIMEOUT 30)
+add_executable(test_conpty_control_event
+    test_conpty_control_event.cpp
+)
+target_link_libraries(test_conpty_control_event PRIVATE libcorepty libcorewindow libconsolehost)
+target_include_directories(test_conpty_control_event PRIVATE ${CMAKE_SOURCE_DIR}/corehost/window ${CMAKE_SOURCE_DIR}/corehost)
+add_dependencies(test_conpty_control_event test_control_event_client)
+add_test(NAME Window.ConptyControlEvent COMMAND test_conpty_control_event)
+set_tests_properties(Window.ConptyControlEvent PROPERTIES LABELS "window;conpty;controlevent" TIMEOUT 30)
 add_executable(test_window_app_calculations
     test_window_app_calculations.cpp
 )
@@ -186,7 +213,7 @@ set_tests_properties(Window.InitialState PROPERTIES LABELS "window" TIMEOUT 30)
 add_executable(test_connected_window_title
     test_connected_window_title.cpp
 )
-target_link_libraries(test_connected_window_title PRIVATE libcorewindow libcorepty)
+target_link_libraries(test_connected_window_title PRIVATE libcorewindow libconsolehost)
 add_test(NAME Window.ConnectedTitle COMMAND test_connected_window_title)
 set_tests_properties(Window.ConnectedTitle PROPERTIES LABELS "window" TIMEOUT 30)
 add_executable(test_selection_auto_scroll

@@ -32,6 +32,7 @@
 #include <cstring>
 #include <span>
 #include <type_traits>
+#include <vector>
 #include "win32/handle.hpp"
 #include "win32/error.hpp"
 #include "win32/io.hpp"
@@ -55,6 +56,7 @@ inline constexpr LONG status_not_supported = 0xC00000BB;
 // Ctrl+C / Ctrl+Break 结束挂起读时返回的状态；
 // 读路径共用这一状态。
 inline constexpr LONG status_alerted = 0x00000101;
+inline constexpr LONG status_thread_terminating = 0xC000004B;
 
 } // namespace error
 
@@ -63,6 +65,7 @@ using namespace error;
 inline constexpr DWORD IOCTL_READ_IO = CTL_CODE(FILE_DEVICE_CONSOLE, 1, METHOD_OUT_DIRECT, FILE_ANY_ACCESS);
 inline constexpr DWORD IOCTL_COMPLETE_IO = CTL_CODE(FILE_DEVICE_CONSOLE, 2, METHOD_NEITHER, FILE_ANY_ACCESS);
 inline constexpr DWORD IOCTL_READ_INPUT = CTL_CODE(FILE_DEVICE_CONSOLE, 3, METHOD_NEITHER, FILE_ANY_ACCESS);
+inline constexpr DWORD IOCTL_WRITE_OUTPUT = CTL_CODE(FILE_DEVICE_CONSOLE, 4, METHOD_NEITHER, FILE_ANY_ACCESS);
 inline constexpr DWORD IOCTL_SET_SERVER = CTL_CODE(FILE_DEVICE_CONSOLE, 7, METHOD_NEITHER, FILE_ANY_ACCESS);
 
 enum class read_io_result : uint8_t
@@ -70,6 +73,12 @@ enum class read_io_result : uint8_t
     got_message,
     no_message,
     disconnected,
+};
+
+enum class request_state : uint8_t
+{
+    completed,
+    pending,
 };
 
 // ── 消息缓冲区 ──────────────────────────────────────────────
@@ -88,6 +97,23 @@ struct io_msg
     CD_IO_COMPLETE complete;
     CD_IO_DESCRIPTOR descriptor;
     BYTE body[4096];
+
+    // Request-owned payload that no longer fits in body. It is outside the
+    // ConDrv ABI packet: READ_IO/complete_io still use the fixed fields above.
+    // Output is written to the client with IOCTL_CONDRV_WRITE_OUTPUT before
+    // completion; input is fetched with IOCTL_CONDRV_READ_INPUT on demand.
+    // They are separate because a request (for example ReadConsole with large
+    // initial input plus a large output buffer) can own both directions at
+    // once; one vector cannot preserve both while the request is pending.
+    std::vector<BYTE> output_payload;
+    ULONG output_offset{};
+    bool output_external{};
+
+    // Variable input beyond the fixed body. The first read() that sees a tail
+    // fills this request-owned buffer with ReadInput; pending requests keep it
+    // with their message copy instead of sharing a reader-local scratch buffer.
+    std::vector<BYTE> input_payload;
+    ULONG input_payload_offset{};
 };
 
 // ── set_server_info ────────────────────────────────────────
@@ -143,11 +169,18 @@ inline bool read_exact(win32::handle_view p, void *b, DWORD s) noexcept
     return win32::read_exact(p, std::span{static_cast<std::byte *>(b), s});
 }
 
-inline void complete_io(win32::handle_view server, CD_IO_COMPLETE &comp)
+// Returns false when the client side has already gone away. Notification of
+// awaiting reads must ignore this failure, matching WaitBlock::Notify; CONNECT
+// and object creation check it when ownership of a handle must be retained.
+[[nodiscard]] inline bool complete_io(win32::handle_view server, CD_IO_COMPLETE &comp)
 {
     DWORD r = 0;
     if (!::DeviceIoControl(server.get(), IOCTL_COMPLETE_IO, &comp, sizeof(comp), nullptr, 0, &r, nullptr))
-        win32::throw_last_error();
+    {
+        LOG2("complete_io failed error=%u", static_cast<unsigned>(::GetLastError()));
+        return false;
+    }
+    return true;
 }
 
 // 返回下一次 READ_IO 应携带的 completion：
@@ -174,6 +207,28 @@ inline void read_input(win32::handle_view server, LUID identifier, ULONG offset,
         win32::throw_last_error();
 }
 
+// WriteOutput failure is ignored by conhost's ReleaseMessageBuffers (normally
+// because the client pipe has closed), so it must not change the completion
+// status. Keep the diagnostic log here without giving the caller a false
+// impression that it can turn this into a successful response.
+inline void write_output(win32::handle_view server, LUID identifier, ULONG offset, std::span<const BYTE> source)
+{
+    if (source.empty())
+        return;
+
+    CD_IO_OPERATION operation{};
+    operation.Identifier = identifier;
+    operation.Buffer.Data = const_cast<BYTE *>(source.data());
+    operation.Buffer.Size = static_cast<ULONG>(source.size());
+    operation.Buffer.Offset = offset;
+
+    DWORD r = 0;
+    if (!::DeviceIoControl(server.get(), IOCTL_WRITE_OUTPUT, &operation, sizeof(operation), nullptr, 0, &r, nullptr))
+    {
+        LOG2("write_output failed error=%u", static_cast<unsigned>(::GetLastError()));
+    }
+}
+
 // ── 准备完成信息 ────────────────────────────────────────────
 //
 // 覆盖 msg.complete 的全部字段：
@@ -185,7 +240,7 @@ inline void read_input(win32::handle_view server, LUID identifier, ULONG offset,
 //
 // Information 与 Write.Size 是两个独立语义，不能合并成一个参数：Write 为空
 // 但 Information 非零的场景确实存在（CREATE_OBJECT 返回句柄值、RAW_WRITE
-// 返回写入字节数、EOF 空读返回 0）。
+// 返回写入字节数）。
 //
 // 生命周期规则：io_msg.complete 通常在下一轮 READ_IO 才交给驱动，因此
 // Write.Data 必须指向 msg.body 或其他长生命周期存储；指向栈变量只在
@@ -269,6 +324,31 @@ template <typename ApiMsg>
     return sizeof(io_msg::body) - sizeof(CONSOLE_MSG_HEADER) - sizeof(ApiMsg);
 }
 
+// Returns the variable output area for this API. Small outputs stay in the
+// fixed message body. Outputs larger than the local body are owned by the
+// request's output_payload and are submitted separately with WriteOutput.
+// The returned capacity is always extra_out(), never a local 4 KB limit.
+template <typename ApiMsg>
+[[nodiscard]] inline BYTE *api_output(io_msg &message, std::size_t &capacity)
+{
+    static_assert(std::is_trivially_copyable_v<ApiMsg>);
+    const auto requested = extra_out<ApiMsg>(message);
+    if (!message.output_external && requested <= api_out_capacity<ApiMsg>())
+    {
+        capacity = requested;
+        return api_out<ApiMsg>(message);
+    }
+
+    message.output_external = true;
+    message.output_offset = static_cast<ULONG>(sizeof(ApiMsg));
+    if (message.output_payload.size() < requested)
+    {
+        message.output_payload.resize(requested);
+    }
+    capacity = requested;
+    return message.output_payload.data();
+}
+
 // prepare_completion 的返回数据起点：CONSOLE_MSG_HEADER 之后。
 [[nodiscard]] inline BYTE *api_body(io_msg &message) noexcept
 {
@@ -290,21 +370,39 @@ inline void prepare_completion(io_msg &msg, LONG status) noexcept
     prepare_completion(msg, status, descriptor_size, api_body(msg), descriptor_size);
 }
 
-// 返回体为 [ApiMsg][变长数据] 时的完成：Information 只报告变长数据的长度，
-// Size 报告描述符加变长数据的总长度。
+// 返回体为 [ApiMsg][变长数据] 时的完成：Information 只报告变长数据的长度。
+// 小输出把固定 ApiMsg 和变长数据一起放在 Write.Data；大输出只通过
+// Complete.Write 返回固定 ApiMsg，变长数据在 completion 前由 WriteOutput 写回。
 template <typename ApiMsg>
 inline void prepare_completion(io_msg &msg, LONG status, ULONG_PTR extra_bytes) noexcept
 {
     constexpr auto descriptor_size = sizeof(ApiMsg);
+    if (msg.output_external)
+    {
+        prepare_completion(msg, status, extra_bytes, api_body(msg), descriptor_size);
+        return;
+    }
     prepare_completion(msg, status, extra_bytes, api_body(msg), descriptor_size + static_cast<ULONG>(extra_bytes));
 }
 
-// 返回体只有变长数据、没有可读回的描述符时的完成：Information 与 Size
-// 都只报告变长数据的长度。
+// 返回体为 [ApiMsg][变长数据] 时的完成；保留这个入口是为了让 API 代码明确
+// 表达“输出数据在固定描述符之后”，与 conhost 的 GetOutputBuffer/WriteOutput
+// 语义一一对应。大输出的固定描述符仍然通过 completion 返回。
 template <typename ApiMsg>
 inline void prepare_completion_payload(io_msg &msg, LONG status, ULONG_PTR extra_bytes) noexcept
 {
-    prepare_completion(msg, status, extra_bytes, api_body(msg), extra_bytes);
+    prepare_completion<ApiMsg>(msg, status, extra_bytes);
+}
+
+// 请求结束后丢弃一次性的动态 output 状态。source 在 handler 返回后调用；
+// pending 请求已经复制/接管自己的 payload，不会受清理影响。
+inline void reset_request_payload(io_msg &message) noexcept
+{
+    message.output_payload.clear();
+    message.output_offset = 0;
+    message.output_external = false;
+    message.input_payload.clear();
+    message.input_payload_offset = 0;
 }
 
 // 以指定状态直接完成。

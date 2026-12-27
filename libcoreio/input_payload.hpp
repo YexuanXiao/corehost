@@ -15,7 +15,8 @@ namespace corehost::coreio
 
 // Reads the full variable-length input payload of an io_msg. ConDrv may place
 // payload bytes beyond the local io_msg body; those bytes are fetched with
-// IOCTL_READ_INPUT. Returned spans remain valid until the next read().
+// IOCTL_READ_INPUT into the request-owned io_msg.input_payload. Pending
+// requests therefore keep their input with the copied message.
 class input_payload_reader
 {
   public:
@@ -37,19 +38,23 @@ class input_payload_reader
             return std::span<const std::byte>{reinterpret_cast<const std::byte *>(message.body) + offset, local};
         }
 
-        // The prefix is already complete in the local io_msg body; the tail is
-        // filled by IOCTL_READ_INPUT. Keep resize+memcpy here: this is partial
-        // initialization, not copying a complete range into the vector.
-        buffer_.resize(total - offset);
-        std::memcpy(buffer_.data(), message.body + offset, local);
-        read_input(server_, message.descriptor.Identifier, static_cast<ULONG>(offset + local),
-                   std::span<BYTE>{reinterpret_cast<BYTE *>(buffer_.data() + local), buffer_.size() - local});
-        return buffer_;
+        const auto tail = total - offset;
+        if (message.input_payload.size() != tail || message.input_payload_offset != offset)
+        {
+            // The prefix is already complete in the local io_msg body; the tail
+            // is filled by IOCTL_READ_INPUT. Keep resize+memcpy here: this is
+            // partial initialization, not copying a complete range into a vector.
+            message.input_payload.resize(tail);
+            std::memcpy(message.input_payload.data(), message.body + offset, local);
+            read_input(server_, message.descriptor.Identifier, static_cast<ULONG>(offset + local),
+                       std::span<BYTE>{message.input_payload.data() + local, tail - local});
+            message.input_payload_offset = static_cast<ULONG>(offset);
+        }
+        return std::span<const std::byte>{reinterpret_cast<const std::byte *>(message.input_payload.data()), tail};
     }
 
   private:
     win32::handle_view server_;
-    std::vector<std::byte> buffer_;
 };
 
 } // namespace corehost::coreio

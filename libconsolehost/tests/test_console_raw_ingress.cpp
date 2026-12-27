@@ -16,19 +16,19 @@ int main()
         corehost::interop::cell_extent{80, 25}, processes, objects, window, payload, input_event.view()};
     kernel.state().input_mode &= ~corehost::interop::win32::enable_line_input;
     corehost::console::host_console_kernel_ingress input_ingress{kernel.context(), kernel.api()};
-    corehost::conpty::console_raw_ingress raw_ingress{kernel.context()};
+    corehost::consolehost::console_raw_ingress raw_ingress{kernel.context()};
 
     char empty[1]{};
-    if (raw_ingress.read(std::span<char>{empty, 1}) != 0 || !raw_ingress.read_pending())
+    if (raw_ingress.read(std::span<char>{empty, 1}) != 0)
     {
-        std::fprintf(stderr, "raw pending state failed\n");
+        std::fprintf(stderr, "empty raw read failed\n");
         return EXIT_FAILURE;
     }
 
     input_ingress.feed_input(u"AB");
     char output[8]{};
     const auto count = raw_ingress.read(std::span<char>{output, sizeof(output)});
-    if (count != 2 || output[0] != 'A' || output[1] != 'B' || raw_ingress.read_pending())
+    if (count != 2 || output[0] != 'A' || output[1] != 'B')
     {
         std::fprintf(stderr, "raw text read failed\n");
         return EXIT_FAILURE;
@@ -56,13 +56,13 @@ int main()
 
     corehost::coreio::io_msg raw_message{};
     raw_message.descriptor.OutputSize = sizeof(raw_message.body);
-    if (raw_ingress.handle_raw_read(raw_message) || !raw_ingress.read_pending())
+    if (raw_ingress.handle_raw_read(raw_message))
     {
         std::fprintf(stderr, "raw suspend failed\n");
         return EXIT_FAILURE;
     }
     input_ingress.feed_input(u"Z");
-    if (!raw_ingress.complete_pending() || raw_message.complete.IoStatus.Status != 0 ||
+    if (!raw_ingress.complete_pending(raw_message) || raw_message.complete.IoStatus.Status != 0 ||
         raw_message.complete.IoStatus.Information != 1 || raw_message.body[0] != 'Z')
     {
         std::fprintf(stderr, "raw complete failed\n");
@@ -100,13 +100,6 @@ int main()
     if (raw_ingress.read(std::span<char>{cooked, sizeof(cooked)}) != 0 || !raw_ingress.take_alerted())
     {
         std::fprintf(stderr, "cooked alert failed\n");
-        return EXIT_FAILURE;
-    }
-
-    raw_ingress.on_input_eof();
-    if (!raw_ingress.eof())
-    {
-        std::fprintf(stderr, "raw eof state failed\n");
         return EXIT_FAILURE;
     }
 

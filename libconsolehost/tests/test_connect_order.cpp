@@ -12,6 +12,7 @@
 
 #include "console_connection_ingress.hpp"
 #include "testing/console_kernel.hpp"
+#include "win32/event.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -55,12 +56,17 @@ int main()
     corehost::coreio::process_registry processes;
     corehost::coreio::condrv_objects objects;
     corehost::coreio::window_endpoint window;
+    win32::handle server = condrv::create_server_handle();
+    win32::event server_event{win32::create_tag, true, false};
+    if (server.valid())
+    {
+        corehost::coreio::set_server_info(server.view(), server_event.view());
+    }
+    check(server.valid(), "real ConDrv server creation failed");
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{8, 2}, processes, objects, window, payload, input_event.view()};
-    corehost::conpty::console_connection_ingress<corehost::coreio::fixed_connection> ingress{
-        corehost::coreio::fixed_connection{win32::handle_view{}, win32::handle_view{input_read},
-                                           win32::handle_view{output_write}},
-        kernel.processes(), objects};
+    corehost::consolehost::console_connection_ingress<corehost::coreio::server_connection> ingress{
+        server.view(), kernel.processes(), objects};
 
     corehost::coreio::io_msg connect{};
     connect.descriptor.Function = CONSOLE_IO_CONNECT;
@@ -105,6 +111,13 @@ int main()
     check(kernel.processes().contains(first_client), "disconnect removed the wrong client");
     check(!kernel.processes().contains(second_client), "disconnected client still registered");
     check(kernel.processes().size() == 1, "unexpected process count after disconnect");
+
+    // 最后一个进程断开后，连接初始 input/output 对象也不再对外有效。
+    disconnect.descriptor.Process = first_client;
+    check(ingress.handle(disconnect), "last disconnect failed");
+    check(objects.input_object == 0 && objects.input_objects.empty() && objects.output_objects.empty() &&
+              objects.alternate_objects.empty(),
+          "last disconnect must clear published objects");
 
     ::CloseHandle(input_read);
     ::CloseHandle(input_write);

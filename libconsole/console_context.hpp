@@ -104,10 +104,9 @@ class console_context
         screen_.set_viewport(interop::cell_rect{0, 0, interop::to_column_count(width), interop::to_row_count(height)});
     }
 
-    void clear_screen() noexcept
+    void clear_screen(bool keep_cursor_row = false) noexcept
     {
-        screen_.clear(state_.default_style);
-        screen_.set_cursor_position(std::size_t{0}, std::size_t{0});
+        screen_.clear_screen(state_.default_style, keep_cursor_row);
     }
 
   private:

@@ -99,13 +99,7 @@ int main()
     corehost::coreio::window_endpoint window;
     corehost::console::console_kernel kernel{
         corehost::interop::cell_extent{20, 2}, processes, objects, window, payload, input_event.view()};
-    win32::event render_event{win32::create_tag, false, false};
-    win32::event visibility_event{win32::create_tag, false, false};
-    std::atomic<bool> visible{};
-
-    corehost::conpty::pipe_carrier carrier{
-        win32::handle_view{write_pipe}, false,  kernel.context(), kernel.shared_state(), render_event.view(),
-        visibility_event.view(),        visible};
+    corehost::conpty::pipe_carrier carrier{win32::handle_view{write_pipe}, false, kernel.context()};
     corehost::consoleapi::console_api<corehost::conpty::conpty_console_surface> api{
         kernel.screen(), kernel.state(), kernel.input(), objects,
         window,          processes,      payload,        corehost::conpty::conpty_console_surface{carrier}};

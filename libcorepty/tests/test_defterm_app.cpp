@@ -20,9 +20,8 @@ int main()
 
     win32::event input_event{win32::create_tag, true, false};
     corehost::coreio::set_server_info(server.view(), input_event.view());
-    win32::event server_event{win32::create_tag, true, false};
     win32::event transport_stop{win32::create_tag, true, false};
-    corehost::coreio::win32_transport transport{server.view(), server_event.view(), transport_stop.view()};
+    corehost::coreio::win32_transport transport{server.view(), input_event.view(), transport_stop.view()};
 
     corehost::coreio::process_registry processes;
     corehost::defterm::defterm_app<corehost::coreio::win32_transport> app{transport,

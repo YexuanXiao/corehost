@@ -23,9 +23,8 @@ template <typename Control>
 void connected_entry(win32::handle_view server, coreio::process_registry &processes, coreio::io_msg &initial_connect,
                      const config::corehost_config &config, win32::handle_view input_event, Control control)
 {
-    win32::event server_event{win32::create_tag, true, false};
     win32::event transport_stop_event{win32::create_tag, true, false};
-    coreio::win32_transport transport{server, server_event.view(), transport_stop_event.view()};
+    coreio::win32_transport transport{server, input_event, transport_stop_event.view()};
     window_launch_options launch;
     // 只读 CONNECT body 里与窗口放置有关的启动标志；尺寸与标题由 app 在
     // 登记之后从 body 应用，窗口在 start() 里才创建。

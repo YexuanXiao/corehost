@@ -6,6 +6,7 @@ target_include_directories(libcorepty INTERFACE
 )
 
 target_link_libraries(libcorepty INTERFACE
+    libconsolehost
     libvtparser
     libvtstate
     libconsole

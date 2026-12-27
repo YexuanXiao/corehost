@@ -19,10 +19,6 @@ int main()
         return EXIT_FAILURE;
     }
 
-    win32::event server_event{win32::create_tag, true, false};
-    win32::event transport_stop{win32::create_tag, true, false};
-    corehost::coreio::win32_transport transport{server.view(), server_event.view(), transport_stop.view()};
-
     HANDLE input_read = nullptr;
     HANDLE input_write = nullptr;
     HANDLE output_read = nullptr;
@@ -39,6 +35,8 @@ int main()
 
     win32::event input_event{win32::create_tag, true, false};
     corehost::coreio::set_server_info(server.view(), input_event.view());
+    win32::event transport_stop{win32::create_tag, true, false};
+    corehost::coreio::win32_transport transport{server.view(), input_event.view(), transport_stop.view()};
     corehost::coreio::process_registry processes;
     corehost::conpty::conpty_app<corehost::coreio::win32_transport, corehost::coreio::server_connection> app{
         transport,
