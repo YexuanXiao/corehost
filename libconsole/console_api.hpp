@@ -1731,9 +1731,9 @@ class console_api
         const bool alt = console::key_alt(key.control_state);
         const auto vk = std::to_underlying(key.key);
 
-        if (control && !alt)
+        if (!alt)
         {
-            if (vk == 'C' && state_.processed_input())
+            if (((control && vk == 'C') || key.character == u'\x03') && state_.processed_input())
             {
                 if (key.key_down)
                 {
@@ -1741,7 +1741,7 @@ class console_api
                 }
                 return true;
             }
-            if (vk == VK_CANCEL)
+            if (control && vk == VK_CANCEL)
             {
                 if (key.key_down)
                 {
@@ -1750,7 +1750,7 @@ class console_api
                 }
                 return true;
             }
-            if (vk == VK_ESCAPE)
+            if (control && vk == VK_ESCAPE)
             {
                 return true;
             }

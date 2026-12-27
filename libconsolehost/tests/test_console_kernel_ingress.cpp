@@ -148,6 +148,35 @@ int main()
         }
     }
 
+    {
+        std::unique_lock<win32::srwlock> ctrl_lock{kernel.shared_state().lock()};
+        kernel.input().clear();
+        ingress.feed_input(u"\x03");
+        if (kernel.api().take_input_termination() != corehost::consoleapi::read_termination::ctrl_c ||
+            !kernel.input().empty())
+        {
+            std::fprintf(stderr, "raw ETX did not become a consumed ctrl+c\n");
+            return EXIT_FAILURE;
+        }
+        const auto raw_ctrl_events = kernel.api().collect_ctrl_events();
+        if (raw_ctrl_events.size() != 1 || raw_ctrl_events[0].first != CTRL_C_EVENT ||
+            raw_ctrl_events[0].second != 42)
+        {
+            std::fprintf(stderr, "raw ETX control event delivery failed\n");
+            return EXIT_FAILURE;
+        }
+
+        kernel.state().input_mode &= ~corehost::interop::win32::enable_processed_input;
+        kernel.input().clear();
+        ingress.feed_input(u"\x03");
+        if (kernel.api().take_input_termination() != corehost::consoleapi::read_termination::none ||
+            kernel.input().empty())
+        {
+            std::fprintf(stderr, "raw ETX was not queued when processed input is disabled\n");
+            return EXIT_FAILURE;
+        }
+    }
+
     std::printf("console kernel ingress test passed\n");
     return EXIT_SUCCESS;
 }

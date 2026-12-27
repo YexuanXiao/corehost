@@ -412,8 +412,14 @@ class console_kernel_ingress
         if (result.id == vtparser::vt_message_id::input_control)
         {
             const auto control = result.message.payload.control.character;
-            push_key(consoleinput::key_from_character(control, true));
-            push_key(consoleinput::key_from_character(control, false));
+            const auto down = consoleinput::key_from_character(control, true);
+            const auto up = consoleinput::key_from_character(control, false);
+            if (api_.handle_control_key(down))
+            {
+                return;
+            }
+            push_key(down);
+            push_key(up);
             return;
         }
 
