@@ -40,6 +40,13 @@ target_link_libraries(test_terminal_sink_backpressure PRIVATE libcorepty)
 add_test(NAME TerminalSink.Backpressure COMMAND test_terminal_sink_backpressure)
 set_tests_properties(TerminalSink.Backpressure PROPERTIES LABELS "terminalsink" TIMEOUT 30)
 
+add_executable(test_terminal_sink_teardown
+    test_terminal_sink_teardown.cpp
+)
+target_link_libraries(test_terminal_sink_teardown PRIVATE libcorepty)
+add_test(NAME TerminalSink.TeardownOrder COMMAND test_terminal_sink_teardown)
+set_tests_properties(TerminalSink.TeardownOrder PROPERTIES LABELS "terminalsink" TIMEOUT 30)
+
 add_executable(test_pipe_carrier
     test_pipe_carrier.cpp
 )

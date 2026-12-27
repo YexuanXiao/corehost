@@ -111,8 +111,15 @@ class conpty_app
         // 以及 vt_in 读到 EOF（on_input_eof 置的 stop_event_）。后两者都不会
         // 置 window_close_/terminal_close_，所以这里不能只看那两个标志。
         LOG("conpty sending 1004l/9001l before teardown");
-        carrier_.write_private_mode(console::private_mode::focus_events, false);
-        carrier_.write_private_mode(console::private_mode::win32_input, false);
+        {
+            std::unique_lock<win32::srwlock> console_lock{shared_.lock()};
+            // All teardown frames already produced must leave before the
+            // mode-close frames. Flushing under the console lock also keeps the
+            // writer thread from composing a newer frame ahead of them.
+            carrier_.flush_pending_output();
+            carrier_.write_private_mode(console::private_mode::focus_events, false);
+            carrier_.write_private_mode(console::private_mode::win32_input, false);
+        }
 
         // CTRL_CLOSE 不在退出主路径投递，而是在 vt_in 读到 EOF 的清理里发。
     }

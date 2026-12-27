@@ -49,6 +49,11 @@ class terminal_sink
         }
     }
 
+    ~terminal_sink() noexcept
+    {
+        assert(!thread_.valid());
+    }
+
     void start()
     {
         assert(!thread_.valid());

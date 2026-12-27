@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <thread>
 
 #include <Windows.h>
@@ -54,10 +55,35 @@ int main()
     app.request_stop();
     worker.join();
 
+    ::CloseHandle(output_write);
+    output_write = nullptr;
+    std::string output;
+    char buffer[512];
+    DWORD read = 0;
+    while (::ReadFile(output_read, buffer, sizeof(buffer), &read, nullptr) != FALSE && read != 0)
+    {
+        output.append(buffer, read);
+    }
+    const auto focus_enabled = output.find("\x1b[?1004h");
+    const auto win32_enabled = output.find("\x1b[?9001h");
+    const auto focus_disabled = output.find("\x1b[?1004l");
+    const auto win32_disabled = output.find("\x1b[?9001l");
+    if (focus_enabled == std::string::npos || win32_enabled == std::string::npos ||
+        focus_disabled == std::string::npos || win32_disabled == std::string::npos ||
+        focus_disabled < focus_enabled || win32_disabled < win32_enabled)
+    {
+        std::fprintf(stderr, "conpty teardown mode order failed: %s\n", output.c_str());
+        ::CloseHandle(input_read);
+        ::CloseHandle(input_write);
+        ::CloseHandle(output_read);
+        ::CloseHandle(signal_read);
+        ::CloseHandle(signal_write);
+        return EXIT_FAILURE;
+    }
+
     ::CloseHandle(input_read);
     ::CloseHandle(input_write);
     ::CloseHandle(output_read);
-    ::CloseHandle(output_write);
     ::CloseHandle(signal_read);
     ::CloseHandle(signal_write);
     std::printf("conpty real server smoke passed\n");
