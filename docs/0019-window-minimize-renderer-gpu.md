@@ -24,7 +24,7 @@
 
 - `renderer_view_worker` 通过已有的 `const config::corehost_config &` 直接读取 `config.render.suspend_gpu_on_minimize`，不在调用链中拆成独立的 bool 配置参数。
 - `real_window_source` 始终将 `WM_SIZE(SIZE_MINIMIZED)` 翻译为独立的 `window_input_event::kind::minimize`；不更新 `client_size_`，不产生零尺寸 `resize`。
-- `real_window_app` 在进入 console lock 之前处理最小化事件，只调用 `renderer.set_window_minimized(true)` 并返回。
+- `real_window_app` 在进入 console lock 之前写入期望最小化状态；最小化事件继续走正常 console 收尾路径，使 pending console/control 更新仍能 flush。`handle_input` 没有 minimize 分支，不修改布局。
 - 所有 resize 事件在 console lock 外调用 `renderer.set_window_minimized(false)`；普通 resize 时该状态本来就是 false。
 - `set_window_minimized()` 只写原子期望状态并唤醒 renderer，不等待、不 join、不调用 present；开关关闭时直接忽略。
 - renderer 的实际 GPU 状态直接使用 `renderer_presenter::initialized()`，不增加单独的 GPU 就绪布尔值。
@@ -46,6 +46,7 @@
   - glyph/color atlas 标记需要重新上传；
   - 清除 image texture 的 GPU 存在/代数索引；
   - content surface 的 GPU 有效性失效，但保留 `configured_` 和 CPU 几何、quad 数据；
+  - overlay painter 的 GPU surface 失效：清除 overlay quads，并强制下一帧重建和 present track/thumb，即使 scrollbar 视觉状态与 content geometry 都未变化；
   - 清空 blink timer 相位，设置 `force_pull`、`first_frame`、`cursor_dirty`，并将 content damage 设为 full。
 - 恢复不设置 presenter 的 full-redraw 标志，避免尺寸未变时误触发布局 resize 和 CPU row/quad cache 重置。
 - 恢复后的第一帧完整拉取 provider、重建 surface/quads、重传 atlas/image、重建 composition，然后 present；后续帧回到增量渲染。
@@ -63,7 +64,7 @@
 
 1. 窗口线程收到 `WM_SIZE(SIZE_MINIMIZED)`。
 2. `real_window_source` 生成最小化事件，不修改 `client_size_`。
-3. `real_window_app` 写入期望最小化状态并唤醒 renderer。
+3. `real_window_app` 写入期望最小化状态并唤醒 renderer；事件继续走正常 console 收尾路径，提交 pending console/control 更新。
 4. renderer 在安全边界释放 GPU 资源。
 5. renderer 进入只等待 stop/wake 的挂起状态；最小化期间 console 输出和 UI 状态继续更新，但 renderer 不提交 GPU 帧。
 

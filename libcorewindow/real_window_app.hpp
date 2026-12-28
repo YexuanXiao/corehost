@@ -128,7 +128,6 @@ class real_window_app
         {
             LOG2("window minimize event");
             renderer_.set_window_minimized(true);
-            return false;
         }
         bool closed = false;
         clipboard_action action = clipboard_action::none;

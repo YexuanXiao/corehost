@@ -400,7 +400,7 @@ class renderer_view_worker
         }
         if (surface_changed)
         {
-            overlay_painter_.clear();
+            overlay_painter_.invalidate_gpu_surface();
             content_damage_.include_full();
         }
         if (client_changed)
@@ -627,6 +627,7 @@ class renderer_view_worker
         }
         glyphs_.invalidate_gpu_backing();
         content_painter_.invalidate_gpu_surface();
+        overlay_painter_.invalidate_gpu_surface();
         blink_timer_.clear();
         content_damage_.include_full();
         cursor_dirty = true;
@@ -843,7 +844,7 @@ class renderer_view_worker
         first_frame = true;
         force_pull = true;
         content_painter_.clear();
-        overlay_painter_.clear();
+        overlay_painter_.invalidate_gpu_surface();
         content_damage_.include_full();
     }
 

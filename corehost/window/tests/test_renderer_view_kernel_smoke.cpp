@@ -2,6 +2,7 @@
 #include "testing/console_kernel.hpp"
 #include "real_window_source.hpp"
 #include "test_noop_receiver.hpp"
+#include "renderer_overlay_painter.hpp"
 #include "renderer_view.hpp"
 #include "renderer_view_worker.hpp"
 
@@ -141,6 +142,29 @@ int main()
         if (disabled_worker.window_minimized())
         {
             std::fprintf(stderr, "disabled minimize changed the renderer state\n");
+            return 1;
+        }
+    }
+
+    {
+        corehost::window::renderer_overlay_painter overlay;
+        corehost::window::renderer_view overlay_view{corehost::interop::cell_extent{1, 1}};
+        corehost::window::window_scroll_snapshot overlay_scroll{};
+        corehost::window::renderer_scrollbar_state overlay_scrollbar{};
+        corehost::uitext::text_engine overlay_text{config};
+        corehost::window::renderer_glyph_cache overlay_glyphs{overlay_text};
+        const auto overlay_extent = corehost::interop::window_extent{100, 100};
+        if (overlay.update_on_frame(overlay_view, overlay_scroll, overlay_scrollbar, overlay_glyphs, config.color.light,
+                                    overlay_extent, 96, 1, false))
+        {
+            std::fprintf(stderr, "overlay painted without a change\n");
+            return 1;
+        }
+        overlay.invalidate_gpu_surface();
+        if (!overlay.update_on_frame(overlay_view, overlay_scroll, overlay_scrollbar, overlay_glyphs,
+                                     config.color.light, overlay_extent, 96, 1, false))
+        {
+            std::fprintf(stderr, "overlay GPU invalidation did not force a repaint\n");
             return 1;
         }
     }

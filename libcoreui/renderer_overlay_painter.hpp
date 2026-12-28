@@ -21,10 +21,14 @@ namespace corehost::window
 class renderer_overlay_painter
 {
   public:
-    void clear() noexcept
+    // The overlay GPU surfaces were recreated or released. Drop the CPU quads
+    // and force the next frame to rebuild and present the overlay even when
+    // scrollbar visual state and content geometry did not change.
+    void invalidate_gpu_surface() noexcept
     {
         track_quads_.clear();
         thumb_quads_.clear();
+        gpu_surface_invalidated_ = true;
     }
 
     // Returns true when the caller must present the overlay.
@@ -33,7 +37,7 @@ class renderer_overlay_painter
                          const config::color_scheme &scheme, interop::window_extent client, UINT dpi,
                          interop::row_count visible_rows, bool content_geometry_changed)
     {
-        const bool needs = scrollbar.visual_changed() || content_geometry_changed;
+        const bool needs = scrollbar.visual_changed() || content_geometry_changed || gpu_surface_invalidated_;
         if (!needs)
         {
             return false;
@@ -83,6 +87,7 @@ class renderer_overlay_painter
             {
                 return overlay_result;
             }
+            gpu_surface_invalidated_ = false;
         }
         presenter.update_composition(content_view, scrollbar.thumb_y(), scrollbar.visible());
         return d3d12ui::device_result::success;
@@ -91,5 +96,6 @@ class renderer_overlay_painter
   private:
     renderer_quad_cache track_quads_;
     renderer_quad_cache thumb_quads_;
+    bool gpu_surface_invalidated_{};
 };
 } // namespace corehost::window
