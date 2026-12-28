@@ -24,7 +24,6 @@ corehost currently uses the registry for configuration, and [CONFIGURATION.md](C
   <li><a href="#background">Background</a></li>
   <li><a href="#positioning">Positioning</a></li>
   <li><a href="#development">Development</a></li>
-  <li><a href="#console-vs-terminal">Console vs terminal</a></li>
   <li><a href="#how-to-use-it">How to use it</a>
     <ul>
       <li><a href="#corehost-as-windows-conhost">corehost as Windows conhost</a></li>
@@ -40,27 +39,9 @@ corehost currently uses the registry for configuration, and [CONFIGURATION.md](C
       <li><a href="#cmake-options">CMake options</a></li>
     </ul>
   </li>
-  <li><a href="#architecture-and-startup-flow">Architecture and startup flow</a>
-    <ul>
-      <li><a href="#os-side">OS side</a></li>
-      <li><a href="#the-default-console-protocol-on-the-conhost-side">The default console protocol on the conhost side</a></li>
-      <li><a href="#the-default-console-protocol-on-the-default-console-side">The default console protocol on the default console side</a></li>
-      <li><a href="#pseudo-console">Pseudo console</a></li>
-      <li><a href="#mode-4-real-terminal-window">Mode 4: Real terminal window</a>
-        <ul>
-          <li><a href="#startup">Startup</a></li>
-          <li><a href="#thread-and-window-model">Thread and window model</a></li>
-          <li><a href="#directcomposition--dx12">DirectComposition + DX12</a></li>
-          <li><a href="#dwrite-and-the-glyph-atlas">DWrite and the glyph atlas</a></li>
-          <li><a href="#uia">UIA</a></li>
-          <li><a href="#tsf">TSF</a></li>
-          <li><a href="#clipboard">Clipboard</a></li>
-        </ul>
-      </li>
-      <li><a href="#console-runtime">Console runtime</a></li>
-    </ul>
-  </li>
+  <li><a href="#how-the-windows-console-works">How the Windows console works</a></li>
   <li><a href="#roadmap">Roadmap</a></li>
+  <li><a href="#known-issues">Known issues</a></li>
   <li><a href="#the-future-of-the-windows-console-and-corehost">The Future of the Windows Console and corehost</a></li>
   <li><a href="#acknowledgement">Acknowledgement</a></li>
 </ul>
