@@ -104,6 +104,41 @@ int main()
         return EXIT_FAILURE;
     }
 
+    constexpr char16_t double_horizontal = 0x2550;
+    std::vector<std::uint8_t> double_line;
+    if (!rasterize(double_horizontal, width, height, double_line))
+    {
+        std::fprintf(stderr, "double horizontal box line failed\n");
+        return EXIT_FAILURE;
+    }
+
+    constexpr char16_t corners[] = {0x2554, 0x2557, 0x255A, 0x255D};
+    for (const auto corner : corners)
+    {
+        std::vector<std::uint8_t> alpha;
+        if (!rasterize(corner, width, height, alpha))
+        {
+            std::fprintf(stderr, "double corner failed scalar=%04x\n", static_cast<unsigned>(corner));
+            return EXIT_FAILURE;
+        }
+
+        // The side away from the corner must contain only the horizontal
+        // double-line bands. A clipped EmptyRect edge must not leave a
+        // one-pixel vertical artifact there.
+        const auto probe_x = (corner == 0x2554 || corner == 0x255A) ? width - 1 : 0;
+        for (std::uint32_t y = 0; y < height; ++y)
+        {
+            const auto corner_pixel = alpha[static_cast<std::size_t>(y) * width + probe_x] != 0;
+            const auto horizontal_pixel = double_line[static_cast<std::size_t>(y) * width + probe_x] != 0;
+            if (corner_pixel != horizontal_pixel)
+            {
+                std::fprintf(stderr, "double corner clip mismatch scalar=%04x y=%u\n", static_cast<unsigned>(corner),
+                             y);
+                return EXIT_FAILURE;
+            }
+        }
+    }
+
     std::printf("box drawing glyphs test passed\n");
     return EXIT_SUCCESS;
 }

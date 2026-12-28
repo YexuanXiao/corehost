@@ -997,13 +997,9 @@ void fill_rect(std::span<std::uint8_t> alpha, std::uint32_t width, std::uint32_t
     auto right = std::clamp(static_cast<int>(std::lround(x1)), 0, static_cast<int>(width));
     auto top = std::clamp(static_cast<int>(std::lround(y0)), 0, static_cast<int>(height));
     auto bottom = std::clamp(static_cast<int>(std::lround(y1)), 0, static_cast<int>(height));
-    if (right <= left)
+    if (right <= left || bottom <= top)
     {
-        right = std::min(static_cast<int>(width), left + 1);
-    }
-    if (bottom <= top)
-    {
-        bottom = std::min(static_cast<int>(height), top + 1);
+        return;
     }
 
     for (auto y = top; y < bottom; ++y)
@@ -1152,13 +1148,18 @@ bool rasterize(char16_t scalar, std::uint32_t width, std::uint32_t height, std::
         const auto is_line = shape == Shape::LightLine || shape == Shape::HeavyLine;
         const auto is_line_x = is_line && std::abs(beg_x - end_x) <= shape_epsilon;
         const auto is_line_y = is_line && std::abs(beg_y - end_y) <= shape_epsilon;
-        const auto line_offset_x = is_hollow || is_line_x ? half : 0.0f;
-        const auto line_offset_y = is_hollow || is_line_y ? half : 0.0f;
 
-        const auto left = std::round(beg_x - line_offset_x) + line_offset_x;
-        const auto top = std::round(beg_y - line_offset_y) + line_offset_y;
-        const auto right = std::round(end_x + line_offset_x) - line_offset_x;
-        const auto bottom = std::round(end_y + line_offset_y) - line_offset_y;
+        // An empty rectangle is rasterized from its outer edges, while line
+        // instructions are centered on their positions. Convert the hollow
+        // rectangle's line-center coordinates to outer edges once here.
+        const auto left = is_hollow ? std::round(beg_x - half)
+                                    : std::round(beg_x - (is_line_x ? half : 0.0f)) + (is_line_x ? half : 0.0f);
+        const auto top = is_hollow ? std::round(beg_y - half)
+                                   : std::round(beg_y - (is_line_y ? half : 0.0f)) + (is_line_y ? half : 0.0f);
+        const auto right = is_hollow ? std::round(end_x + half)
+                                     : std::round(end_x + (is_line_x ? half : 0.0f)) - (is_line_x ? half : 0.0f);
+        const auto bottom = is_hollow ? std::round(end_y + half)
+                                      : std::round(end_y + (is_line_y ? half : 0.0f)) - (is_line_y ? half : 0.0f);
 
         switch (shape)
         {
