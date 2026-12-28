@@ -1049,6 +1049,18 @@ Parsed but no CRT effect is applied.
 
 When true, the D3D12 device is created from the WARP (Windows Advanced Rasterization Platform) software adapter. The display adapter used by default is determined by Windows and can be changed in the Settings app / System / Display / Graphics.
 
+## suspend_gpu_on_minimize
+
+- **Implemented**: Yes
+- **Value name**: `render.suspend_gpu_on_minimize`
+- **Type**: boolean
+- **Allowed values**: true / false
+- **Default**: false
+
+When true, minimizing the window releases the renderer's GPU resources while keeping the renderer thread and CPU state alive. Restoring recreates the GPU resources from the current window and console state. When false, minimizing leaves the GPU resources allocated.
+
+On some low-performance devices, this may make the window appear transparent for about a second when restored, while on typical devices it is not noticeable.
+
 ---
 
 # IME

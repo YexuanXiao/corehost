@@ -108,6 +108,16 @@ class renderer_glyph_cache
         color_atlas_.mark_dirty();
     }
 
+    // Drops only GPU-side presence: CPU atlas pixels and source images remain
+    // valid, while the next frame re-uploads the atlases and image textures.
+    void invalidate_gpu_backing() noexcept
+    {
+        mark_dirty();
+        drawn_images_.clear();
+        visible_images_.clear();
+        image_generations_.clear();
+    }
+
     void reset() noexcept
     {
         atlas_.reset();

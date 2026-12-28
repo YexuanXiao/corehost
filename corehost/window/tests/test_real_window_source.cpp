@@ -13,6 +13,9 @@ struct collected
 {
     std::vector<char16_t> characters;
     std::vector<char16_t> keys;
+    std::size_t resizes{};
+    std::size_t minimizes{};
+    corehost::interop::window_extent last_resize{};
 
     // UI 线程持锁直写：测试接收者直接收下文本事件。
     bool on_window_input(const corehost::window::window_input_event &event)
@@ -24,6 +27,15 @@ struct collected
         else if (event.type == corehost::window::window_input_event::kind::key)
         {
             keys.push_back(event.virtual_key != 0 ? event.virtual_key : event.character);
+        }
+        else if (event.type == corehost::window::window_input_event::kind::resize)
+        {
+            ++resizes;
+            last_resize = event.size;
+        }
+        else if (event.type == corehost::window::window_input_event::kind::minimize)
+        {
+            ++minimizes;
         }
         return false;
     }
@@ -94,6 +106,65 @@ int main()
     if (state.keys.empty() || state.keys.front() != 0x46)
     {
         std::fprintf(stderr, "syschar was not delivered as Alt+F key\n");
+        return EXIT_FAILURE;
+    }
+
+    const auto resizes_before = state.resizes;
+    if (::PostMessageW(source.handle(), WM_SIZE, SIZE_RESTORED, MAKELPARAM(200, 150)) == FALSE)
+    {
+        std::fprintf(stderr, "real window resize post failed\n");
+        return EXIT_FAILURE;
+    }
+    for (int i = 0; i < 200 && state.resizes == resizes_before; ++i)
+    {
+        ::Sleep(10);
+    }
+    if (state.resizes == resizes_before || state.last_resize.width != 200 || state.last_resize.height != 150 ||
+        source.client_size().cx != 200 || source.client_size().cy != 150)
+    {
+        std::fprintf(stderr, "real window resize event mismatch\n");
+        return EXIT_FAILURE;
+    }
+
+    const auto resizes_after_restore = state.resizes;
+    if (::PostMessageW(source.handle(), WM_SIZE, SIZE_MINIMIZED, 0) == FALSE)
+    {
+        std::fprintf(stderr, "real window minimize post failed\n");
+        return EXIT_FAILURE;
+    }
+    for (int i = 0; i < 200 && state.minimizes == 0; ++i)
+    {
+        ::Sleep(10);
+    }
+    if (state.minimizes != 1)
+    {
+        std::fprintf(stderr, "real window minimize event missing\n");
+        return EXIT_FAILURE;
+    }
+    if (state.resizes != resizes_after_restore)
+    {
+        std::fprintf(stderr, "minimize was delivered as a resize\n");
+        return EXIT_FAILURE;
+    }
+    if (source.client_size().cx != 200 || source.client_size().cy != 150)
+    {
+        std::fprintf(stderr, "minimize changed the last client size\n");
+        return EXIT_FAILURE;
+    }
+
+    const auto resizes_after_minimize = state.resizes;
+    if (::PostMessageW(source.handle(), WM_SIZE, SIZE_RESTORED, MAKELPARAM(200, 150)) == FALSE)
+    {
+        std::fprintf(stderr, "real window restore resize post failed\n");
+        return EXIT_FAILURE;
+    }
+    for (int i = 0; i < 200 && state.resizes == resizes_after_minimize; ++i)
+    {
+        ::Sleep(10);
+    }
+    if (state.resizes == resizes_after_minimize || source.client_size().cx != 200 || source.client_size().cy != 150)
+    {
+        std::fprintf(stderr, "real window restore resize event missing\n");
         return EXIT_FAILURE;
     }
 

@@ -63,6 +63,15 @@ class renderer_thread_host
         return grid_event_.view();
     }
 
+    // Waits for a GPU restore request or stop. Damage/compositor events must
+    // not wake a renderer whose GPU resources are released. Returns true when
+    // the renderer should stop, false for a restore request.
+    [[nodiscard]] bool wait_for_gpu_restore_or_stop() noexcept
+    {
+        const auto result = win32::wait_any(stop_event(), wake_event(), INFINITE);
+        return result.abandoned() || (result.signaled() && result.index == 0);
+    }
+
     // Waits for stop/wake/damage or, during scrollbar animation, the compositor
     // clock. Returns true when the renderer should stop.
     [[nodiscard]] bool wait_for_next_frame(DWORD timeout, bool animation_active, win32::event_view damage_event,

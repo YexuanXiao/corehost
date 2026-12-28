@@ -40,11 +40,20 @@ class renderer_content_painter
         glyph_scalar_generation_ = 0;
         glyph_color_generation_ = 0;
         configured_ = false;
+        surface_valid_ = false;
         visible_ = false;
         has_blinking_text_ = false;
         configured_extent_ = {};
         configured_bar_width_ = 0;
         configured_client_ = {};
+    }
+
+    // The D3D content surface was released. Keep the CPU quads and geometry,
+    // but force the next update_on_surface() to recreate the GPU surface.
+    void invalidate_gpu_surface() noexcept
+    {
+        surface_valid_ = false;
+        visible_ = false;
     }
 
     [[nodiscard]] const renderer_quad_cache &content_quads() const noexcept
@@ -78,7 +87,7 @@ class renderer_content_painter
     {
         surface_changed = false;
         client_changed = false;
-        if (configured_ && content_extent == configured_extent_ && bar_width == configured_bar_width_)
+        if (configured_ && surface_valid_ && content_extent == configured_extent_ && bar_width == configured_bar_width_)
         {
             if (client != configured_client_)
             {
@@ -97,6 +106,7 @@ class renderer_content_painter
         configured_bar_width_ = bar_width;
         configured_client_ = client;
         configured_ = true;
+        surface_valid_ = true;
         visible_ = false;
         surface_changed = true;
         return d3d12ui::device_result::success;
@@ -316,6 +326,7 @@ class renderer_content_painter
     interop::window_extent configured_client_{};
     unsigned configured_bar_width_{};
     bool configured_{};
+    bool surface_valid_{};
     bool visible_{};
     bool has_blinking_text_{};
 };

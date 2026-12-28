@@ -2,6 +2,7 @@
 #include "testing/console_kernel.hpp"
 #include "real_window_source.hpp"
 #include "test_noop_receiver.hpp"
+#include "renderer_overlay_painter.hpp"
 #include "renderer_view.hpp"
 #include "renderer_view_worker.hpp"
 
@@ -9,6 +10,7 @@
 
 #include <Windows.h>
 
+#include <atomic>
 #include <cstdio>
 
 struct kernel_view_provider
@@ -20,9 +22,11 @@ struct kernel_view_provider
 
     corehost::console::console_kernel *kernel;
     float row_height;
+    std::atomic<int> provide_calls{};
 
     bool provide(corehost::window::renderer_view &view, corehost::window::renderer_composition_state &)
     {
+        ++provide_calls;
         corehost::window::renderer_sync_input input{kernel->screen(), kernel->state()};
         input.history_window = {0, corehost::interop::to_virtual_row_count(kernel->screen().history_size())};
         input.force_full = true;
@@ -76,6 +80,7 @@ int main()
 
     corehost::window::test::noop_receiver receiver;
     corehost::config::corehost_config config{};
+    config.render.suspend_gpu_on_minimize = true;
     corehost::window::real_window_source<corehost::window::test::noop_receiver> source{config, {}, receiver};
     source.set_initial_size(SIZE{320, 200});
     source.set_initial_title(u"test");
@@ -101,9 +106,69 @@ int main()
         return 1;
     }
     worker.start(source.handle(), 96, corehost::interop::window_extent{320, 200});
-    ::Sleep(200);
+    if (!worker.wait_for_initial_grid())
+    {
+        std::fprintf(stderr, "renderer did not report an initial frame\n");
+        worker.stop_and_join();
+        source.stop_and_join();
+        return 1;
+    }
+
+    worker.set_window_minimized(true);
+    ::Sleep(500);
+    const auto calls_before_restore = provider.provide_calls.load(std::memory_order_acquire);
+    worker.set_window_minimized(false);
+    for (int i = 0; i < 300 && provider.provide_calls.load(std::memory_order_acquire) <= calls_before_restore; ++i)
+    {
+        ::Sleep(10);
+    }
+    if (provider.provide_calls.load(std::memory_order_acquire) <= calls_before_restore)
+    {
+        std::fprintf(stderr, "renderer did not resume after minimize\n");
+        worker.stop_and_join();
+        source.stop_and_join();
+        return 1;
+    }
+
     worker.stop_and_join();
     source.stop_and_join();
+
+    {
+        corehost::config::corehost_config disabled_config{};
+        kernel_view_provider disabled_provider{&kernel, row_height};
+        corehost::window::renderer_view_worker<kernel_view_provider> disabled_worker{disabled_config, disabled_provider,
+                                                                                     damage.view()};
+        disabled_worker.set_window_minimized(true);
+        if (disabled_worker.window_minimized())
+        {
+            std::fprintf(stderr, "disabled minimize changed the renderer state\n");
+            return 1;
+        }
+    }
+
+    {
+        corehost::window::renderer_overlay_painter overlay;
+        corehost::window::renderer_view overlay_view{corehost::interop::cell_extent{1, 1}};
+        corehost::window::window_scroll_snapshot overlay_scroll{};
+        corehost::window::renderer_scrollbar_state overlay_scrollbar{};
+        corehost::uitext::text_engine overlay_text{config};
+        corehost::window::renderer_glyph_cache overlay_glyphs{overlay_text};
+        const auto overlay_extent = corehost::interop::window_extent{100, 100};
+        if (overlay.update_on_frame(overlay_view, overlay_scroll, overlay_scrollbar, overlay_glyphs, config.color.light,
+                                    overlay_extent, 96, 1, false))
+        {
+            std::fprintf(stderr, "overlay painted without a change\n");
+            return 1;
+        }
+        overlay.invalidate_gpu_surface();
+        if (!overlay.update_on_frame(overlay_view, overlay_scroll, overlay_scrollbar, overlay_glyphs,
+                                     config.color.light, overlay_extent, 96, 1, false))
+        {
+            std::fprintf(stderr, "overlay GPU invalidation did not force a repaint\n");
+            return 1;
+        }
+    }
+
     std::printf("kernel renderer smoke passed\n");
     return 0;
 }

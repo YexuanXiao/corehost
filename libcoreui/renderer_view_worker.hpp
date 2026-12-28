@@ -47,6 +47,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <functional>
 #include <limits>
@@ -77,6 +78,22 @@ class renderer_view_worker
     void wake() noexcept
     {
         thread_host_.wake();
+    }
+
+    // 窗口线程写入期望的 GPU 生命周期状态；实际释放/重建在 renderer 线程执行。
+    void set_window_minimized(bool minimized) noexcept
+    {
+        if (!config_.render.suspend_gpu_on_minimize)
+        {
+            return;
+        }
+        window_minimized_.store(minimized, std::memory_order_release);
+        thread_host_.wake();
+    }
+
+    [[nodiscard]] bool window_minimized() const noexcept
+    {
+        return window_minimized_.load(std::memory_order_acquire);
     }
 
     // 等首帧初始化完成。渲染线程初始化失败时会置位 stop_event 而不是 grid_event，
@@ -383,7 +400,7 @@ class renderer_view_worker
         }
         if (surface_changed)
         {
-            overlay_painter_.clear();
+            overlay_painter_.invalidate_gpu_surface();
             content_damage_.include_full();
         }
         if (client_changed)
@@ -559,11 +576,11 @@ class renderer_view_worker
         provider_.report_renderer_failure();
     }
 
-    bool initialize_renderer()
+    bool initialize_renderer(UINT dpi, interop::window_extent client_extent)
     {
         LOG2("render thread start");
-        if (presenter_.initialize(window_, initial_dpi_, initial_client_extent_, text_, palette(), transparent_,
-                                  config_) != d3d12ui::device_result::success)
+        if (presenter_.initialize(window_, dpi, client_extent, text_, palette(), transparent_, config_) !=
+            d3d12ui::device_result::success)
         {
             LOG2("renderer initialization failed; reporting failure");
             stop_for_failure();
@@ -576,7 +593,7 @@ class renderer_view_worker
 
     void shutdown_renderer(bool device_lost)
     {
-        if (device_lost)
+        if (device_lost || !presenter_.initialized())
         {
             presenter_.reset();
             return;
@@ -586,6 +603,38 @@ class renderer_view_worker
         {
             LOG2("renderer shutdown wait failed result=%u", static_cast<unsigned>(shutdown_result));
         }
+    }
+
+    void release_gpu_resources() noexcept
+    {
+        LOG2("renderer gpu release begin");
+        assert(presenter_.initialized());
+        const auto shutdown_result = presenter_.shutdown();
+        if (shutdown_result != d3d12ui::device_result::success)
+        {
+            LOG2("renderer gpu release wait failed result=%u", static_cast<unsigned>(shutdown_result));
+        }
+        LOG2("renderer gpu released");
+    }
+
+    bool restore_gpu_resources(bool &cursor_dirty, bool &first_frame, bool &force_pull)
+    {
+        LOG2("renderer gpu restore begin dpi=%u client=%zux%zu", static_cast<unsigned>(view_.dpi()),
+             static_cast<std::size_t>(view_.client_size().width), static_cast<std::size_t>(view_.client_size().height));
+        if (!initialize_renderer(view_.dpi(), view_.client_size()))
+        {
+            return false;
+        }
+        glyphs_.invalidate_gpu_backing();
+        content_painter_.invalidate_gpu_surface();
+        overlay_painter_.invalidate_gpu_surface();
+        blink_timer_.clear();
+        content_damage_.include_full();
+        cursor_dirty = true;
+        first_frame = true;
+        force_pull = true;
+        LOG2("renderer gpu restored");
+        return true;
     }
 
     void update_scroll_snapshot()
@@ -770,16 +819,23 @@ class renderer_view_worker
         return present_result;
     }
 
-    bool recover_from_device_loss()
+    renderer_presenter::recovery_result recover_from_device_loss()
     {
-        if (presenter_.recover_device(window_, view_.dpi(), view_.client_size(), text_, glyphs_, palette(),
-                                      transparent_, config_, thread_host_.stop_event()))
+        const auto result = presenter_.recover_device(window_, view_.dpi(), view_.client_size(), text_, glyphs_,
+                                                      palette(), transparent_, config_, thread_host_.stop_event(),
+                                                      thread_host_.wake_event(), window_minimized_);
+        if (result == renderer_presenter::recovery_result::success)
         {
-            return true;
+            return result;
+        }
+        if (result == renderer_presenter::recovery_result::suspended)
+        {
+            LOG2("device lost recovery suspended for minimize");
+            return result;
         }
         LOG2("device lost recovery exhausted; reporting failure");
         stop_for_failure();
-        return false;
+        return result;
     }
 
     void reset_after_device_loss(bool &cursor_dirty, bool &first_frame, bool &force_pull)
@@ -788,7 +844,7 @@ class renderer_view_worker
         first_frame = true;
         force_pull = true;
         content_painter_.clear();
-        overlay_painter_.clear();
+        overlay_painter_.invalidate_gpu_surface();
         content_damage_.include_full();
     }
 
@@ -807,7 +863,13 @@ class renderer_view_worker
         }
         LOG2("device lost detected");
         device_lost = true;
-        if (!recover_from_device_loss())
+        const auto recovery = recover_from_device_loss();
+        if (recovery == renderer_presenter::recovery_result::suspended)
+        {
+            device_lost = false;
+            return true;
+        }
+        if (recovery != renderer_presenter::recovery_result::success)
         {
             return false;
         }
@@ -873,13 +935,17 @@ class renderer_view_worker
         {
             return false;
         }
+        if (window_minimized_.load(std::memory_order_acquire))
+        {
+            return true;
+        }
         update_provider_frame_inputs(damage_pending, force_pull, cursor_dirty, force_full_redraw);
         return present_sampled_frame(cursor_dirty, first_frame, force_pull, device_lost);
     }
 
     void run()
     {
-        if (!initialize_renderer())
+        if (!initialize_renderer(initial_dpi_, initial_client_extent_))
         {
             return;
         }
@@ -888,8 +954,38 @@ class renderer_view_worker
         bool force_full_redraw = false;
         bool device_lost = false;
         bool force_pull = true;
-        while (render_frame(cursor_dirty, first_frame, force_full_redraw, force_pull, device_lost))
+        for (;;)
         {
+            if (!window_minimized_.load(std::memory_order_acquire))
+            {
+                if (presenter_.initialized())
+                {
+                    if (!render_frame(cursor_dirty, first_frame, force_full_redraw, force_pull, device_lost))
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                (void)sync_provider(provider_);
+                const auto client = view_.client_size();
+                if (client.width != 0 && client.height != 0)
+                {
+                    if (!restore_gpu_resources(cursor_dirty, first_frame, force_pull))
+                    {
+                        break;
+                    }
+                    continue;
+                }
+            }
+            else if (presenter_.initialized())
+            {
+                release_gpu_resources();
+            }
+            LOG2("renderer gpu waiting for restore");
+            if (thread_host_.wait_for_gpu_restore_or_stop())
+            {
+                break;
+            }
         }
         shutdown_renderer(device_lost);
     }
@@ -914,6 +1010,7 @@ class renderer_view_worker
     UINT initial_dpi_{};
     interop::window_extent initial_client_extent_{};
     win32::event_view damage_event_{};
+    std::atomic_bool window_minimized_{};
 
     // Rendering resources.
     renderer_presenter presenter_;

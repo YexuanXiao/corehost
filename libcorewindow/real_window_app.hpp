@@ -124,6 +124,11 @@ class real_window_app
 
     bool on_window_input(const window_input_event &event)
     {
+        if (event.type == window_input_event::kind::minimize)
+        {
+            LOG2("window minimize event");
+            renderer_.set_window_minimized(true);
+        }
         bool closed = false;
         clipboard_action action = clipboard_action::none;
         const auto mouse = event.type == window_input_event::kind::mouse
@@ -153,6 +158,12 @@ class real_window_app
             shared_.bump_damage();
             submit_view(event.type != window_input_event::kind::mouse);
             finish_control_events(console_lock);
+        }
+        if (event.type == window_input_event::kind::resize)
+        {
+            LOG2("window resize event size=%ux%u renderer_minimized=%d", static_cast<std::size_t>(event.size.width),
+                 static_cast<std::size_t>(event.size.height), renderer_.window_minimized() ? 1 : 0);
+            renderer_.set_window_minimized(false);
         }
 
         // 锁已释放：这里才可以碰剪贴板。
@@ -842,6 +853,12 @@ class real_window_app
         }
 
         const auto dpi = event.type == window_input_event::kind::dpi ? event.dpi : render_model_.dpi();
+        if (event.type == window_input_event::kind::resize && renderer_.window_minimized() &&
+            event.size == render_model_.physical_client_size() && dpi == render_model_.dpi())
+        {
+            LOG2("window restore unchanged layout; skipping resize");
+            return;
+        }
         const auto old_visible = grid_ready_ ? current_visible_window() : interop::row_window{};
         render_model_.update_viewport(event.size, dpi);
 

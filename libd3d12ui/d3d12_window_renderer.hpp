@@ -83,6 +83,11 @@ class d3d12_window_renderer
         return device_result::success;
     }
 
+    [[nodiscard]] bool initialized() const noexcept
+    {
+        return initialized_;
+    }
+
     // Forced teardown for device loss and failed initialization. Normal
     // shutdown must call wait_for_gpu_idle() first so the arena buffers are not
     // released while the last submitted frame still reads them.
