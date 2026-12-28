@@ -524,6 +524,7 @@ inline corehost_config load_config_from_registry() noexcept
         config.render.colorspace);
     source.boolean(u"render.retro_effect", config.render.retro_effect);
     source.boolean(u"render.use_warp", config.render.use_warp);
+    source.boolean(u"render.suspend_gpu_on_minimize", config.render.suspend_gpu_on_minimize);
 
     source.boolean(u"ime.tsf_enabled", config.ime.tsf_enabled);
     source.dword(u"ime.candidate_offset_cells", config.ime.candidate_offset_cells);

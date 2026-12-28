@@ -25,6 +25,7 @@ struct window_input_event
         commit,
         mouse,
         resize,
+        minimize,
         dpi,
         focus,
         timer,

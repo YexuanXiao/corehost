@@ -608,6 +608,13 @@ class real_window_source
             return 0;
         }
         case WM_SIZE: {
+            if (wparam == SIZE_MINIMIZED)
+            {
+                window_input_event event;
+                event.type = window_input_event::kind::minimize;
+                self->deliver(std::move(event));
+                return 0;
+            }
             const auto width = LOWORD(lparam);
             const auto height = HIWORD(lparam);
             assert(width <= std::numeric_limits<interop::window_dimension>::max());

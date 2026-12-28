@@ -326,6 +326,7 @@ struct render_config
     colorspace_mode colorspace{colorspace_mode::srgb};
     bool retro_effect{};
     bool use_warp{};
+    bool suspend_gpu_on_minimize{false};
 };
 
 struct ime_config

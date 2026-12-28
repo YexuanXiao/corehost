@@ -9,10 +9,12 @@
 #include "libinterop/window_geometry.hpp"
 #include "utility/log.hpp"
 #include "win32/event.hpp"
+#include "common/win32/wait.hpp"
 
 #include <Windows.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -26,6 +28,13 @@ namespace corehost::window
 class renderer_presenter
 {
   public:
+    enum class recovery_result
+    {
+        success,
+        failed,
+        suspended,
+    };
+
     renderer_presenter() = default;
     renderer_presenter(const renderer_presenter &) = delete;
     renderer_presenter &operator=(const renderer_presenter &) = delete;
@@ -42,6 +51,11 @@ class renderer_presenter
         apply_text_correction(text);
         apply_clear_color(palette, transparent);
         return result;
+    }
+
+    [[nodiscard]] bool initialized() const noexcept
+    {
+        return renderer_.initialized();
     }
 
     void set_transparent(bool transparent, const config::console_palette &palette) noexcept
@@ -114,41 +128,61 @@ class renderer_presenter
         return renderer_.render_overlay(track, extent);
     }
 
-    [[nodiscard]] bool recover_device(HWND window, UINT dpi, interop::window_extent client_extent,
-                                      uitext::text_engine &text, renderer_glyph_cache &glyphs,
-                                      const config::console_palette &palette, bool transparent,
-                                      const config::corehost_config &config, win32::event_view stop_event)
+    [[nodiscard]] recovery_result recover_device(HWND window, UINT dpi, interop::window_extent client_extent,
+                                                 uitext::text_engine &text, renderer_glyph_cache &glyphs,
+                                                 const config::console_palette &palette, bool transparent,
+                                                 const config::corehost_config &config, win32::event_view stop_event,
+                                                 win32::event_view wake_event, const std::atomic_bool &window_minimized)
     {
         static constexpr std::array<DWORD, 4> retry_delays{0, 500, 2000, 8000};
         for (const auto delay : retry_delays)
         {
+            if (window_minimized.load(std::memory_order_acquire))
+            {
+                return suspend_recovery();
+            }
             if (delay != 0)
             {
-                const auto wait = win32::wait_one(stop_event, delay);
-                if (wait.signaled() || wait.abandoned())
+                const auto deadline = ::GetTickCount64() + delay;
+                for (;;)
                 {
-                    return false;
+                    if (window_minimized.load(std::memory_order_acquire))
+                    {
+                        return suspend_recovery();
+                    }
+                    const auto now = ::GetTickCount64();
+                    if (now >= deadline)
+                    {
+                        break;
+                    }
+                    const auto wait = win32::wait_any(stop_event, wake_event, static_cast<DWORD>(deadline - now));
+                    if (wait.abandoned() || (wait.signaled() && wait.index == 0))
+                    {
+                        return recovery_result::failed;
+                    }
                 }
             }
 
             LOG2("device lost recovery attempt delay=%u", static_cast<unsigned>(delay));
             renderer_.reset();
-            const auto init_result = renderer_.initialize(window, dpi, client_extent, config);
+            const auto init_result = initialize(window, dpi, client_extent, text, palette, transparent, config);
             if (init_result != d3d12ui::device_result::success)
             {
                 LOG2("device lost recovery failed delay=%u result=%u", static_cast<unsigned>(delay),
                      static_cast<unsigned>(init_result));
                 continue;
             }
-            apply_text_correction(text);
-            apply_clear_color(palette, transparent);
+            if (window_minimized.load(std::memory_order_acquire))
+            {
+                return suspend_recovery();
+            }
             glyphs.reset();
             glyphs.mark_dirty();
             full_redraw_ = true;
             LOG2("device lost recovery succeeded delay=%u", static_cast<unsigned>(delay));
-            return true;
+            return recovery_result::success;
         }
-        return false;
+        return recovery_result::failed;
     }
 
     [[nodiscard]] bool take_full_redraw() noexcept
@@ -174,6 +208,12 @@ class renderer_presenter
     }
 
   private:
+    [[nodiscard]] recovery_result suspend_recovery() noexcept
+    {
+        renderer_.reset();
+        return recovery_result::suspended;
+    }
+
     void apply_text_correction(uitext::text_engine &text)
     {
         renderer_.set_text_correction(text.grayscale_enhanced_contrast(), text.gamma_ratios());
