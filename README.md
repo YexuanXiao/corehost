@@ -131,6 +131,8 @@ Although corehost cares about compatibility, full compatibility with conhost is 
 4. `cmake -B build`
 5. `cmake --build build --config Release`
 
+The first build requires network access to download the Unicode database, but once the first build is complete, it's no longer needed, and removing the build directory won't require downloading it again.
+
 Refer to CI for cross compilation and building with Clang.
 
 ### Build targets
