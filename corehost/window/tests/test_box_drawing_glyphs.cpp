@@ -112,6 +112,32 @@ int main()
         return EXIT_FAILURE;
     }
 
+    {
+        std::vector<std::uint8_t> eighth;
+        if (!rasterize(0x258F, 3, 6, eighth) || eighth[0] == 0)
+        {
+            std::fprintf(stderr, "eighth block lost minimum coverage\n");
+            return EXIT_FAILURE;
+        }
+    }
+
+    {
+        std::vector<std::uint8_t> arc;
+        if (!rasterize(0x256D, width, height, arc))
+        {
+            std::fprintf(stderr, "rounded arc failed\n");
+            return EXIT_FAILURE;
+        }
+        const auto at = [&](std::uint32_t x, std::uint32_t y) {
+            return arc[static_cast<std::size_t>(y) * width + x] != 0;
+        };
+        if (!at(9, 9) || !at(9, 10) || at(9, 8) || at(9, 11) || !at(4, 13) || !at(5, 13) || at(3, 13))
+        {
+            std::fprintf(stderr, "rounded arc center-snapped bounds changed\n");
+            return EXIT_FAILURE;
+        }
+    }
+
     constexpr char16_t corners[] = {0x2554, 0x2557, 0x255A, 0x255D};
     for (const auto corner : corners)
     {

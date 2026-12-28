@@ -993,10 +993,23 @@ void fill_rect(std::span<std::uint8_t> alpha, std::uint32_t width, std::uint32_t
         std::swap(y0, y1);
     }
 
+    if (x1 <= 0.0f || x0 >= static_cast<float>(width) || y1 <= 0.0f || y0 >= static_cast<float>(height))
+    {
+        return;
+    }
+
     auto left = std::clamp(static_cast<int>(std::lround(x0)), 0, static_cast<int>(width));
     auto right = std::clamp(static_cast<int>(std::lround(x1)), 0, static_cast<int>(width));
     auto top = std::clamp(static_cast<int>(std::lround(y0)), 0, static_cast<int>(height));
     auto bottom = std::clamp(static_cast<int>(std::lround(y1)), 0, static_cast<int>(height));
+    if (right <= left && x1 > x0)
+    {
+        right = std::min(static_cast<int>(width), left + 1);
+    }
+    if (bottom <= top && y1 > y0)
+    {
+        bottom = std::min(static_cast<int>(height), top + 1);
+    }
     if (right <= left || bottom <= top)
     {
         return;
@@ -1144,37 +1157,41 @@ bool rasterize(char16_t scalar, std::uint32_t width, std::uint32_t height, std::
 
         const auto line_width = shape == Shape::HeavyLine ? light_line_width * 2.0f : light_line_width;
         const auto half = line_width * 0.5f;
-        const auto is_hollow = shape == Shape::EmptyRect || shape == Shape::RoundRect;
+        const auto is_hollow = shape == Shape::EmptyRect;
+        const auto is_round = shape == Shape::RoundRect;
         const auto is_line = shape == Shape::LightLine || shape == Shape::HeavyLine;
         const auto is_line_x = is_line && std::abs(beg_x - end_x) <= shape_epsilon;
         const auto is_line_y = is_line && std::abs(beg_y - end_y) <= shape_epsilon;
 
-        // An empty rectangle is rasterized from its outer edges, while line
-        // instructions are centered on their positions. Convert the hollow
-        // rectangle's line-center coordinates to outer edges once here.
-        const auto left = is_hollow ? std::round(beg_x - half)
-                                    : std::round(beg_x - (is_line_x ? half : 0.0f)) + (is_line_x ? half : 0.0f);
-        const auto top = is_hollow ? std::round(beg_y - half)
-                                   : std::round(beg_y - (is_line_y ? half : 0.0f)) + (is_line_y ? half : 0.0f);
-        const auto right = is_hollow ? std::round(end_x + half)
-                                     : std::round(end_x + (is_line_x ? half : 0.0f)) - (is_line_x ? half : 0.0f);
-        const auto bottom = is_hollow ? std::round(end_y + half)
-                                      : std::round(end_y + (is_line_y ? half : 0.0f)) - (is_line_y ? half : 0.0f);
+        // EmptyRect is rasterized from its outer edges, while line and
+        // rounded-rectangle instructions are centered on their positions.
+        const auto left = is_hollow  ? std::round(beg_x - half)
+                          : is_round ? std::round(beg_x)
+                                     : std::round(beg_x - (is_line_x ? half : 0.0f)) + (is_line_x ? half : 0.0f);
+        const auto top = is_hollow  ? std::round(beg_y - half)
+                         : is_round ? std::round(beg_y)
+                                    : std::round(beg_y - (is_line_y ? half : 0.0f)) + (is_line_y ? half : 0.0f);
+        const auto right = is_hollow  ? std::round(end_x + half)
+                           : is_round ? std::round(end_x)
+                                      : std::round(end_x + (is_line_x ? half : 0.0f)) - (is_line_x ? half : 0.0f);
+        const auto bottom = is_hollow  ? std::round(end_y + half)
+                            : is_round ? std::round(end_y)
+                                       : std::round(end_y + (is_line_y ? half : 0.0f)) - (is_line_y ? half : 0.0f);
 
         switch (shape)
         {
         case Shape::Filled025:
-            fill_rect(alpha, width, height, left, top, right, bottom, 64);
+            fill_rect(alpha, width, height, beg_x, beg_y, end_x, end_y, 64);
             break;
         case Shape::Filled050:
         case Shape::Invert050:
-            fill_rect(alpha, width, height, left, top, right, bottom, 128);
+            fill_rect(alpha, width, height, beg_x, beg_y, end_x, end_y, 128);
             break;
         case Shape::Filled075:
-            fill_rect(alpha, width, height, left, top, right, bottom, 191);
+            fill_rect(alpha, width, height, beg_x, beg_y, end_x, end_y, 191);
             break;
         case Shape::Filled100:
-            fill_rect(alpha, width, height, left, top, right, bottom, 255);
+            fill_rect(alpha, width, height, beg_x, beg_y, end_x, end_y, 255);
             break;
         case Shape::LightLine:
         case Shape::HeavyLine:
