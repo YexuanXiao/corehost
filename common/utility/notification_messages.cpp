@@ -1,49 +1,12 @@
 // clang-format off
 #include "notification_messages.hpp"
 
-#include <array>
+#include "localization.hpp"
 
-#include <Windows.h>
+#include <array>
 
 namespace notification
 {
-
-enum class language : std::size_t
-{
-    simplified_chinese,
-    traditional_chinese,
-    english,
-    japanese,
-    korean,
-    german,
-    french,
-    spanish,
-    italian,
-    portuguese,
-    brazilian_portuguese,
-    russian,
-    polish,
-    turkish,
-    dutch,
-    hindi,
-    bengali,
-    arabic,
-    urdu,
-    indonesian,
-    vietnamese,
-    marathi,
-    telugu,
-    tamil,
-    gujarati,
-    punjabi,
-    persian,
-    pashto,
-    hausa,
-    swahili,
-    thai,
-    malay,
-    filipino,
-};
 
 constexpr std::array<elevated_notification_text, 33> elevated_texts{{
     elevated_notification_text{u"执行被安全策略阻止",
@@ -438,113 +401,39 @@ constexpr std::array<win32::u16cstring_view, 33> install_terminal_texts{{
     u"I-install ang Terminal",
 }};
 
-language current_language() noexcept
+std::size_t language_index() noexcept
 {
-    const auto language_id = ::GetUserDefaultUILanguage();
-
-    switch (PRIMARYLANGID(language_id))
-    {
-    case LANG_CHINESE: {
-        const auto sublanguage = SUBLANGID(language_id);
-        return sublanguage == SUBLANG_CHINESE_TRADITIONAL || sublanguage == SUBLANG_CHINESE_HONGKONG ||
-                       sublanguage == SUBLANG_CHINESE_MACAU
-                   ? language::traditional_chinese
-                   : language::simplified_chinese;
-    }
-    case LANG_ENGLISH:
-        return language::english;
-    case LANG_JAPANESE:
-        return language::japanese;
-    case LANG_KOREAN:
-        return language::korean;
-    case LANG_GERMAN:
-        return language::german;
-    case LANG_FRENCH:
-        return language::french;
-    case LANG_SPANISH:
-        return language::spanish;
-    case LANG_ITALIAN:
-        return language::italian;
-    case LANG_PORTUGUESE:
-        return SUBLANGID(language_id) == SUBLANG_PORTUGUESE_BRAZILIAN ? language::brazilian_portuguese
-                                                                      : language::portuguese;
-    case LANG_RUSSIAN:
-        return language::russian;
-    case LANG_POLISH:
-        return language::polish;
-    case LANG_TURKISH:
-        return language::turkish;
-    case LANG_DUTCH:
-        return language::dutch;
-    case LANG_HINDI:
-        return language::hindi;
-    case LANG_BENGALI:
-        return language::bengali;
-    case LANG_ARABIC:
-        return language::arabic;
-    case LANG_URDU:
-        return language::urdu;
-    case LANG_INDONESIAN:
-        return language::indonesian;
-    case LANG_VIETNAMESE:
-        return language::vietnamese;
-    case LANG_MARATHI:
-        return language::marathi;
-    case LANG_TELUGU:
-        return language::telugu;
-    case LANG_TAMIL:
-        return language::tamil;
-    case LANG_GUJARATI:
-        return language::gujarati;
-    case LANG_PUNJABI:
-        return language::punjabi;
-    case LANG_PERSIAN:
-        return language::persian;
-    case LANG_PASHTO:
-        return language::pashto;
-    case LANG_HAUSA:
-        return language::hausa;
-    case LANG_SWAHILI:
-        return language::swahili;
-    case LANG_THAI:
-        return language::thai;
-    case LANG_MALAY:
-        return language::malay;
-    case LANG_FILIPINO:
-        return language::filipino;
-    default:
-        return language::english;
-    }
+    return static_cast<std::size_t>(corehost::localization::current_language()) - 1;
 }
 
 const elevated_notification_text &localized_elevated_notification() noexcept
 {
-    return elevated_texts[static_cast<std::size_t>(current_language())];
+    return elevated_texts[language_index()];
 }
 
 const no_terminal_notification_text &localized_no_terminal_notification() noexcept
 {
-    return no_terminal_texts[static_cast<std::size_t>(current_language())];
+    return no_terminal_texts[language_index()];
 }
 
 const launch_failure_notification_text &localized_launch_failure_notification() noexcept
 {
-    return launch_failure_texts[static_cast<std::size_t>(current_language())];
+    return launch_failure_texts[language_index()];
 }
 
 const not_packaged_notification_text &localized_not_packaged_notification() noexcept
 {
-    return not_packaged_texts[static_cast<std::size_t>(current_language())];
+    return not_packaged_texts[language_index()];
 }
 
 win32::u16cstring_view localized_open_report() noexcept
 {
-    return open_report_texts[static_cast<std::size_t>(current_language())];
+    return open_report_texts[language_index()];
 }
 
 win32::u16cstring_view localized_install_terminal() noexcept
 {
-    return install_terminal_texts[static_cast<std::size_t>(current_language())];
+    return install_terminal_texts[language_index()];
 }
 
 } // namespace notification

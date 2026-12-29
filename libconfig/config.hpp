@@ -3,6 +3,7 @@
 #include "console_config.hpp"
 #include "color_types.hpp"
 #include "font_types.hpp"
+#include "language.hpp"
 #include "window_types.hpp"
 #include "libinterop/render_geometry.hpp"
 
@@ -411,6 +412,7 @@ static_assert(sizeof(console_config) == 16);
 // 对齐 1 的小结构体，避免尾部出现大块填充。
 struct corehost_config
 {
+    language language{language::none};
     term_config term;
     launch_config launch;
     background_config background;

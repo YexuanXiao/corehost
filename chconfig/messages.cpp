@@ -2,6 +2,7 @@
 #include "messages.hpp"
 
 #include "utility/abi_string.hpp"
+#include "utility/localization.hpp"
 #include "version.h"
 
 #include <Windows.h>
@@ -1112,76 +1113,75 @@ Gamitin ang "chconfig.exe --register" para itakda ang CoreHost bilang default na
 
 const message_set &localized_messages() noexcept
 {
-    const auto language = ::GetUserDefaultUILanguage();
+    using language = corehost::config::language;
 
-    switch (PRIMARYLANGID(language))
+    switch (corehost::localization::current_language())
     {
-    case LANG_CHINESE: {
-        const auto sublanguage = SUBLANGID(language);
-        return sublanguage == SUBLANG_CHINESE_TRADITIONAL || sublanguage == SUBLANG_CHINESE_HONGKONG ||
-                       sublanguage == SUBLANG_CHINESE_MACAU
-                   ? traditional_chinese
-                   : simplified_chinese;
-    }
-    case LANG_ENGLISH:
+    case language::simplified_chinese:
+        return simplified_chinese;
+    case language::traditional_chinese:
+        return traditional_chinese;
+    case language::english:
         return english;
-    case LANG_JAPANESE:
+    case language::japanese:
         return japanese;
-    case LANG_KOREAN:
+    case language::korean:
         return korean;
-    case LANG_GERMAN:
+    case language::german:
         return german;
-    case LANG_FRENCH:
+    case language::french:
         return french;
-    case LANG_SPANISH:
+    case language::spanish:
         return spanish;
-    case LANG_ITALIAN:
+    case language::italian:
         return italian;
-    case LANG_PORTUGUESE:
-        return SUBLANGID(language) == SUBLANG_PORTUGUESE_BRAZILIAN ? brazilian_portuguese : portuguese;
-    case LANG_RUSSIAN:
+    case language::portuguese:
+        return portuguese;
+    case language::brazilian_portuguese:
+        return brazilian_portuguese;
+    case language::russian:
         return russian;
-    case LANG_POLISH:
+    case language::polish:
         return polish;
-    case LANG_TURKISH:
+    case language::turkish:
         return turkish;
-    case LANG_DUTCH:
+    case language::dutch:
         return dutch;
-    case LANG_HINDI:
+    case language::hindi:
         return hindi;
-    case LANG_BENGALI:
+    case language::bengali:
         return bengali;
-    case LANG_ARABIC:
+    case language::arabic:
         return arabic;
-    case LANG_URDU:
+    case language::urdu:
         return urdu;
-    case LANG_INDONESIAN:
+    case language::indonesian:
         return indonesian;
-    case LANG_VIETNAMESE:
+    case language::vietnamese:
         return vietnamese;
-    case LANG_MARATHI:
+    case language::marathi:
         return marathi;
-    case LANG_TELUGU:
+    case language::telugu:
         return telugu;
-    case LANG_TAMIL:
+    case language::tamil:
         return tamil;
-    case LANG_GUJARATI:
+    case language::gujarati:
         return gujarati;
-    case LANG_PUNJABI:
+    case language::punjabi:
         return punjabi;
-    case LANG_PERSIAN:
+    case language::persian:
         return persian;
-    case LANG_PASHTO:
+    case language::pashto:
         return pashto;
-    case LANG_HAUSA:
+    case language::hausa:
         return hausa;
-    case LANG_SWAHILI:
+    case language::swahili:
         return swahili;
-    case LANG_THAI:
+    case language::thai:
         return thai;
-    case LANG_MALAY:
+    case language::malay:
         return malay;
-    case LANG_FILIPINO:
+    case language::filipino:
         return filipino;
     default:
         return english;

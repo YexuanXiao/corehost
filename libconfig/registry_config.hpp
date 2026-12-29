@@ -330,6 +330,57 @@ inline void read_fallbacks(const reader &source, const corehost_config &defaults
     }
 }
 
+inline constexpr auto language_values = std::array{
+    std::pair{u"none"sv, language::none},
+    std::pair{u"simplified_chinese"sv, language::simplified_chinese},
+    std::pair{u"traditional_chinese"sv, language::traditional_chinese},
+    std::pair{u"english"sv, language::english},
+    std::pair{u"japanese"sv, language::japanese},
+    std::pair{u"korean"sv, language::korean},
+    std::pair{u"german"sv, language::german},
+    std::pair{u"french"sv, language::french},
+    std::pair{u"spanish"sv, language::spanish},
+    std::pair{u"italian"sv, language::italian},
+    std::pair{u"portuguese"sv, language::portuguese},
+    std::pair{u"brazilian_portuguese"sv, language::brazilian_portuguese},
+    std::pair{u"russian"sv, language::russian},
+    std::pair{u"polish"sv, language::polish},
+    std::pair{u"turkish"sv, language::turkish},
+    std::pair{u"dutch"sv, language::dutch},
+    std::pair{u"hindi"sv, language::hindi},
+    std::pair{u"bengali"sv, language::bengali},
+    std::pair{u"arabic"sv, language::arabic},
+    std::pair{u"urdu"sv, language::urdu},
+    std::pair{u"indonesian"sv, language::indonesian},
+    std::pair{u"vietnamese"sv, language::vietnamese},
+    std::pair{u"marathi"sv, language::marathi},
+    std::pair{u"telugu"sv, language::telugu},
+    std::pair{u"tamil"sv, language::tamil},
+    std::pair{u"gujarati"sv, language::gujarati},
+    std::pair{u"punjabi"sv, language::punjabi},
+    std::pair{u"persian"sv, language::persian},
+    std::pair{u"pashto"sv, language::pashto},
+    std::pair{u"hausa"sv, language::hausa},
+    std::pair{u"swahili"sv, language::swahili},
+    std::pair{u"thai"sv, language::thai},
+    std::pair{u"malay"sv, language::malay},
+    std::pair{u"filipino"sv, language::filipino},
+};
+
+inline language load_language_from_registry() noexcept
+{
+    const auto key = win32::registry_key{win32::open_noexcept, win32::predefined_key::hkcu, u"Software\\CoreHost"};
+    if (!key.valid())
+    {
+        return language::none;
+    }
+
+    language value = language::none;
+    const auto source = reader{key.get()};
+    source.enumeration(u"localization.language", language_values, value);
+    return value;
+}
+
 inline corehost_config load_config_from_registry() noexcept
 {
     constexpr auto surface_scope_values =
@@ -343,6 +394,8 @@ inline corehost_config load_config_from_registry() noexcept
         return config;
     }
     const auto source = reader{key.get()};
+
+    source.enumeration(u"localization.language", language_values, config.language);
 
     source.enumeration(u"console.text_measurement",
                        std::array{std::pair{u"console"sv, text_measurement::console},

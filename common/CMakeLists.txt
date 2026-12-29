@@ -8,6 +8,7 @@
 add_library(common STATIC
     utility/diagnostic_report.cpp
     utility/isa_features.cpp
+    utility/localization.cpp
     utility/log.cpp
     utility/notification.cpp
     utility/notification_messages.cpp
@@ -40,6 +41,7 @@ target_sources(common
                 utility/env.hpp
                 utility/file_handle.hpp
                 utility/isa_features.hpp
+                utility/localization.hpp
                 utility/log.hpp
                 utility/simd_support.hpp
                 utility/notification.hpp
