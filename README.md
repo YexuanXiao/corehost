@@ -86,7 +86,7 @@ Warning: Using corehost to replace the system conhost.exe is a dangerous operati
 
 ### corehost as default terminal
 
-Due to OS limitations, MSIX must be installed in order to set corehost as the default console. After installing MSIX, corehost can be set as the default terminal by using `corehostw.exe --register` or by going to Settings/System/Advanced/Terminal.
+Due to OS limitations, MSIX must be installed in order to set corehost as the default console. After installing MSIX, corehost can be set as the default terminal from Settings/System/Advanced/Terminal.
 
 The menu opened by Win + X will detect whether wt.exe exists and invoke it as the terminal. corehost already provides this alias; the Windows Terminal alias can be disabled and the corehost's wt.exe alias enabled so that the system launches corehost instead of Windows Terminal.
 

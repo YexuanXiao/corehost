@@ -10,6 +10,7 @@ add_library(common STATIC
     utility/isa_features.cpp
     utility/log.cpp
     utility/notification.cpp
+    utility/notification_messages.cpp
     utility/temp_path.cpp
 )
 
@@ -42,12 +43,14 @@ target_sources(common
                 utility/log.hpp
                 utility/simd_support.hpp
                 utility/notification.hpp
+                utility/notification_messages.hpp
                 utility/abi_string.hpp
                 utility/raw_byte_allocator.hpp
                 utility/raw_buffer.hpp
                 utility/temp_path.hpp
                 utility/utf.hpp
                 utility/wil.hpp
+                utility/welcome_info.hpp
                 win32/cancellable_read.hpp
                 win32/command_line.hpp
                 win32/com_apartment.hpp

@@ -9,7 +9,7 @@
 #include "win32/process_information.hpp"
 #include "win32/wait.hpp"
 #include "win32/string.hpp"
-#include "utility/env.hpp"
+#include "utility/notification.hpp"
 
 #include <Windows.h>
 
@@ -196,7 +196,7 @@ class launch_guard
     {
         if (!released_)
         {
-            env::send_launch_failure(command_line_);
+            notification::send_launch_failure(command_line_);
         }
     }
 

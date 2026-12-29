@@ -55,7 +55,7 @@ list(GET _version_parts 3 COREHOST_VERSION_BUILD)
 unset(_version_parts)
 
 # ── 本项目自己的 COM CLSID ────────────────────────────────────────────────
-# 唯一来源：C++ 常量（common/com/clsid.hpp、default_registration.hpp、shell
+# 唯一来源：C++ 常量（common/com/clsid.hpp、chconfig/default_registration.hpp、shell
 # 扩展）、proxy/stub 的 PROXY_CLSID_IS 与 MSIX 清单都从这三个值展开，避免同一
 # CLSID 在多处以手写字面量出现。
 set(COREHOST_CLSID_CONSOLE "47A3A1A0-2D3C-4F5E-8B1A-9C3D4E5F6A7B")
@@ -98,6 +98,7 @@ add_subdirectory(libcorewindow)
 add_subdirectory(libuitext)
 add_subdirectory(libcorepty)
 add_subdirectory(corehost)
+add_subdirectory(chconfig)
 add_subdirectory(msix)
 add_subdirectory(libconpty)
 add_subdirectory(bench)

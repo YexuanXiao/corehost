@@ -13,7 +13,6 @@
 #include <exception>
 #include <utility>
 
-#include "utility/env.hpp"
 #include "utility/log.hpp"
 #include "win32/com_apartment.hpp"
 

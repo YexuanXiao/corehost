@@ -17,6 +17,7 @@
 #include <cassert>
 #include <limits>
 #include "utility/env.hpp"
+#include "utility/notification.hpp"
 #include "utility/log.hpp"
 #include "win32/event.hpp"
 #include "win32/handle.hpp"
@@ -74,7 +75,7 @@ enum class connect_decision : std::uint8_t
     const auto wide_command_line = win32::u16cstring_view{command_line.c_str(), command_line.size()};
     if (elevated)
     {
-        env::show_elevated_notification(diagnostic_report::write_elevated_terminal_blocked(
+        notification::show_elevated_notification(diagnostic_report::write_elevated_terminal_blocked(
             u"CoreHost could not open the default terminal for an elevated console process; start Windows Terminal "
             u"as administrator and run the command again.",
             client_pid, process_group_id, info->ShowWindow, info->StartupFlags, info->WindowVisible, info->ConsoleApp,
@@ -82,7 +83,7 @@ enum class connect_decision : std::uint8_t
     }
     else
     {
-        env::show_not_found_notification(diagnostic_report::write_no_default_terminal(
+        notification::show_not_found_notification(diagnostic_report::write_no_default_terminal(
             u"CoreHost could not find a default terminal application that accepted the console handoff; install "
             u"Windows Terminal or configure a default terminal and run the command again.",
             client_pid, process_group_id, info->ShowWindow, info->StartupFlags, info->WindowVisible, info->ConsoleApp,

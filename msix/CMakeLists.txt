@@ -49,10 +49,11 @@ add_custom_target(msix
             "-DCOREHOST_CLSID_PROXY=${COREHOST_CLSID_PROXY}"
             "-DCOREHOST_CLSID_SHELL_COMMAND=${COREHOST_CLSID_SHELL_COMMAND}"
             "-DCOREHOSTW_EXE=$<TARGET_FILE:corehostw>"
+            "-DCHCONFIG_EXE=$<TARGET_FILE:chconfig>"
             "-DSHELL_EXT_DLL=$<TARGET_FILE:shell_ext>"
             "-DPROXY_DLL=$<TARGET_FILE:conhost_proxy>"
             -P "${CMAKE_SOURCE_DIR}/msix/Package.cmake"
-    DEPENDS corehostw shell_ext conhost_proxy
+    DEPENDS corehostw shell_ext conhost_proxy chconfig
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     COMMENT "Packaging CoreHost.msix"
     BYPRODUCTS "${COREHOST_MSIX_PACKAGE_PATH}"

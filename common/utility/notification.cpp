@@ -1,4 +1,6 @@
 #include "notification.hpp"
+#include "notification_messages.hpp"
+#include <array>
 #include <string>
 #include <string_view>
 #include <windows.h>
@@ -95,6 +97,81 @@ void send(win32::u16cstring_view title, win32::u16cstring_view body, std::span<c
         // Notifications are best-effort diagnostics. Failure to register the
         // AppUserModelId or talk to the shell must not terminate corehost.
     }
+}
+
+std::u16string file_uri_from_path(std::u16string_view path) noexcept
+{
+    constexpr auto prefix = std::u16string_view{u"file:///"};
+    std::u16string uri;
+    uri.reserve(prefix.size() + path.size());
+    uri.append(prefix);
+    for (char16_t ch : path)
+    {
+        if (ch == u'\\')
+            uri.push_back(u'/');
+        else
+            uri.push_back(ch);
+    }
+    return uri;
+}
+
+void show_elevated_notification(std::u16string_view report_path) noexcept
+{
+    const auto &text = localized_elevated_notification();
+    if (!report_path.empty())
+    {
+        const auto report_uri = file_uri_from_path(report_path);
+        const std::array actions{
+            action{localized_open_report(), win32::u16cstring_view{report_uri.c_str(), report_uri.size()}},
+        };
+        send(text.title, text.body_report, actions);
+        return;
+    }
+
+    send(text.title, text.body);
+}
+
+void show_not_found_notification(std::u16string_view report_path) noexcept
+{
+    const auto &text = localized_no_terminal_notification();
+    const action store_action{localized_install_terminal(), u"ms-windows-store://pdp/?ProductId=9N0DX20HK701"};
+
+    if (!report_path.empty())
+    {
+        const auto report_uri = file_uri_from_path(report_path);
+        const std::array actions{
+            store_action,
+            action{localized_open_report(), win32::u16cstring_view{report_uri.c_str(), report_uri.size()}},
+        };
+        send(text.title, text.body_report, actions);
+        return;
+    }
+
+    send(text.title, text.body, std::span{&store_action, 1});
+}
+
+void send_launch_failure(win32::u16cstring_view command_line) noexcept
+{
+    const auto &text = localized_launch_failure_notification();
+    try
+    {
+        std::u16string body;
+        body.reserve(text.head.size() + command_line.size() + 1 + text.tail.size());
+        body.append(text.head.data(), text.head.size());
+        body.append(command_line.data(), command_line.size());
+        body.push_back(u'\n');
+        body.append(text.tail.data(), text.tail.size());
+        send(u"CoreHost", win32::u16cstring_view{body.data(), body.size()});
+    }
+    catch (...)
+    {
+    }
+}
+
+void send_not_packaged() noexcept
+{
+    const auto &text = localized_not_packaged_notification();
+    send(text.title, text.body);
 }
 
 } // namespace notification

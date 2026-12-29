@@ -24,6 +24,7 @@ file(MAKE_DIRECTORY "${STAGE_DIR}/Assets")
 configure_file("${SOURCE_DIR}/msix/Package.appxmanifest.in" "${STAGE_DIR}/AppxManifest.xml" @ONLY)
 file(COPY "${SOURCE_DIR}/msix/Assets/" DESTINATION "${STAGE_DIR}/Assets")
 file(COPY_FILE "${COREHOSTW_EXE}" "${STAGE_DIR}/corehostw.exe")
+file(COPY_FILE "${CHCONFIG_EXE}" "${STAGE_DIR}/chconfig.exe")
 file(COPY_FILE "${SHELL_EXT_DLL}" "${STAGE_DIR}/CoreHostShellExt.dll")
 
 # Proxy/stub for the default terminal handoff interfaces. It is the project's

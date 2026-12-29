@@ -8,7 +8,7 @@
 #include <string>
 #include <appmodel.h>
 
-namespace corehost::cli
+namespace chconfig
 {
 
 [[nodiscard]] bool is_packaged() noexcept
@@ -23,13 +23,6 @@ inline constexpr win32::u16cstring_view package_clsid = u"{" COREHOST_CLSID_CONS
 inline constexpr win32::u16cstring_view delegation_console_value = u"DelegationConsole";
 inline constexpr win32::u16cstring_view delegation_terminal_value = u"DelegationTerminal";
 
-void send_not_packaged() noexcept
-{
-    notification::send(u"CoreHost is not installed as a package",
-                       u"Setting CoreHost as the default console requires the CoreHost MSIX package. Install the "
-                       u"package and try again.");
-}
-
 // Applies the requested default-terminal change: both delegation values are
 // written (without saving backups) together with the HKCU COM server
 // registration, and unregistration removes only those two delegation values.
@@ -37,7 +30,8 @@ inline void set_default_terminal(bool register_default, bool unregister_default)
 {
     if (!is_packaged())
     {
-        return send_not_packaged();
+        notification::send_not_packaged();
+        return;
     }
 
     if (register_default)
@@ -60,4 +54,4 @@ inline void set_default_terminal(bool register_default, bool unregister_default)
     }
 }
 
-} // namespace corehost::cli
+} // namespace chconfig

@@ -50,8 +50,6 @@ inline constexpr std::u16string_view inherit_cursor_arg = u"--inheritcursor";
 inline constexpr std::u16string_view feature_arg = u"--feature";
 inline constexpr std::u16string_view feature_pty_arg = u"pty";
 inline constexpr std::u16string_view com_server_arg = u"-Embedding";
-inline constexpr std::u16string_view register_arg = u"--register";
-inline constexpr std::u16string_view unregister_arg = u"--unregister";
 inline constexpr std::u16string_view ambiguous_is_wide_arg = u"--ambiguousIsWide";
 inline constexpr std::u16string_view text_measurement_arg = u"--textMeasurement";
 inline constexpr std::u16string_view text_graphemes = u"graphemes";
@@ -138,16 +136,6 @@ class console_arguments
             if (token == com_server_arg)
             {
                 _run_as_com_server = true;
-                continue;
-            }
-            if (token == register_arg)
-            {
-                _register = true;
-                continue;
-            }
-            if (token == unregister_arg)
-            {
-                _unregister = true;
                 continue;
             }
             if (token.starts_with(filepath_leader_prefix))
@@ -271,14 +259,6 @@ class console_arguments
     {
         return _window;
     }
-    [[nodiscard]] bool register_default() const noexcept
-    {
-        return _register;
-    }
-    [[nodiscard]] bool unregister_default() const noexcept
-    {
-        return _unregister;
-    }
     [[nodiscard]] std::uintptr_t signal_handle() const noexcept
     {
         return _signal_handle;
@@ -363,8 +343,6 @@ class console_arguments
     bool _ambiguous_is_wide = false;
     bool _run_as_com_server = false;
     bool _window = false;
-    bool _register = false;
-    bool _unregister = false;
     short _width = 0;
     short _height = 0;
 

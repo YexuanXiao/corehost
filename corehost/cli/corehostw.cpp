@@ -4,6 +4,7 @@
 #include "shell/shell.hpp"
 #include "utility/abi_string.hpp"
 #include "win32/string.hpp"
+#include "utility/welcome_info.hpp"
 #include "utility/crtdbg.hpp"
 #include "utility/log.hpp"
 #include "win32/event.hpp"
@@ -12,7 +13,6 @@
 #include "startup_debug_delay.hpp"
 #include "libcoreio/process_registry.hpp"
 #include "libinterop/cell_geometry.hpp"
-#include "default_registration.hpp"
 #include "libcoreio/condrv_io.hpp"
 #include "comserver/comserver.hpp"
 #include "defterm/defterm.hpp"
@@ -22,6 +22,7 @@
 #include "comserver/window_comserver.hpp"
 #include "libconfig/registry_config.hpp"
 #include "launch_target.hpp"
+#include "win32/command_line.hpp"
 
 int __stdcall wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
 {
@@ -32,12 +33,6 @@ int __stdcall wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
 
     const auto command_line = corehost::utility::as_u16(win32::wcstring_view{::GetCommandLineW()});
     const auto args = corehost::cli::console_arguments{command_line};
-
-    if (args.register_default() || args.unregister_default())
-    {
-        corehost::cli::set_default_terminal(args.register_default(), args.unregister_default());
-        return 0;
-    }
 
     if (args.com_server())
     {
@@ -102,6 +97,13 @@ int __stdcall wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
     }
 
     auto config = corehost::config::load_config_from_registry();
+    if (args.client_command_line().empty() && !welcome_info::disabled())
+    {
+        auto chconfig_path = shell::get_module_dir_path();
+        chconfig_path.append(u"chconfig.exe");
+        config.launch.default_shell_path.clear();
+        win32::append_quoted_argument(config.launch.default_shell_path, chconfig_path);
+    }
     corehost::cli::launch_target target{args.client_command_line(), std::move(config.launch),
                                         args.starting_directory()};
     corehost::window::window_entry(target.title, std::move(target.command_line), target.starting_directory, config);
