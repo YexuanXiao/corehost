@@ -101,7 +101,6 @@ add_subdirectory(corehost)
 add_subdirectory(msix)
 add_subdirectory(libconpty)
 add_subdirectory(bench)
-add_subdirectory(tools)
 
 if(BUILD_TESTS)
     enable_testing()

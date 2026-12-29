@@ -1,0 +1,28 @@
+[en] It was the best of times, it was the worst of times.
+[zh] 天地玄黄，宇宙洪荒。日月盈昃，辰宿列张。
+[hi] सिय राममय सब जग जानी।
+[es] Muchos años después, frente al pelotón de fusilamiento…
+[fr] Toutes les grandes personnes ont d'abord été des enfants.
+[ar] كان يا ما كان في سالف العصر والأوان.
+[bn] যদি তোর ডাক শুনে কেউ না আসে তবে একলা চলো রে।
+[pt] Uma noite destas, vindo da cidade para o Engenho Novo.
+[ru] Все смешалось в доме Облонских.
+[ur] دلِ ناداں تجھے ہوا کیا ہے، آخر اس درد کی دوا کیا ہے
+[id] Orang memanggil aku Minke.
+[de] Grau, teurer Freund, ist alle Theorie.
+[ja] 国境の長いトンネルを抜けると雪国であった。
+[mr] जो जे वांछिल तो ते लाहो।
+[te] దేశమును ప్రేమించుమన్నా, మనుష్యులను ప్రేమించుమన్నా.
+[tr] Sevelim, sevilelim, dünya kimseye kalmaz.
+[ta] யாதும் ஊரே யாவரும் கேளிர்.
+[vi] Trăm năm trong cõi người ta, chữ tài chữ mệnh khéo là ghét nhau.
+[pa] بلھیا کی جاناں میں کون
+[ko] 나 보기가 역겨워 가실 때에는
+[fa] بنی آدم اعضای یک پیکرند که در آفرینش ز یک گوهرند
+[ha] Komai nisan jifa, ƙasa zai faɗo.
+[th] ในน้ำมีปลา ในนามีข้าว
+[gu] મારું જીવન એ જ મારો સંદેશ છે.
+Emoji: 😀 😃 😄 😁 🥰 😎 🤔 😴 😷 🥳  |  skin: 👍 👍🏻 👍🏼 👍🏽 👍🏾 👍🏿
+ZWJ: 👨‍👩‍👧‍👦 👨‍💻 👩‍🚀 🧑‍🎓 🏳️‍🌈 👩‍❤️‍👨 🧑‍🌾 👨‍🍳 🐻‍❄️
+VS15/VS16: ❤︎ ❤️  ☀︎ ☀️  ✈︎ ✈️  ✔︎ ✔️  |  combining: é  ä́  ǭ
+BIDI: Hello مرحبا World 2027  | 中文 English abc  |  abc 123 مرحبا 456 def
