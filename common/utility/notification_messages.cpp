@@ -1,3 +1,4 @@
+// clang-format off
 #include "notification_messages.hpp"
 
 #include <array>
@@ -52,162 +53,109 @@ constexpr std::array<elevated_notification_text, 33> elevated_texts{{
         u"執行被安全性原則封鎖", u"CoreHost 無法為提高權限的處理程序啟動預設終端機。診斷報告已寫入暫存目錄。",
         u"CoreHost 無法為提高權限的處理程序啟動預設終端機。請以系統管理員身分啟動終端機，然後執行程式。"},
     elevated_notification_text{u"Execution blocked by security policy",
-                               u"CoreHost cannot start the default terminal for an elevated process. A diagnostic "
-                               u"report was written to the temporary directory.",
-                               u"CoreHost cannot start the default terminal for an elevated process. Please start the "
-                               u"terminal as an administrator and then run the program."},
+                               u"CoreHost cannot start the default terminal for an elevated process. A diagnostic report was written to the temporary directory.",
+                               u"CoreHost cannot start the default terminal for an elevated process. Please start the terminal as an administrator and then run the program."},
     elevated_notification_text{
         u"セキュリティ ポリシーにより実行がブロックされました",
-        u"CoreHost "
-        u"は昇格されたプロセスの既定のターミナルを起動できません。診断レポートが一時ディレクトリに書き込まれました。",
-        u"CoreHost "
-        u"は昇格されたプロセスの既定のターミナルを起動できません。ターミナルを管理者として起動してから、プログラムを実"
-        u"行してください。"},
+        u"CoreHost は昇格されたプロセスの既定のターミナルを起動できません。診断レポートが一時ディレクトリに書き込まれました。",
+        u"CoreHost は昇格されたプロセスの既定のターミナルを起動できません。ターミナルを管理者として起動してから、プログラムを実行してください。"},
     elevated_notification_text{u"보안 정책으로 실행이 차단됨",
-                               u"CoreHost은(는) 권한이 상승된 프로세스의 기본 터미널을 시작할 수 없습니다. 진단 "
-                               u"보고서가 임시 디렉터리에 기록되었습니다.",
-                               u"CoreHost은(는) 권한이 상승된 프로세스의 기본 터미널을 시작할 수 없습니다. 터미널을 "
-                               u"관리자로 시작한 후 프로그램을 실행하세요."},
+                               u"CoreHost은(는) 권한이 상승된 프로세스의 기본 터미널을 시작할 수 없습니다. 진단 보고서가 임시 디렉터리에 기록되었습니다.",
+                               u"CoreHost은(는) 권한이 상승된 프로세스의 기본 터미널을 시작할 수 없습니다. 터미널을 관리자로 시작한 후 프로그램을 실행하세요."},
     elevated_notification_text{u"Ausführung durch Sicherheitsrichtlinie blockiert",
-                               u"CoreHost kann das Standardterminal für einen erhöhten Prozess nicht starten. Ein "
-                               u"Diagnosebericht wurde in das temporäre Verzeichnis geschrieben.",
-                               u"CoreHost kann das Standardterminal für einen erhöhten Prozess nicht starten. Starten "
-                               u"Sie das Terminal als Administrator und führen Sie das Programm dann aus."},
+                               u"CoreHost kann das Standardterminal für einen erhöhten Prozess nicht starten. Ein Diagnosebericht wurde in das temporäre Verzeichnis geschrieben.",
+                               u"CoreHost kann das Standardterminal für einen erhöhten Prozess nicht starten. Starten Sie das Terminal als Administrator und führen Sie das Programm dann aus."},
     elevated_notification_text{u"Exécution bloquée par la stratégie de sécurité",
-                               u"CoreHost ne peut pas démarrer le terminal par défaut pour un processus élevé. Un "
-                               u"rapport de diagnostic a été écrit dans le répertoire temporaire.",
-                               u"CoreHost ne peut pas démarrer le terminal par défaut pour un processus élevé. "
-                               u"Démarrez le terminal en tant qu’administrateur, puis exécutez le programme."},
+                               u"CoreHost ne peut pas démarrer le terminal par défaut pour un processus élevé. Un rapport de diagnostic a été écrit dans le répertoire temporaire.",
+                               u"CoreHost ne peut pas démarrer le terminal par défaut pour un processus élevé. Démarrez le terminal en tant qu’administrateur, puis exécutez le programme."},
     elevated_notification_text{u"Ejecución bloqueada por la directiva de seguridad",
-                               u"CoreHost no puede iniciar el terminal predeterminado para un proceso con elevación. "
-                               u"Se escribió un informe de diagnóstico en el directorio temporal.",
-                               u"CoreHost no puede iniciar el terminal predeterminado para un proceso con elevación. "
-                               u"Inicie el terminal como administrador y después ejecute el programa."},
+                               u"CoreHost no puede iniciar el terminal predeterminado para un proceso con elevación. Se escribió un informe de diagnóstico en el directorio temporal.",
+                               u"CoreHost no puede iniciar el terminal predeterminado para un proceso con elevación. Inicie el terminal como administrador y después ejecute el programa."},
     elevated_notification_text{u"Esecuzione bloccata dai criteri di sicurezza",
-                               u"CoreHost non può avviare il terminale predefinito per un processo con privilegi "
-                               u"elevati. Un report di diagnostica è stato scritto nella directory temporanea.",
-                               u"CoreHost non può avviare il terminale predefinito per un processo con privilegi "
-                               u"elevati. Avvia il terminale come amministratore e quindi esegui il programma."},
+                               u"CoreHost non può avviare il terminale predefinito per un processo con privilegi elevati. Un report di diagnostica è stato scritto nella directory temporanea.",
+                               u"CoreHost non può avviare il terminale predefinito per un processo con privilegi elevati. Avvia il terminale come amministratore e quindi esegui il programma."},
     elevated_notification_text{u"Execução bloqueada pela política de segurança",
-                               u"O CoreHost não pode iniciar o terminal predefinido para um processo elevado. Foi "
-                               u"escrito um relatório de diagnóstico na pasta temporária.",
-                               u"O CoreHost não pode iniciar o terminal predefinido para um processo elevado. Inicie o "
-                               u"terminal como administrador e, em seguida, execute o programa."},
+                               u"O CoreHost não pode iniciar o terminal predefinido para um processo elevado. Foi escrito um relatório de diagnóstico na pasta temporária.",
+                               u"O CoreHost não pode iniciar o terminal predefinido para um processo elevado. Inicie o terminal como administrador e, em seguida, execute o programa."},
     elevated_notification_text{u"Execução bloqueada pela política de segurança",
-                               u"O CoreHost não pode iniciar o terminal padrão para um processo elevado. Um relatório "
-                               u"de diagnóstico foi gravado no diretório temporário.",
-                               u"O CoreHost não pode iniciar o terminal padrão para um processo elevado. Inicie o "
-                               u"terminal como administrador e depois execute o programa."},
+                               u"O CoreHost não pode iniciar o terminal padrão para um processo elevado. Um relatório de diagnóstico foi gravado no diretório temporário.",
+                               u"O CoreHost não pode iniciar o terminal padrão para um processo elevado. Inicie o terminal como administrador e depois execute o programa."},
     elevated_notification_text{u"Выполнение заблокировано политикой безопасности",
-                               u"CoreHost не может запустить терминал по умолчанию для процесса с повышенными правами. "
-                               u"Диагностический отчёт записан во временный каталог.",
-                               u"CoreHost не может запустить терминал по умолчанию для процесса с повышенными правами. "
-                               u"Запустите терминал от имени администратора, а затем запустите программу."},
+                               u"CoreHost не может запустить терминал по умолчанию для процесса с повышенными правами. Диагностический отчёт записан во временный каталог.",
+                               u"CoreHost не может запустить терминал по умолчанию для процесса с повышенными правами. Запустите терминал от имени администратора, а затем запустите программу."},
     elevated_notification_text{u"Wykonanie zablokowane przez zasady zabezpieczeń",
-                               u"CoreHost nie może uruchomić terminala domyślnego dla procesu z podwyższonymi "
-                               u"uprawnieniami. Raport diagnostyczny został zapisany w katalogu tymczasowym.",
-                               u"CoreHost nie może uruchomić terminala domyślnego dla procesu z podwyższonymi "
-                               u"uprawnieniami. Uruchom terminal jako administrator, a następnie uruchom program."},
+                               u"CoreHost nie może uruchomić terminala domyślnego dla procesu z podwyższonymi uprawnieniami. Raport diagnostyczny został zapisany w katalogu tymczasowym.",
+                               u"CoreHost nie może uruchomić terminala domyślnego dla procesu z podwyższonymi uprawnieniami. Uruchom terminal jako administrator, a następnie uruchom program."},
     elevated_notification_text{u"Güvenlik ilkesi tarafından yürütme engellendi",
-                               u"CoreHost, yükseltilmiş bir işlem için varsayılan terminali başlatamıyor. Tanılama "
-                               u"raporu geçici dizine yazıldı.",
-                               u"CoreHost, yükseltilmiş bir işlem için varsayılan terminali başlatamıyor. Terminali "
-                               u"yönetici olarak başlatın ve ardından programı çalıştırın."},
+                               u"CoreHost, yükseltilmiş bir işlem için varsayılan terminali başlatamıyor. Tanılama raporu geçici dizine yazıldı.",
+                               u"CoreHost, yükseltilmiş bir işlem için varsayılan terminali başlatamıyor. Terminali yönetici olarak başlatın ve ardından programı çalıştırın."},
     elevated_notification_text{u"Uitvoering geblokkeerd door beveiligingsbeleid",
-                               u"CoreHost kan de standaardterminal voor een verhoogd proces niet starten. Er is een "
-                               u"diagnostisch rapport naar de tijdelijke map geschreven.",
-                               u"CoreHost kan de standaardterminal voor een verhoogd proces niet starten. Start de "
-                               u"terminal als administrator en voer het programma daarna uit."},
+                               u"CoreHost kan de standaardterminal voor een verhoogd proces niet starten. Er is een diagnostisch rapport naar de tijdelijke map geschreven.",
+                               u"CoreHost kan de standaardterminal voor een verhoogd proces niet starten. Start de terminal als administrator en voer het programma daarna uit."},
     elevated_notification_text{
         u"सुरक्षा नीति के कारण निष्पादन ब्लॉक किया गया",
         u"CoreHost उन्नत प्रक्रिया के लिए डिफ़ॉल्ट टर्मिनल शुरू नहीं कर सकता। निदान रिपोर्ट अस्थायी निर्देशिका में लिखी गई है।",
-        u"CoreHost उन्नत प्रक्रिया के लिए डिफ़ॉल्ट टर्मिनल शुरू नहीं कर सकता। कृपया टर्मिनल को प्रशासक के रूप में शुरू करें और फिर प्रोग्राम "
-        u"चलाएँ।"},
+        u"CoreHost उन्नत प्रक्रिया के लिए डिफ़ॉल्ट टर्मिनल शुरू नहीं कर सकता। कृपया टर्मिनल को प्रशासक के रूप में शुरू करें और फिर प्रोग्राम चलाएँ।"},
     elevated_notification_text{u"নিরাপত্তা নীতির কারণে সম্পাদন ব্লক করা হয়েছে",
-                               u"CoreHost উচ্চতর প্রক্রিয়ার জন্য ডিফল্ট টার্মিনাল চালু করতে পারে না। একটি ডায়াগনস্টিক রিপোর্ট "
-                               u"অস্থায়ী ডিরেক্টরিতে লেখা হয়েছে।",
-                               u"CoreHost উচ্চতর প্রক্রিয়ার জন্য ডিফল্ট টার্মিনাল চালু করতে পারে না। অনুগ্রহ করে টার্মিনালটি "
-                               u"প্রশাসক হিসেবে চালু করুন এবং তারপর প্রোগ্রামটি চালান।"},
+                               u"CoreHost উচ্চতর প্রক্রিয়ার জন্য ডিফল্ট টার্মিনাল চালু করতে পারে না। একটি ডায়াগনস্টিক রিপোর্ট অস্থায়ী ডিরেক্টরিতে লেখা হয়েছে।",
+                               u"CoreHost উচ্চতর প্রক্রিয়ার জন্য ডিফল্ট টার্মিনাল চালু করতে পারে না। অনুগ্রহ করে টার্মিনালটি প্রশাসক হিসেবে চালু করুন এবং তারপর প্রোগ্রামটি চালান।"},
     elevated_notification_text{
         u"تم حظر التنفيذ بواسطة سياسة الأمان",
         u"يتعذر على CoreHost بدء الطرفية الافتراضية لعملية مرفوعة. تمت كتابة تقرير تشخيصي في الدليل المؤقت.",
         u"يتعذر على CoreHost بدء الطرفية الافتراضية لعملية مرفوعة. يرجى بدء الطرفية كمسؤول ثم تشغيل البرنامج."},
     elevated_notification_text{u"سیکیورٹی پالیسی کی وجہ سے عملدرآمد مسدود ہے",
-                               u"CoreHost بڑھے ہوئے عمل کے لیے ڈیفالٹ ٹرمینل شروع نہیں کر سکتا۔ تشخیصی رپورٹ عارضی "
-                               u"ڈائریکٹری میں لکھ دی گئی ہے۔",
-                               u"CoreHost بڑھے ہوئے عمل کے لیے ڈیفالٹ ٹرمینل شروع نہیں کر سکتا۔ براہ کرم ٹرمینل کو "
-                               u"بطور منتظم شروع کریں اور پھر پروگرام چلائیں۔"},
+                               u"CoreHost بڑھے ہوئے عمل کے لیے ڈیفالٹ ٹرمینل شروع نہیں کر سکتا۔ تشخیصی رپورٹ عارضی ڈائریکٹری میں لکھ دی گئی ہے۔",
+                               u"CoreHost بڑھے ہوئے عمل کے لیے ڈیفالٹ ٹرمینل شروع نہیں کر سکتا۔ براہ کرم ٹرمینل کو بطور منتظم شروع کریں اور پھر پروگرام چلائیں۔"},
     elevated_notification_text{u"Eksekusi diblokir oleh kebijakan keamanan",
-                               u"CoreHost tidak dapat memulai terminal default untuk proses yang ditingkatkan. Laporan "
-                               u"diagnostik telah ditulis ke direktori sementara.",
-                               u"CoreHost tidak dapat memulai terminal default untuk proses yang ditingkatkan. Mulai "
-                               u"terminal sebagai administrator, lalu jalankan program."},
+                               u"CoreHost tidak dapat memulai terminal default untuk proses yang ditingkatkan. Laporan diagnostik telah ditulis ke direktori sementara.",
+                               u"CoreHost tidak dapat memulai terminal default untuk proses yang ditingkatkan. Mulai terminal sebagai administrator, lalu jalankan program."},
     elevated_notification_text{u"Thực thi bị chặn bởi chính sách bảo mật",
-                               u"CoreHost không thể khởi động terminal mặc định cho tiến trình được nâng quyền. Báo "
-                               u"cáo chẩn đoán đã được ghi vào thư mục tạm.",
-                               u"CoreHost không thể khởi động terminal mặc định cho tiến trình được nâng quyền. Hãy "
-                               u"khởi động terminal với quyền quản trị viên, sau đó chạy chương trình."},
+                               u"CoreHost không thể khởi động terminal mặc định cho tiến trình được nâng quyền. Báo cáo chẩn đoán đã được ghi vào thư mục tạm.",
+                               u"CoreHost không thể khởi động terminal mặc định cho tiến trình được nâng quyền. Hãy khởi động terminal với quyền quản trị viên, sau đó chạy chương trình."},
     elevated_notification_text{
         u"सुरक्षा धोरणामुळे अंमलबजावणी अवरोधित",
         u"CoreHost उन्नत प्रक्रियेसाठी डिफॉल्ट टर्मिनल सुरू करू शकत नाही. निदान अहवाल तात्पुरत्या डिरेक्टरीमध्ये लिहिला आहे.",
-        u"CoreHost उन्नत प्रक्रियेसाठी डिफॉल्ट टर्मिनल सुरू करू शकत नाही. कृपया टर्मिनल प्रशासक म्हणून सुरू करा आणि नंतर प्रोग्राम "
-        u"चालवा."},
+        u"CoreHost उन्नत प्रक्रियेसाठी डिफॉल्ट टर्मिनल सुरू करू शकत नाही. कृपया टर्मिनल प्रशासक म्हणून सुरू करा आणि नंतर प्रोग्राम चालवा."},
     elevated_notification_text{
         u"భద్రతా విధానం కారణంగా అమలు నిలిపివేయబడింది",
         u"CoreHost ఎత్తిన ప్రక్రియ కోసం డిఫాల్ట్ టెర్మినల్ను ప్రారంభించలేదు. డయాగ్నస్టిక్ నివేదిక తాత్కాలిక డైరెక్టరీలో వ్రాయబడింది.",
         u"CoreHost ఎత్తిన ప్రక్రియ కోసం డిఫాల్ట్ టెర్మినల్ను ప్రారంభించలేదు. దయచేసి టెర్మినల్ను నిర్వాహకుడిగా ప్రారంభించి, ఆపై ప్రోగ్రామ్ను అమలు చేయండి."},
     elevated_notification_text{u"பாதுகாப்புக் கொள்கையால் செயலாக்கம் தடுக்கப்பட்டது",
-                               u"CoreHost உயர்த்தப்பட்ட செயல்முறைக்கான இயல்புநிலை முனையத்தைத் தொடங்க முடியாது. நோயறிதல் அறிக்கை "
-                               u"தற்காலிக கோப்பகத்தில் எழுதப்பட்டுள்ளது.",
-                               u"CoreHost உயர்த்தப்பட்ட செயல்முறைக்கான இயல்புநிலை முனையத்தைத் தொடங்க முடியாது. முனையத்தை "
-                               u"நிர்வாகியாகத் தொடங்கி, பின்னர் நிரலை இயக்கவும்."},
+                               u"CoreHost உயர்த்தப்பட்ட செயல்முறைக்கான இயல்புநிலை முனையத்தைத் தொடங்க முடியாது. நோயறிதல் அறிக்கை தற்காலிக கோப்பகத்தில் எழுதப்பட்டுள்ளது.",
+                               u"CoreHost உயர்த்தப்பட்ட செயல்முறைக்கான இயல்புநிலை முனையத்தைத் தொடங்க முடியாது. முனையத்தை நிர்வாகியாகத் தொடங்கி, பின்னர் நிரலை இயக்கவும்."},
     elevated_notification_text{
         u"સુરક્ષા નીતિ દ્વારા અમલ અવરોધિત છે",
         u"CoreHost ઉન્નત પ્રક્રિયા માટે ડિફોલ્ટ ટર્મિનલ શરૂ કરી શકતું નથી. નિદાન અહેવાલ કામચલાઉ નિર્દેશિકામાં લખાયેલ છે.",
-        u"CoreHost ઉન્નત પ્રક્રિયા માટે ડિફોલ્ટ ટર્મિનલ શરૂ કરી શકતું નથી. કૃપા કરીને ટર્મિનલને વ્યવસ્થાપક તરીકે શરૂ કરો અને પછી પ્રોગ્રામ "
-        u"ચલાવો."},
+        u"CoreHost ઉન્નત પ્રક્રિયા માટે ડિફોલ્ટ ટર્મિનલ શરૂ કરી શકતું નથી. કૃપા કરીને ટર્મિનલને વ્યવસ્થાપક તરીકે શરૂ કરો અને પછી પ્રોગ્રામ ચલાવો."},
     elevated_notification_text{
         u"ਸੁਰੱਖਿਆ ਨੀਤੀ ਦੁਆਰਾ ਚਲਾਉਣਾ ਬਲੌਕ ਕੀਤਾ ਗਿਆ",
         u"CoreHost ਵਧੇ ਹੋਏ ਪ੍ਰਕਿਰਿਆ ਲਈ ਡਿਫਾਲਟ ਟਰਮੀਨਲ ਸ਼ੁਰੂ ਨਹੀਂ ਕਰ ਸਕਦਾ। ਨਿਦਾਨ ਰਿਪੋਰਟ ਅਸਥਾਈ ਡਾਇਰੈਕਟਰੀ ਵਿੱਚ ਲਿਖੀ ਗਈ ਹੈ।",
-        u"CoreHost ਵਧੇ ਹੋਏ ਪ੍ਰਕਿਰਿਆ ਲਈ ਡਿਫਾਲਟ ਟਰਮੀਨਲ ਸ਼ੁਰੂ ਨਹੀਂ ਕਰ ਸਕਦਾ। ਕਿਰਪਾ ਕਰਕੇ ਟਰਮੀਨਲ ਨੂੰ ਪ੍ਰਸ਼ਾਸਕ ਵਜੋਂ ਸ਼ੁਰੂ ਕਰੋ ਅਤੇ ਫਿਰ ਪ੍ਰੋਗਰਾਮ "
-        u"ਚਲਾਓ।"},
-    elevated_notification_text{u"اجرا توسط خط‌مشی امنیتی مسدود شد",
-                               u"CoreHost نمی‌تواند ترمینال پیش‌فرض را برای فرآیند ارتقایافته اجرا کند. گزارش "
-                               u"تشخیصی در پوشه موقت نوشته "
-                               u"شد.",
-                               u"CoreHost نمی‌تواند ترمینال پیش‌فرض را برای فرآیند ارتقایافته اجرا کند. لطفاً "
-                               u"ترمینال را به‌عنوان مدیر "
-                               u"اجرا کنید و سپس برنامه را اجرا کنید."},
+        u"CoreHost ਵਧੇ ਹੋਏ ਪ੍ਰਕਿਰਿਆ ਲਈ ਡਿਫਾਲਟ ਟਰਮੀਨਲ ਸ਼ੁਰੂ ਨਹੀਂ ਕਰ ਸਕਦਾ। ਕਿਰਪਾ ਕਰਕੇ ਟਰਮੀਨਲ ਨੂੰ ਪ੍ਰਸ਼ਾਸਕ ਵਜੋਂ ਸ਼ੁਰੂ ਕਰੋ ਅਤੇ ਫਿਰ ਪ੍ਰੋਗਰਾਮ ਚਲਾਓ।"},
+    elevated_notification_text{
+        u"اجرا توسط خط‌مشی امنیتی مسدود شد",
+        u"CoreHost نمی‌تواند ترمینال پیش‌فرض را برای فرآیند ارتقایافته اجرا کند. گزارش تشخیصی در پوشه موقت نوشته شد.",
+        u"CoreHost نمی‌تواند ترمینال پیش‌فرض را برای فرآیند ارتقایافته اجرا کند. لطفاً ترمینال را به‌عنوان مدیر اجرا کنید و سپس برنامه را اجرا کنید."},
     elevated_notification_text{
         u"د امنیتي پالیسي له امله اجرا بند شو",
         u"CoreHost د لوړ شوي پروسې لپاره ډیفالټ ټرمینل نشي پیل کولی. تشخیصي راپور په موقتي فایلډر کې لیکل شوی.",
-        u"CoreHost د لوړ شوي پروسې لپاره ډیفالټ ټرمینل نشي پیل کولی. مهرباني وکړئ ټرمینل د مدیر په توګه پیل کړئ او بیا "
-        u"برنامه چل کړئ."},
+        u"CoreHost د لوړ شوي پروسې لپاره ډیفالټ ټرمینل نشي پیل کولی. مهرباني وکړئ ټرمینل د مدیر په توګه پیل کړئ او بیا برنامه چل کړئ."},
     elevated_notification_text{u"An toshe aiwatarwa da manufar tsaro",
-                               u"CoreHost ba zai iya fara Terminal na asali don tsari mai haɓaka ba. An rubuta rahoton "
-                               u"bincike a cikin babban fayil na wucin gadi.",
-                               u"CoreHost ba zai iya fara Terminal na asali don tsari mai haɓaka ba. Don Allah fara "
-                               u"Terminal a matsayin mai gudanarwa sannan ka gudanar da shirin."},
+                               u"CoreHost ba zai iya fara Terminal na asali don tsari mai haɓaka ba. An rubuta rahoton bincike a cikin babban fayil na wucin gadi.",
+                               u"CoreHost ba zai iya fara Terminal na asali don tsari mai haɓaka ba. Don Allah fara Terminal a matsayin mai gudanarwa sannan ka gudanar da shirin."},
     elevated_notification_text{u"Utekelezaji umezuiwa na sera ya usalama",
-                               u"CoreHost haiwezi kuanzisha terminal chaguo-msingi kwa mchakato ulioinuliwa. Ripoti ya "
-                               u"uchunguzi imeandikwa kwenye saraka ya muda.",
-                               u"CoreHost haiwezi kuanzisha terminal chaguo-msingi kwa mchakato ulioinuliwa. Tafadhali "
-                               u"anza terminal kama msimamizi kisha uendeshe programu."},
+                               u"CoreHost haiwezi kuanzisha terminal chaguo-msingi kwa mchakato ulioinuliwa. Ripoti ya uchunguzi imeandikwa kwenye saraka ya muda.",
+                               u"CoreHost haiwezi kuanzisha terminal chaguo-msingi kwa mchakato ulioinuliwa. Tafadhali anza terminal kama msimamizi kisha uendeshe programu."},
     elevated_notification_text{
         u"การดำเนินการถูกบล็อกโดยนโยบายความปลอดภัย",
         u"CoreHost ไม่สามารถเริ่มเทอร์มินัลเริ่มต้นสำหรับโปรเซสที่ยกระดับสิทธิ์ รายงานการวินิจฉัยถูกเขียนไปยังไดเรกทอรีชั่วคราว",
         u"CoreHost ไม่สามารถเริ่มเทอร์มินัลเริ่มต้นสำหรับโปรเซสที่ยกระดับสิทธิ์ โปรดเริ่มเทอร์มินัลในฐานะผู้ดูแลระบบ แล้วรันโปรแกรม"},
     elevated_notification_text{u"Pelaksanaan disekat oleh dasar keselamatan",
-                               u"CoreHost tidak dapat memulakan terminal lalai untuk proses yang dinaikkan. Laporan "
-                               u"diagnostik telah ditulis ke direktori sementara.",
-                               u"CoreHost tidak dapat memulakan terminal lalai untuk proses yang dinaikkan. Sila "
-                               u"mulakan terminal sebagai pentadbir dan kemudian jalankan program."},
+                               u"CoreHost tidak dapat memulakan terminal lalai untuk proses yang dinaikkan. Laporan diagnostik telah ditulis ke direktori sementara.",
+                               u"CoreHost tidak dapat memulakan terminal lalai untuk proses yang dinaikkan. Sila mulakan terminal sebagai pentadbir dan kemudian jalankan program."},
     elevated_notification_text{
         u"Naharangan ng patakaran sa seguridad ang pagpapatupad",
-        u"Hindi maaaring simulan ng CoreHost ang default na terminal para sa isang elevated na proseso. Isang "
-        u"diagnostic report ang naisulat sa pansamantalang direktoryo.",
-        u"Hindi maaaring simulan ng CoreHost ang default na terminal para sa isang elevated na proseso. Pakisimulan "
-        u"ang terminal bilang administrator at pagkatapos ay patakbuhin ang program."},
+        u"Hindi maaaring simulan ng CoreHost ang default na terminal para sa isang elevated na proseso. Isang diagnostic report ang naisulat sa pansamantalang direktoryo.",
+        u"Hindi maaaring simulan ng CoreHost ang default na terminal para sa isang elevated na proseso. Pakisimulan ang terminal bilang administrator at pagkatapos ay patakbuhin ang program."},
 }};
 
 constexpr std::array<no_terminal_notification_text, 33> no_terminal_texts{{
@@ -222,8 +170,7 @@ constexpr std::array<no_terminal_notification_text, 33> no_terminal_texts{{
     no_terminal_notification_text{
         u"使用可能なターミナルがありません",
         u"既定のターミナル アプリケーションが見つかりませんでした。診断レポートが一時ディレクトリに書き込まれました。",
-        u"既定のターミナル アプリケーションが見つかりませんでした。既定のターミナル サポートを復元するには、Windows "
-        u"ターミナルをインストールしてください。"},
+        u"既定のターミナル アプリケーションが見つかりませんでした。既定のターミナル サポートを復元するには、Windows ターミナルをインストールしてください。"},
     no_terminal_notification_text{
         u"사용 가능한 터미널 없음",
         u"기본 터미널 애플리케이션을 찾을 수 없습니다. 진단 보고서가 임시 디렉터리에 기록되었습니다.",
@@ -231,52 +178,36 @@ constexpr std::array<no_terminal_notification_text, 33> no_terminal_texts{{
     no_terminal_notification_text{
         u"Kein Terminal verfügbar",
         u"Keine Standardterminal-App gefunden. Ein Diagnosebericht wurde in das temporäre Verzeichnis geschrieben.",
-        u"Keine Standardterminal-App gefunden. Installieren Sie Windows Terminal, um die Standardterminalunterstützung "
-        u"wiederherzustellen."},
+        u"Keine Standardterminal-App gefunden. Installieren Sie Windows Terminal, um die Standardterminalunterstützung wiederherzustellen."},
     no_terminal_notification_text{u"Aucun terminal disponible",
-                                  u"Aucune application de terminal par défaut n’a été trouvée. Un rapport de "
-                                  u"diagnostic a été écrit dans le répertoire temporaire.",
-                                  u"Aucune application de terminal par défaut n’a été trouvée. Installez Windows "
-                                  u"Terminal pour restaurer la prise en charge du terminal par défaut."},
+                                  u"Aucune application de terminal par défaut n’a été trouvée. Un rapport de diagnostic a été écrit dans le répertoire temporaire.",
+                                  u"Aucune application de terminal par défaut n’a été trouvée. Installez Windows Terminal pour restaurer la prise en charge du terminal par défaut."},
     no_terminal_notification_text{u"No hay ningún terminal disponible",
-                                  u"No se encontró la aplicación de terminal predeterminada. Se escribió un informe de "
-                                  u"diagnóstico en el directorio temporal.",
-                                  u"No se encontró la aplicación de terminal predeterminada. Instale Windows Terminal "
-                                  u"para restaurar la compatibilidad con el terminal predeterminado."},
+                                  u"No se encontró la aplicación de terminal predeterminada. Se escribió un informe de diagnóstico en el directorio temporal.",
+                                  u"No se encontró la aplicación de terminal predeterminada. Instale Windows Terminal para restaurar la compatibilidad con el terminal predeterminado."},
     no_terminal_notification_text{u"Nessun terminale disponibile",
-                                  u"Non è stata trovata l'applicazione terminale predefinita. Un report di diagnostica "
-                                  u"è stato scritto nella directory temporanea.",
-                                  u"Non è stata trovata l'applicazione terminale predefinita. Installa Windows "
-                                  u"Terminal per ripristinare il supporto del terminale predefinito."},
+                                  u"Non è stata trovata l'applicazione terminale predefinita. Un report di diagnostica è stato scritto nella directory temporanea.",
+                                  u"Non è stata trovata l'applicazione terminale predefinita. Installa Windows Terminal per ripristinare il supporto del terminale predefinito."},
     no_terminal_notification_text{u"Nenhum terminal disponível",
-                                  u"Não foi encontrada nenhuma aplicação de terminal predefinida. Foi escrito um "
-                                  u"relatório de diagnóstico na pasta temporária.",
-                                  u"Não foi encontrada nenhuma aplicação de terminal predefinida. Instale o Windows "
-                                  u"Terminal para restaurar o suporte ao terminal predefinido."},
+                                  u"Não foi encontrada nenhuma aplicação de terminal predefinida. Foi escrito um relatório de diagnóstico na pasta temporária.",
+                                  u"Não foi encontrada nenhuma aplicação de terminal predefinida. Instale o Windows Terminal para restaurar o suporte ao terminal predefinido."},
     no_terminal_notification_text{u"Nenhum terminal disponível",
-                                  u"Nenhum aplicativo de terminal padrão foi encontrado. Um relatório de diagnóstico "
-                                  u"foi gravado no diretório temporário.",
-                                  u"Nenhum aplicativo de terminal padrão foi encontrado. Instale o Windows Terminal "
-                                  u"para restaurar o suporte ao terminal padrão."},
+                                  u"Nenhum aplicativo de terminal padrão foi encontrado. Um relatório de diagnóstico foi gravado no diretório temporário.",
+                                  u"Nenhum aplicativo de terminal padrão foi encontrado. Instale o Windows Terminal para restaurar o suporte ao terminal padrão."},
     no_terminal_notification_text{
         u"Терминал недоступен",
         u"Приложение терминала по умолчанию не найдено. Диагностический отчёт записан во временный каталог.",
-        u"Приложение терминала по умолчанию не найдено. Установите Windows Terminal, чтобы восстановить поддержку "
-        u"терминала по умолчанию."},
+        u"Приложение терминала по умолчанию не найдено. Установите Windows Terminal, чтобы восстановить поддержку терминала по умолчанию."},
     no_terminal_notification_text{
         u"Brak dostępnego terminala",
         u"Nie znaleziono domyślnej aplikacji terminala. Raport diagnostyczny został zapisany w katalogu tymczasowym.",
-        u"Nie znaleziono domyślnej aplikacji terminala. Zainstaluj Windows Terminal, aby przywrócić obsługę terminala "
-        u"domyślnego."},
+        u"Nie znaleziono domyślnej aplikacji terminala. Zainstaluj Windows Terminal, aby przywrócić obsługę terminala domyślnego."},
     no_terminal_notification_text{u"Terminal kullanılamıyor",
                                   u"Varsayılan terminal uygulaması bulunamadı. Tanılama raporu geçici dizine yazıldı.",
-                                  u"Varsayılan terminal uygulaması bulunamadı. Varsayılan terminal desteğini geri "
-                                  u"yüklemek için Windows Terminal'i yükleyin."},
+                                  u"Varsayılan terminal uygulaması bulunamadı. Varsayılan terminal desteğini geri yüklemek için Windows Terminal'i yükleyin."},
     no_terminal_notification_text{u"Geen terminal beschikbaar",
-                                  u"Er is geen standaardterminaltoepassing gevonden. Er is een diagnostisch rapport "
-                                  u"naar de tijdelijke map geschreven.",
-                                  u"Er is geen standaardterminaltoepassing gevonden. Installeer Windows Terminal om "
-                                  u"ondersteuning voor de standaardterminal te herstellen."},
+                                  u"Er is geen standaardterminaltoepassing gevonden. Er is een diagnostisch rapport naar de tijdelijke map geschreven.",
+                                  u"Er is geen standaardterminaltoepassing gevonden. Installeer Windows Terminal om ondersteuning voor de standaardterminal te herstellen."},
     no_terminal_notification_text{
         u"कोई टर्मिनल उपलब्ध नहीं", u"कोई डिफ़ॉल्ट टर्मिनल एप्लिकेशन नहीं मिला। निदान रिपोर्ट अस्थायी निर्देशिका में लिखी गई है।",
         u"कोई डिफ़ॉल्ट टर्मिनल एप्लिकेशन नहीं मिला। डिफ़ॉल्ट टर्मिनल समर्थन पुनर्स्थापित करने के लिए Windows Terminal इंस्टॉल करें।"},
@@ -294,17 +225,14 @@ constexpr std::array<no_terminal_notification_text, 33> no_terminal_texts{{
     no_terminal_notification_text{
         u"Tidak ada terminal yang tersedia",
         u"Aplikasi terminal default tidak ditemukan. Laporan diagnostik telah ditulis ke direktori sementara.",
-        u"Aplikasi terminal default tidak ditemukan. Instal Windows Terminal untuk memulihkan dukungan terminal "
-        u"default."},
+        u"Aplikasi terminal default tidak ditemukan. Instal Windows Terminal untuk memulihkan dukungan terminal default."},
     no_terminal_notification_text{
         u"Không có terminal khả dụng",
         u"Không tìm thấy ứng dụng terminal mặc định. Báo cáo chẩn đoán đã được ghi vào thư mục tạm.",
-        u"Không tìm thấy ứng dụng terminal mặc định. Hãy cài đặt Windows Terminal để khôi phục hỗ trợ terminal mặc "
-        u"định."},
+        u"Không tìm thấy ứng dụng terminal mặc định. Hãy cài đặt Windows Terminal để khôi phục hỗ trợ terminal mặc định."},
     no_terminal_notification_text{u"कोणतेही टर्मिनल उपलब्ध नाही",
                                   u"कोणतेही डिफॉल्ट टर्मिनल अनुप्रयोग आढळले नाही. निदान अहवाल तात्पुरत्या डिरेक्टरीमध्ये लिहिला आहे.",
-                                  u"कोणतेही डिफॉल्ट टर्मिनल अनुप्रयोग आढळले नाही. डिफॉल्ट टर्मिनल समर्थन पुनर्स्थापित करण्यासाठी "
-                                  u"Windows Terminal स्थापित करा."},
+                                  u"कोणतेही डिफॉल्ट टर्मिनल अनुप्रयोग आढळले नाही. डिफॉल्ट टर्मिनल समर्थन पुनर्स्थापित करण्यासाठी Windows Terminal स्थापित करा."},
     no_terminal_notification_text{
         u"టెర్మినల్ అందుబాటులో లేదు", u"డిఫాల్ట్ టెర్మినల్ అప్లికేషన్ కనుగొనబడలేదు. డయాగ్నస్టిక్ నివేదిక తాత్కాలిక డైరెక్టరీలో వ్రాయబడింది.",
         u"డిఫాల్ట్ టెర్మినల్ అప్లికేషన్ కనుగొనబడలేదు. డిఫాల్ట్ టెర్మినల్ మద్దతును పునరుద్ధరించడానికి Windows Terminalని ఇన్స్టాల్ చేయండి."},
@@ -317,26 +245,21 @@ constexpr std::array<no_terminal_notification_text, 33> no_terminal_texts{{
     no_terminal_notification_text{
         u"ਕੋਈ ਟਰਮੀਨਲ ਉਪਲਬਧ ਨਹੀਂ", u"ਕੋਈ ਡਿਫਾਲਟ ਟਰਮੀਨਲ ਐਪਲੀਕੇਸ਼ਨ ਨਹੀਂ ਮਿਲੀ। ਨਿਦਾਨ ਰਿਪੋਰਟ ਅਸਥਾਈ ਡਾਇਰੈਕਟਰੀ ਵਿੱਚ ਲਿਖੀ ਗਈ ਹੈ।",
         u"ਕੋਈ ਡਿਫਾਲਟ ਟਰਮੀਨਲ ਐਪਲੀਕੇਸ਼ਨ ਨਹੀਂ ਮਿਲੀ। ਡਿਫਾਲਟ ਟਰਮੀਨਲ ਸਹਾਇਤਾ ਬਹਾਲ ਕਰਨ ਲਈ Windows Terminal ਇੰਸਟਾਲ ਕਰੋ।"},
-    no_terminal_notification_text{u"هیچ ترمینالی در دسترس نیست",
-                                  u"برنامه ترمینال پیش‌فرض پیدا نشد. گزارش تشخیصی در پوشه موقت "
-                                  u"نوشته "
-                                  u"شد.",
-                                  u"برنامه ترمینال پیش‌فرض پیدا نشد. برای بازگردانی پشتیبانی ترمینال "
-                                  u"پیش‌فرض، "
-                                  u"Windows Terminal را نصب کنید."},
+    no_terminal_notification_text{
+        u"هیچ ترمینالی در دسترس نیست",
+        u"برنامه ترمینال پیش‌فرض پیدا نشد. گزارش تشخیصی در پوشه موقت نوشته شد.",
+        u"برنامه ترمینال پیش‌فرض پیدا نشد. برای بازگردانی پشتیبانی ترمینال پیش‌فرض، Windows Terminal را نصب کنید."},
     no_terminal_notification_text{
         u"هیڅ ټرمینل شتون نلري", u"د ډیفالټ ټرمینل اپلیکیشن ونه موندل شو. تشخیصي راپور په موقتي فایلډر کې لیکل شوی.",
         u"د ډیفالټ ټرمینل اپلیکیشن ونه موندل شو. د ډیفالټ ټرمینل ملاتړ بیرته راګرځولو لپاره Windows Terminal نصب کړئ."},
     no_terminal_notification_text{
         u"Babu Terminal da ake da shi",
         u"Ba a sami aikace-aikacen Terminal na asali ba. An rubuta rahoton bincike a cikin babban fayil na wucin gadi.",
-        u"Ba a sami aikace-aikacen Terminal na asali ba. Sanya Windows Terminal don dawo da tallafin Terminal na "
-        u"asali."},
+        u"Ba a sami aikace-aikacen Terminal na asali ba. Sanya Windows Terminal don dawo da tallafin Terminal na asali."},
     no_terminal_notification_text{
         u"Hakuna terminal inayopatikana",
         u"Programu ya terminal chaguo-msingi haikupatikana. Ripoti ya uchunguzi imeandikwa kwenye saraka ya muda.",
-        u"Programu ya terminal chaguo-msingi haikupatikana. Sakinisha Windows Terminal ili kurejesha usaidizi wa "
-        u"terminal chaguo-msingi."},
+        u"Programu ya terminal chaguo-msingi haikupatikana. Sakinisha Windows Terminal ili kurejesha usaidizi wa terminal chaguo-msingi."},
     no_terminal_notification_text{u"ไม่มีเทอร์มินัลที่ใช้ได้",
                                   u"ไม่พบแอปพลิเคชันเทอร์มินัลเริ่มต้น รายงานการวินิจฉัยถูกเขียนไปยังไดเรกทอรีชั่วคราว",
                                   u"ไม่พบแอปพลิเคชันเทอร์มินัลเริ่มต้น ติดตั้ง Windows Terminal เพื่อคืนค่าการรองรับเทอร์มินัลเริ่มต้น"},
@@ -345,10 +268,8 @@ constexpr std::array<no_terminal_notification_text, 33> no_terminal_texts{{
         u"Tiada aplikasi terminal lalai ditemui. Laporan diagnostik telah ditulis ke direktori sementara.",
         u"Tiada aplikasi terminal lalai ditemui. Pasang Windows Terminal untuk memulihkan sokongan terminal lalai."},
     no_terminal_notification_text{u"Walang available na terminal",
-                                  u"Walang nakitang default na terminal application. Isang diagnostic report ang "
-                                  u"naisulat sa pansamantalang direktoryo.",
-                                  u"Walang nakitang default na terminal application. I-install ang Windows Terminal "
-                                  u"upang maibalik ang suporta sa default na terminal."},
+                                  u"Walang nakitang default na terminal application. Isang diagnostic report ang naisulat sa pansamantalang direktoryo.",
+                                  u"Walang nakitang default na terminal application. I-install ang Windows Terminal upang maibalik ang suporta sa default na terminal."},
 }};
 
 constexpr std::array<launch_failure_notification_text, 33> launch_failure_texts{{
@@ -395,44 +316,32 @@ constexpr std::array<not_packaged_notification_text, 33> not_packaged_texts{{
     not_packaged_notification_text{u"CoreHost 未以套件形式安裝",
                                    u"將 CoreHost 設為預設主控台需要 CoreHost MSIX 套件。請安裝套件後再試一次。"},
     not_packaged_notification_text{u"CoreHost is not installed as a package",
-                                   u"Setting CoreHost as the default console requires the CoreHost MSIX package. "
-                                   u"Install the package and try again."},
+                                   u"Setting CoreHost as the default console requires the CoreHost MSIX package. Install the package and try again."},
     not_packaged_notification_text{u"CoreHost はパッケージとしてインストールされていません",
-                                   u"CoreHost を既定のコンソールに設定するには、CoreHost MSIX "
-                                   u"パッケージが必要です。パッケージをインストールして、もう一度お試しください。"},
+                                   u"CoreHost を既定のコンソールに設定するには、CoreHost MSIX パッケージが必要です。パッケージをインストールして、もう一度お試しください。"},
     not_packaged_notification_text{u"CoreHost이(가) 패키지로 설치되어 있지 않습니다",
-                                   u"CoreHost을(를) 기본 콘솔로 설정하려면 CoreHost MSIX 패키지가 필요합니다. 패키지를 "
-                                   u"설치한 후 다시 시도하세요."},
+                                   u"CoreHost을(를) 기본 콘솔로 설정하려면 CoreHost MSIX 패키지가 필요합니다. 패키지를 설치한 후 다시 시도하세요."},
     not_packaged_notification_text{u"CoreHost ist nicht als Paket installiert",
-                                   u"Um CoreHost als Standardkonsole festzulegen, ist das CoreHost-MSIX-Paket "
-                                   u"erforderlich. Installieren Sie das Paket und versuchen Sie es erneut."},
+                                   u"Um CoreHost als Standardkonsole festzulegen, ist das CoreHost-MSIX-Paket erforderlich. Installieren Sie das Paket und versuchen Sie es erneut."},
     not_packaged_notification_text{u"CoreHost n’est pas installé en tant que package",
-                                   u"Pour définir CoreHost comme console par défaut, le package MSIX CoreHost est "
-                                   u"requis. Installez le package et réessayez."},
+                                   u"Pour définir CoreHost comme console par défaut, le package MSIX CoreHost est requis. Installez le package et réessayez."},
     not_packaged_notification_text{u"CoreHost no está instalado como paquete",
-                                   u"Para establecer CoreHost como consola predeterminada se requiere el paquete MSIX "
-                                   u"de CoreHost. Instale el paquete e inténtelo de nuevo."},
+                                   u"Para establecer CoreHost como consola predeterminada se requiere el paquete MSIX de CoreHost. Instale el paquete e inténtelo de nuevo."},
     not_packaged_notification_text{u"CoreHost non è installato come pacchetto",
-                                   u"Per impostare CoreHost come console predefinita è necessario il pacchetto MSIX di "
-                                   u"CoreHost. Installa il pacchetto e riprova."},
+                                   u"Per impostare CoreHost come console predefinita è necessario il pacchetto MSIX di CoreHost. Installa il pacchetto e riprova."},
     not_packaged_notification_text{u"O CoreHost não está instalado como pacote",
-                                   u"Para definir o CoreHost como consola predefinida, é necessário o pacote MSIX do "
-                                   u"CoreHost. Instale o pacote e tente novamente."},
+                                   u"Para definir o CoreHost como consola predefinida, é necessário o pacote MSIX do CoreHost. Instale o pacote e tente novamente."},
     not_packaged_notification_text{u"O CoreHost não está instalado como pacote",
-                                   u"Para definir o CoreHost como console padrão, é necessário o pacote MSIX do "
-                                   u"CoreHost. Instale o pacote e tente novamente."},
+                                   u"Para definir o CoreHost como console padrão, é necessário o pacote MSIX do CoreHost. Instale o pacote e tente novamente."},
     not_packaged_notification_text{u"CoreHost не установлен как пакет",
-                                   u"Для назначения CoreHost консолью по умолчанию требуется пакет MSIX CoreHost. "
-                                   u"Установите пакет и повторите попытку."},
+                                   u"Для назначения CoreHost консолью по умолчанию требуется пакет MSIX CoreHost. Установите пакет и повторите попытку."},
     not_packaged_notification_text{u"CoreHost nie jest zainstalowany jako pakiet",
-                                   u"Aby ustawić CoreHost jako konsolę domyślną, wymagany jest pakiet MSIX CoreHost. "
-                                   u"Zainstaluj pakiet i spróbuj ponownie."},
+                                   u"Aby ustawić CoreHost jako konsolę domyślną, wymagany jest pakiet MSIX CoreHost. Zainstaluj pakiet i spróbuj ponownie."},
     not_packaged_notification_text{
         u"CoreHost paket olarak yüklü değil",
         u"CoreHost'u varsayılan konsol yapmak için CoreHost MSIX paketi gerekir. Paketi yükleyip yeniden deneyin."},
     not_packaged_notification_text{u"CoreHost is niet als pakket geïnstalleerd",
-                                   u"Om CoreHost als standaardconsole in te stellen, is het CoreHost MSIX-pakket "
-                                   u"vereist. Installeer het pakket en probeer het opnieuw."},
+                                   u"Om CoreHost als standaardconsole in te stellen, is het CoreHost MSIX-pakket vereist. Installeer het pakket en probeer het opnieuw."},
     not_packaged_notification_text{
         u"CoreHost पैकेज के रूप में इंस्टॉल नहीं है",
         u"CoreHost को डिफ़ॉल्ट कंसोल बनाने के लिए CoreHost MSIX पैकेज आवश्यक है। पैकेज इंस्टॉल करें और फिर से प्रयास करें।"},
@@ -446,8 +355,7 @@ constexpr std::array<not_packaged_notification_text, 33> not_packaged_texts{{
         u"CoreHost بطور پیکج انسٹال نہیں ہے",
         u"CoreHost کو ڈیفالٹ کنسول بنانے کے لیے CoreHost MSIX پیکج درکار ہے۔ پیکج انسٹال کریں اور دوبارہ کوشش کریں۔"},
     not_packaged_notification_text{u"CoreHost tidak diinstal sebagai paket",
-                                   u"Untuk menetapkan CoreHost sebagai konsol default, diperlukan paket CoreHost MSIX. "
-                                   u"Instal paket tersebut lalu coba lagi."},
+                                   u"Untuk menetapkan CoreHost sebagai konsol default, diperlukan paket CoreHost MSIX. Instal paket tersebut lalu coba lagi."},
     not_packaged_notification_text{
         u"CoreHost chưa được cài đặt dưới dạng gói",
         u"Để đặt CoreHost làm bảng điều khiển mặc định cần có gói CoreHost MSIX. Hãy cài đặt gói rồi thử lại."},
@@ -466,27 +374,22 @@ constexpr std::array<not_packaged_notification_text, 33> not_packaged_texts{{
     not_packaged_notification_text{
         u"CoreHost ਪੈਕੇਜ ਵਜੋਂ ਇੰਸਟਾਲ ਨਹੀਂ ਹੈ",
         u"CoreHost ਨੂੰ ਡਿਫਾਲਟ ਕੰਸੋਲ ਬਣਾਉਣ ਲਈ CoreHost MSIX ਪੈਕੇਜ ਦੀ ਲੋੜ ਹੈ। ਪੈਕੇਜ ਇੰਸਟਾਲ ਕਰੋ ਅਤੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।"},
-    not_packaged_notification_text{u"CoreHost به‌صورت بسته نصب نشده است",
-                                   u"برای تنظیم CoreHost به‌عنوان کنسول پیش‌فرض، بسته MSIX CoreHost لازم است. "
-                                   u"بسته "
-                                   u"را نصب کنید و دوباره تلاش کنید."},
+    not_packaged_notification_text{
+        u"CoreHost به‌صورت بسته نصب نشده است",
+        u"برای تنظیم CoreHost به‌عنوان کنسول پیش‌فرض، بسته MSIX CoreHost لازم است. بسته را نصب کنید و دوباره تلاش کنید."},
     not_packaged_notification_text{u"CoreHost د بستې په توګه نصب نه دی",
-                                   u"CoreHost د ډیفالټ کنسول په توګه تنظیمولو لپاره CoreHost MSIX بسته ته اړتیا ده. "
-                                   u"بسته نصب کړئ او بیا هڅه وکړئ."},
+                                   u"CoreHost د ډیفالټ کنسول په توګه تنظیمولو لپاره CoreHost MSIX بسته ته اړتیا ده. بسته نصب کړئ او بیا هڅه وکړئ."},
     not_packaged_notification_text{u"Ba a sanya CoreHost a matsayin kunshi ba",
-                                   u"Saita CoreHost a matsayin console na asali yana buƙatar kunshin CoreHost MSIX. "
-                                   u"Sanya kunshin sannan a sake gwadawa."},
+                                   u"Saita CoreHost a matsayin console na asali yana buƙatar kunshin CoreHost MSIX. Sanya kunshin sannan a sake gwadawa."},
     not_packaged_notification_text{u"CoreHost haijasakinishwa kama kifurushi",
-                                   u"Kuweka CoreHost kama konsoli chaguo-msingi kunahitaji kifurushi cha CoreHost "
-                                   u"MSIX. Sakinisha kifurushi na ujaribu tena."},
+                                   u"Kuweka CoreHost kama konsoli chaguo-msingi kunahitaji kifurushi cha CoreHost MSIX. Sakinisha kifurushi na ujaribu tena."},
     not_packaged_notification_text{u"CoreHost ไม่ได้ติดตั้งเป็นแพ็กเกจ",
                                    u"การตั้ง CoreHost เป็นคอนโซลเริ่มต้นต้องใช้แพ็กเกจ CoreHost MSIX ติดตั้งแพ็กเกจแล้วลองอีกครั้ง"},
     not_packaged_notification_text{
         u"CoreHost tidak dipasang sebagai pakej",
         u"Untuk menetapkan CoreHost sebagai konsol lalai, pakej CoreHost MSIX diperlukan. Pasang pakej dan cuba lagi."},
     not_packaged_notification_text{u"Hindi naka-install ang CoreHost bilang package",
-                                   u"Upang itakda ang CoreHost bilang default na console, kailangan ang CoreHost MSIX "
-                                   u"package. I-install ang package at subukang muli."},
+                                   u"Upang itakda ang CoreHost bilang default na console, kailangan ang CoreHost MSIX package. I-install ang package at subukang muli."},
 }};
 
 constexpr std::array<win32::u16cstring_view, 33> open_report_texts{{
@@ -645,3 +548,5 @@ win32::u16cstring_view localized_install_terminal() noexcept
 }
 
 } // namespace notification
+
+// clang-format on

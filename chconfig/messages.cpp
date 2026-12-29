@@ -1,3 +1,4 @@
+// clang-format off
 #include "messages.hpp"
 
 #include "utility/abi_string.hpp"
@@ -1233,3 +1234,5 @@ void write_help()
 }
 
 } // namespace chconfig::messages
+
+// clang-format on
