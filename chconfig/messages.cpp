@@ -1219,6 +1219,7 @@ void write_message_set(std::u16string_view message, std::u16string_view note)
     write_message(message);
     write_message(u"\n");
     write_message(note);
+    write_message(u"\n");
 }
 
 void write_welcome()
