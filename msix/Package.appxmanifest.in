@@ -3,10 +3,13 @@
 <!--
   CoreHost MSIX manifest template.
 
-  Identity values are generated from CMake:
-  COREHOST_MSIX_IDENTITY_NAME, COREHOST_MSIX_PUBLISHER, and
-  COREHOST_MSIX_IDENTITY_VERSION. Keep Publisher in sync with the signing
-  certificate. makeappx only creates the unsigned .msix payload.
+  Package identity values are fixed and are not configured by CMake. Only the
+  package version and target architecture are substituted from CMake.
+  Publisher must match the signing certificate subject. The expected derived
+  package family name is 28C03A8D.CoreHost_h7gr8rnkkbnfc and the expected
+  package SID is
+  S-1-15-2-1069338847-344399435-3819581188-983324978-183368963-761094707-506558786.
+  makeappx only creates the unsigned .msix payload.
 
   The com.microsoft.windows.console.host and com.microsoft.windows.terminal.host
   app extensions below are what makes CoreHost show up in the "Default terminal
@@ -35,14 +38,14 @@
   IgnorableNamespaces="uap uap3 desktop desktop4 desktop5 com rescap">
 
   <Identity
-    Name="@IDENTITY_NAME@"
-    Publisher="@PUBLISHER@"
+    Name="28C03A8D.CoreHost"
+    Publisher="CN=1D7DB8CD-6540-4566-8DF2-56233EA5BE22"
     Version="@IDENTITY_VERSION@"
-    ProcessorArchitecture="@PROCESSOR_ARCHITECTURE@" />
+    ProcessorArchitecture="@TARGET_ARCHITECTURE@" />
 
   <Properties>
     <DisplayName>CoreHost</DisplayName>
-    <PublisherDisplayName>CoreHost</PublisherDisplayName>
+    <PublisherDisplayName>萧叶轩</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -108,6 +111,7 @@
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="corehostw.exe" />
             <desktop:ExecutionAlias Alias="corehost.exe" />
+            <desktop:ExecutionAlias Alias="ch.exe" />
             <!-- Win+X will look for wt.exe to determine whether the terminal is installed. -->
             <desktop:ExecutionAlias Alias="wt.exe" />
           </uap3:AppExecutionAlias>

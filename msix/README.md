@@ -27,24 +27,41 @@ Override it when necessary:
 cmake -S . -B build -DMAKEAPPX_EXECUTABLE="C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
 ```
 
+Create a multi-architecture bundle from the two packages in a Visual Studio
+developer PowerShell:
+
+```powershell
+.\tools\make-msix-bundle.ps1 `
+  -Arm64 CoreHost_arm64.msix `
+  -X64 CoreHost_x64.msix `
+  -Version 1.2.3.0 `
+  -OutputPath CoreHost.msixbundle
+```
+
+The script uses the `makeappx.exe` from that developer environment. `-Version`
+is the CMake-provided package version (`COREHOST_VERSION`, normalized to four
+parts) and is passed directly to the bundle.
+
 ## Identity and signing
 
-Identity values come from the root CMake configuration:
+Package identity values are fixed in `Package.appxmanifest.in`:
 
-- `COREHOST_MSIX_IDENTITY_NAME` defaults to `CoreHost.CoreHost`.
-- `COREHOST_MSIX_PUBLISHER` defaults to `CN=CoreHost` and must match the
-  signing certificate subject exactly.
+- `Identity/Name`: `28C03A8D.CoreHost`
+- `Identity/Publisher`: `CN=1D7DB8CD-6540-4566-8DF2-56233EA5BE22`
+- `Properties/PublisherDisplayName`: `萧叶轩`
+- Derived package family name: `28C03A8D.CoreHost_h7gr8rnkkbnfc`
+- Derived package SID:
+  `S-1-15-2-1069338847-344399435-3819581188-983324978-183368963-761094707-506558786`
+
+The following values remain CMake-derived:
+
 - `COREHOST_MSIX_IDENTITY_VERSION` follows `COREHOST_VERSION`, normalized to
   four numeric parts, for example `1.2.3.0`.
 - `ProcessorArchitecture` follows the build target (`x64` or `arm64`).
 
-Override the name or publisher at configure time:
-
-```powershell
-cmake -S . -B build `
-  -DCOREHOST_MSIX_IDENTITY_NAME="CoreHost.CoreHost" `
-  -DCOREHOST_MSIX_PUBLISHER="CN=CoreHost"
-```
+`Publisher` must match the signing certificate subject exactly.
+The package family name and package SID are derived by Windows from the fixed
+identity values; they are not manifest fields.
 
 `makeappx` creates an unsigned package. Sign it before installing:
 
@@ -96,12 +113,14 @@ externally supplied DLL is needed.
 ## CI and releases
 
 The Release build in the normal CI workflow uploads the x64 MSIX as a workflow
-artifact. The release workflow builds both architectures and attaches:
+artifact. The release workflow builds both architectures, creates a multi-architecture
+bundle with `tools/make-msix-bundle.ps1`, and attaches:
 
 ```text
 CoreHost_x64.msix
 CoreHost_arm64.msix
+CoreHost.msixbundle
 ```
 
-Both files are unsigned; sign them with a certificate matching the configured
-`Publisher` before distribution.
+Both MSIX files and the bundle are unsigned; sign them with a certificate matching
+the configured `Publisher` before distribution.

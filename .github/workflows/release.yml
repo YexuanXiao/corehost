@@ -56,6 +56,18 @@ jobs:
           Copy-Item "build-release-arm64/Release/msix/CoreHost.msix" "CoreHost_arm64.msix" -Force
           Copy-Item "build-release-arm64/Release/corehostw.pdb" "corehostw_arm64.pdb" -Force
 
+      - name: Create MSIX bundle
+        shell: pwsh
+        run: |
+          & "C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
+          $version = "${{ github.event.release.tag_name }}".TrimStart('v')
+          & ./tools/make-msix-bundle.ps1 `
+            -Arm64 CoreHost_arm64.msix `
+            -X64 CoreHost_x64.msix `
+            -Version $version `
+            -OutputPath CoreHost.msixbundle
+
       - name: Upload to Release
         shell: pwsh
         run: |
@@ -64,7 +76,7 @@ jobs:
             "Content-Type" = "application/octet-stream"
           }
 
-          foreach ($assetName in @("CoreHost_x64.msix", "corehostw_x64.pdb", "CoreHost_arm64.msix", "corehostw_arm64.pdb")) {
+          foreach ($assetName in @("CoreHost_x64.msix", "corehostw_x64.pdb", "CoreHost_arm64.msix", "corehostw_arm64.pdb", "CoreHost.msixbundle")) {
             $url = "https://uploads.github.com/repos/${{ github.repository }}/releases/${{ github.event.release.id }}/assets?name=${assetName}"
             Invoke-RestMethod -Uri $url -Method POST -Headers $headers -InFile $assetName
           }
