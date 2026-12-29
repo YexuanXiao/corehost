@@ -4,11 +4,15 @@ This directory contains all MSIX-specific sources and payload files:
 
 - `Package.appxmanifest.in` — package identity template, app execution alias, default terminal (defterm) app extensions and handoff COM registrations, COM surrogate, and Windows 11 Explorer context menu.
 - `ShellExtension/` — C++/WinRT `IExplorerCommand` implementation.
-- `Assets/` — placeholder package logos.
-- `CMakeLists.txt` — builds `CoreHostShellExt.dll`.
-- `Package.cmake` — stages the payload and invokes `makeappx.exe`.
+- `Assets/` — package logos generated from `corehost/corehost.svg` with winappcli.
+- `CMakeLists.txt` — builds `CoreHostShellExt.dll` and the `msix` package target.
+- `Package.cmake` — stages the payload, generates `resources.pri` with `makepri.exe`, and invokes `makeappx.exe`.
+- `priconfig.xml` — `makepri` configuration for package image qualifiers.
 
 ## Build
+
+Build from a Visual Studio developer PowerShell; `makeappx.exe` and
+`makepri.exe` are taken from that environment:
 
 ```powershell
 cmake --build build --target msix
@@ -18,13 +22,6 @@ The package is written to:
 
 ```text
 build\Release\msix\CoreHost.msix
-```
-
-`makeappx.exe` is found automatically from the installed Windows 10/11 SDK.
-Override it when necessary:
-
-```powershell
-cmake -S . -B build -DMAKEAPPX_EXECUTABLE="C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe"
 ```
 
 Create a multi-architecture bundle from the two packages in a Visual Studio
@@ -41,6 +38,39 @@ developer PowerShell:
 The script uses the `makeappx.exe` from that developer environment. `-Version`
 is the CMake-provided package version (`COREHOST_VERSION`, normalized to four
 parts) and is passed directly to the bundle.
+
+## Assets
+
+See [docs/0023-msix-visual-assets.md](../docs/0023-msix-visual-assets.md) for
+why the qualified PNG set and `resources.pri` are required, and how to
+regenerate them from `corehost/corehost.svg`.
+
+`msix/Assets` contains these 14 PNG files, generated from
+`corehost/corehost.svg` with winappcli:
+
+```text
+Square44x44Logo.png
+Square44x44Logo.targetsize-16_altform-unplated.png
+Square44x44Logo.targetsize-24_altform-unplated.png
+Square44x44Logo.targetsize-32_altform-unplated.png
+Square44x44Logo.targetsize-48_altform-unplated.png
+Square44x44Logo.targetsize-256_altform-unplated.png
+Square44x44Logo.targetsize-16_altform-lightunplated.png
+Square44x44Logo.targetsize-24_altform-lightunplated.png
+Square44x44Logo.targetsize-32_altform-lightunplated.png
+Square44x44Logo.targetsize-48_altform-lightunplated.png
+Square44x44Logo.targetsize-256_altform-lightunplated.png
+Square150x150Logo.png
+Wide310x150Logo.png
+StoreLogo.png
+```
+
+`Square44x44Logo.png` must remain present. Replacing it with only a
+scale-qualified variant makes the Settings app show no icon for the
+application. The current asset set contains no scale-qualified base logo
+files; the unqualified files provide the default images.
+
+`resources.pri` is generated during packaging with `makepri.exe` and `priconfig.xml`.
 
 ## Identity and signing
 

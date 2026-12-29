@@ -38,8 +38,6 @@ set(COREHOST_MSIX_PACKAGE_PATH "${CMAKE_BINARY_DIR}/$<CONFIG>/msix/CoreHost.msix
     "Output path for the packaged CoreHost MSIX")
 set(COREHOST_MSIX_STAGE "${CMAKE_BINARY_DIR}/$<CONFIG>/msix/stage")
 
-find_program(MAKEAPPX_EXECUTABLE NAMES makeappx.exe makeappx REQUIRED)
-
 add_custom_target(msix
     COMMAND "${CMAKE_COMMAND}"
             "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
@@ -52,8 +50,7 @@ add_custom_target(msix
             "-DCOREHOST_CLSID_SHELL_COMMAND=${COREHOST_CLSID_SHELL_COMMAND}"
             "-DCOREHOSTW_EXE=$<TARGET_FILE:corehostw>"
             "-DSHELL_EXT_DLL=$<TARGET_FILE:shell_ext>"
-            "-DOPENCONSOLE_PROXY_DLL=$<TARGET_FILE:conhost_proxy>"
-            "-DMAKEAPPX_EXECUTABLE=${MAKEAPPX_EXECUTABLE}"
+            "-DPROXY_DLL=$<TARGET_FILE:conhost_proxy>"
             -P "${CMAKE_SOURCE_DIR}/msix/Package.cmake"
     DEPENDS corehostw shell_ext conhost_proxy
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
