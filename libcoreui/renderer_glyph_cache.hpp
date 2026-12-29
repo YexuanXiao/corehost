@@ -145,16 +145,18 @@ class renderer_glyph_cache
 
     [[nodiscard]] bool find_transient_runs(std::u16string_view text, uitext::font_style style,
                                            std::vector<uitext::atlas_region> &out,
-                                           std::span<const uitext::text_color_span> colors = {})
+                                           std::span<const uitext::text_color_span> colors = {},
+                                           std::span<const uitext::text_cell_span> cells = {})
     {
-        return atlas_.find_or_add_transient_runs(text, style, out, colors);
+        return atlas_.find_or_add_transient_runs(text, style, out, colors, cells);
     }
 
     [[nodiscard]] bool find_row_runs(std::u16string_view text, uitext::font_style style,
                                      std::vector<uitext::atlas_region> &out,
-                                     std::span<const uitext::text_color_span> colors = {})
+                                     std::span<const uitext::text_color_span> colors = {},
+                                     std::span<const uitext::text_cell_span> cells = {}, bool *contains_color = nullptr)
     {
-        return atlas_.find_or_add_row_runs(text, style, out, colors);
+        return atlas_.find_or_add_row_runs(text, style, out, colors, cells, contains_color);
     }
 
     void release_row_runs(std::span<const uitext::atlas_region> regions) noexcept
@@ -169,9 +171,10 @@ class renderer_glyph_cache
     }
 
     [[nodiscard]] std::span<const uitext::color_atlas_region> find_color(
-        std::u16string_view text, std::span<const uitext::text_color_span> colors, std::uint32_t foreground)
+        std::u16string_view text, std::span<const uitext::text_color_span> colors, std::uint32_t foreground,
+        std::span<const uitext::text_cell_span> cells = {})
     {
-        return color_atlas_.find_or_add(text, colors, foreground);
+        return color_atlas_.find_or_add(text, colors, foreground, cells);
     }
 
     void mark_image_drawn(std::uint32_t image_id)

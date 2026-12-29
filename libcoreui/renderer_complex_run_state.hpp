@@ -3,12 +3,13 @@
 #include "libconfig/config.hpp"
 #include "libinterop/text_geometry.hpp"
 #include "libinterop/render_geometry.hpp"
-#include "renderer_glyph_cache.hpp"
 #include "renderer_row_cache.hpp"
 #include "renderer_text_style.hpp"
+#include "text_cell_span.hpp"
 
 #include <cassert>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,22 +29,24 @@ class renderer_complex_run_state
         interop::column_count end{};
         interop::text_offset text_offset{};
         interop::text_length text_length{};
-        interop::element_count color_span_begin{};
-        interop::element_count color_span_count{};
-        interop::element_count color_region_begin{};
-        interop::element_count color_region_count{};
+        // Per-run color/cell spans are bounded by the row's column count,
+        // which is itself interop::column_count (uint16).
+        std::uint16_t color_span_begin{};
+        std::uint16_t color_span_count{};
+        std::uint16_t cell_span_begin{};
+        std::uint16_t cell_span_count{};
         config::console_color foreground{};
         interop::render alpha{1.0f};
         uitext::font_style style{uitext::font_style::regular};
         bool blink_off{};
-        bool color{};
     };
 
+    static_assert(sizeof(run) <= 40);
+
     void build(const config::corehost_config &config, const config::color_scheme &scheme,
-               const renderer_row_cache &rows, renderer_glyph_cache &glyphs, interop::row_count y,
-               interop::column_count columns, interop::column_count composition_x,
-               interop::column_count composition_columns, interop::row_count composition_y, bool text_blink_on,
-               bool reverse);
+               const renderer_row_cache &rows, interop::row_count y, interop::column_count columns,
+               interop::column_count composition_x, interop::column_count composition_columns,
+               interop::row_count composition_y, bool text_blink_on, bool reverse);
 
     [[nodiscard]] std::span<const run> runs() const noexcept
     {
@@ -61,10 +64,10 @@ class renderer_complex_run_state
                                                                               value.color_span_count);
     }
 
-    [[nodiscard]] std::span<const uitext::color_atlas_region> color_regions_of(const run &value) const noexcept
+    [[nodiscard]] std::span<const uitext::text_cell_span> cells_of(const run &value) const noexcept
     {
-        return std::span<const uitext::color_atlas_region>{color_regions_}.subspan(value.color_region_begin,
-                                                                                   value.color_region_count);
+        return std::span<const uitext::text_cell_span>{cell_spans_}.subspan(value.cell_span_begin,
+                                                                            value.cell_span_count);
     }
 
   private:
@@ -86,17 +89,15 @@ class renderer_complex_run_state
     void append_color_spans(const config::corehost_config &config, const config::color_scheme &scheme,
                             const renderer_row_cache &rows, interop::row_count y, interop::column_count start,
                             interop::column_count end, bool reverse);
-    void find_color(const config::corehost_config &config, renderer_glyph_cache &glyphs, run &value,
-                    std::u16string_view text);
     void append_run(const config::corehost_config &config, const config::color_scheme &scheme,
-                    const renderer_row_cache &rows, renderer_glyph_cache &glyphs, interop::row_count y,
-                    interop::column_count start, interop::column_count end, config::console_color foreground,
-                    interop::render alpha, uitext::font_style style, bool blink_off, bool reverse);
+                    const renderer_row_cache &rows, interop::row_count y, interop::column_count start,
+                    interop::column_count end, config::console_color foreground, interop::render alpha,
+                    uitext::font_style style, bool blink_off, bool reverse);
 
     std::vector<run> runs_;
     std::u16string text_;
     std::vector<uitext::text_color_span> color_spans_;
-    std::vector<uitext::color_atlas_region> color_regions_;
+    std::vector<uitext::text_cell_span> cell_spans_;
 };
 
 inline bool renderer_complex_run_state::is_composition_column(interop::column_count x, interop::row_count y,
@@ -113,7 +114,7 @@ inline void renderer_complex_run_state::reset_arena() noexcept
     runs_.clear();
     text_.clear();
     color_spans_.clear();
-    color_regions_.clear();
+    cell_spans_.clear();
 }
 
 inline interop::column_count renderer_complex_run_state::scan_run_end(
@@ -169,6 +170,24 @@ inline bool renderer_complex_run_state::append_run_text(
             uniform_foreground = false;
         }
         const auto value_text = rows.text_of(index, y);
+        const auto local_text_offset = static_cast<std::uint32_t>(text_.size() - text_offset);
+        assert(value_text.size() <= std::numeric_limits<std::uint8_t>::max());
+        const auto column_width = value.width() == screen::cell_width::wide ? std::uint8_t{2} : std::uint8_t{1};
+        auto flags = static_cast<std::uint8_t>(column_width & uitext::text_cell_span::width_mask);
+        if (is_complex_cell(value))
+        {
+            flags |= uitext::text_cell_span::complex_bit;
+        }
+        if (!value.has_cluster() && is_white_space(value.primary()))
+        {
+            flags |= uitext::text_cell_span::whitespace_bit;
+        }
+        cell_spans_.push_back(uitext::text_cell_span{
+            .text_offset = local_text_offset,
+            .column = static_cast<interop::column_count>(index - start),
+            .text_length = static_cast<std::uint8_t>(value_text.size()),
+            .flags = flags,
+        });
         text_.append(value_text.data(), value_text.size());
     }
     text_length = static_cast<interop::text_length>(text_.size() - text_offset);
@@ -198,32 +217,18 @@ inline void renderer_complex_run_state::append_color_spans(const config::corehos
     }
 }
 
-inline void renderer_complex_run_state::find_color(const config::corehost_config &config, renderer_glyph_cache &glyphs,
-                                                   run &value, std::u16string_view text)
-{
-    if (!config.font.color_emoji)
-    {
-        return;
-    }
-    const auto regions = glyphs.find_color(text, spans_of(value), packed_color(value.foreground));
-    if (regions.empty())
-    {
-        return;
-    }
-    value.color = true;
-    value.color_region_begin = static_cast<interop::element_count>(color_regions_.size());
-    value.color_region_count = static_cast<interop::element_count>(regions.size());
-    color_regions_.append_range(regions);
-}
-
 inline void renderer_complex_run_state::append_run(const config::corehost_config &config,
                                                    const config::color_scheme &scheme, const renderer_row_cache &rows,
-                                                   renderer_glyph_cache &glyphs, interop::row_count y,
-                                                   interop::column_count start, interop::column_count end,
-                                                   config::console_color foreground, interop::render alpha,
-                                                   uitext::font_style style, bool blink_off, bool reverse)
+                                                   interop::row_count y, interop::column_count start,
+                                                   interop::column_count end, config::console_color foreground,
+                                                   interop::render alpha, uitext::font_style style, bool blink_off,
+                                                   bool reverse)
 {
-    const auto span_begin = static_cast<interop::element_count>(color_spans_.size());
+    const auto max_spans = static_cast<std::size_t>(std::numeric_limits<std::uint16_t>::max());
+    assert(color_spans_.size() <= max_spans);
+    assert(cell_spans_.size() <= max_spans);
+    const auto span_begin = static_cast<std::uint16_t>(color_spans_.size());
+    const auto cell_begin = static_cast<std::uint16_t>(cell_spans_.size());
     interop::text_offset text_offset{};
     interop::text_length text_length{};
     const auto uniform =
@@ -232,7 +237,10 @@ inline void renderer_complex_run_state::append_run(const config::corehost_config
     {
         append_color_spans(config, scheme, rows, y, start, end, reverse);
     }
-    const auto span_count = static_cast<interop::element_count>(color_spans_.size() - span_begin);
+    assert(color_spans_.size() <= max_spans);
+    assert(cell_spans_.size() <= max_spans);
+    const auto span_count = static_cast<std::uint16_t>(color_spans_.size() - span_begin);
+    const auto cell_count = static_cast<std::uint16_t>(cell_spans_.size() - cell_begin);
     run value;
     value.start = start;
     value.end = end;
@@ -240,18 +248,18 @@ inline void renderer_complex_run_state::append_run(const config::corehost_config
     value.text_length = text_length;
     value.color_span_begin = span_begin;
     value.color_span_count = span_count;
+    value.cell_span_begin = cell_begin;
+    value.cell_span_count = cell_count;
     value.foreground = foreground;
     value.alpha = alpha;
     value.style = style;
     value.blink_off = blink_off;
-    find_color(config, glyphs, value, std::u16string_view{text_.data() + text_offset, text_length});
     runs_.push_back(value);
 }
 
 inline void renderer_complex_run_state::build(const config::corehost_config &config, const config::color_scheme &scheme,
-                                              const renderer_row_cache &rows, renderer_glyph_cache &glyphs,
-                                              interop::row_count y, interop::column_count columns,
-                                              interop::column_count composition_x,
+                                              const renderer_row_cache &rows, interop::row_count y,
+                                              interop::column_count columns, interop::column_count composition_x,
                                               interop::column_count composition_columns,
                                               interop::row_count composition_y, bool text_blink_on, bool reverse)
 {
@@ -277,7 +285,7 @@ inline void renderer_complex_run_state::build(const config::corehost_config &con
         assert(x > start);
         if (needs_shaping)
         {
-            append_run(config, scheme, rows, glyphs, y, start, x, foreground, alpha, run_style, blink_off, reverse);
+            append_run(config, scheme, rows, y, start, x, foreground, alpha, run_style, blink_off, reverse);
         }
     }
 }

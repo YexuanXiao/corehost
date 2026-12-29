@@ -1,9 +1,11 @@
 #include "cell_atlas.hpp"
 #include "color_cell_atlas.hpp"
+#include "libcoreui/renderer_row_shaped_cache.hpp"
 #include "safe_glyph_cache.hpp"
 #include "text_engine.hpp"
 
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -261,11 +263,125 @@ int main()
             std::fprintf(stderr, "color glyph atlas returned stale layers\n");
             return EXIT_FAILURE;
         }
+        const std::vector<corehost::uitext::text_cell_span> emoji_cells{
+            corehost::uitext::text_cell_span{
+                .text_offset = 0,
+                .column = 0,
+                .text_length = 2,
+                .flags = static_cast<std::uint8_t>(2 | corehost::uitext::text_cell_span::complex_bit),
+            },
+        };
+        std::vector<corehost::uitext::glyph_bitmap> detected_color_glyphs;
+        if (!engine.rasterize(u"\U0001F600", detected_color_glyphs, corehost::uitext::font_style::regular, {},
+                              emoji_cells, true) ||
+            !detected_color_glyphs.empty())
+        {
+            std::fprintf(stderr, "monochrome-first color detection failed for emoji\n");
+            return EXIT_FAILURE;
+        }
+        corehost::window::renderer_glyph_cache glyph_cache{engine};
+        corehost::window::renderer_row_shaped_cache row_shaped;
+        row_shaped.begin_frame(glyph_cache, 1, false);
+        row_shaped.begin_row();
+        bool row_contains_color = false;
+        const auto first_row_regions = row_shaped.find_or_insert(
+            0, corehost::uitext::font_style::regular, u"\U0001F600", {}, emoji_cells, glyph_cache, row_contains_color);
+        bool repeated_row_contains_color = false;
+        const auto repeated_row_regions =
+            row_shaped.find_or_insert(0, corehost::uitext::font_style::regular, u"\U0001F600", {}, emoji_cells,
+                                      glyph_cache, repeated_row_contains_color);
+        row_shaped.finish_row(0, glyph_cache);
+        if (!row_contains_color || !repeated_row_contains_color || !first_row_regions.empty() ||
+            !repeated_row_regions.empty())
+        {
+            std::fprintf(stderr, "row shaped color marker cache failed\n");
+            return EXIT_FAILURE;
+        }
+        const std::vector<corehost::uitext::text_cell_span> mixed_cells{
+            corehost::uitext::text_cell_span{
+                .text_offset = 0,
+                .column = 0,
+                .text_length = 1,
+                .flags = 1,
+            },
+            corehost::uitext::text_cell_span{
+                .text_offset = 1,
+                .column = 1,
+                .text_length = 2,
+                .flags = static_cast<std::uint8_t>(2 | corehost::uitext::text_cell_span::complex_bit),
+            },
+        };
+        row_shaped.begin_row();
+        bool mixed_contains_color = false;
+        const auto mixed_row_regions =
+            row_shaped.find_or_insert(0, corehost::uitext::font_style::regular, u"A\U0001F600", {}, mixed_cells,
+                                      glyph_cache, mixed_contains_color);
+        row_shaped.finish_row(0, glyph_cache);
+        if (!mixed_contains_color || !mixed_row_regions.empty())
+        {
+            std::fprintf(stderr, "row shaped mixed color marker failed\n");
+            return EXIT_FAILURE;
+        }
+        const std::vector<corehost::uitext::text_cell_span> ascii_cells{
+            corehost::uitext::text_cell_span{
+                .text_offset = 0,
+                .column = 0,
+                .text_length = 1,
+                .flags = 1,
+            },
+        };
+        row_shaped.begin_row();
+        bool monochrome_contains_color = true;
+        const auto monochrome_row_regions = row_shaped.find_or_insert(
+            0, corehost::uitext::font_style::regular, u"A", {}, ascii_cells, glyph_cache, monochrome_contains_color);
+        row_shaped.finish_row(0, glyph_cache);
+        if (monochrome_contains_color || monochrome_row_regions.empty())
+        {
+            std::fprintf(stderr, "row shaped monochrome cache failed\n");
+            return EXIT_FAILURE;
+        }
+        auto no_color_settings = settings;
+        no_color_settings.font.color_emoji = false;
+        corehost::uitext::text_engine no_color_engine{no_color_settings};
+        std::vector<corehost::uitext::glyph_bitmap> no_color_glyphs;
+        if (no_color_engine.rasterize(u"\U0001F600", no_color_glyphs, corehost::uitext::font_style::regular, {},
+                                      emoji_cells, true))
+        {
+            std::fprintf(stderr, "color detection ran while color_emoji was disabled\n");
+            return EXIT_FAILURE;
+        }
+        const auto aligned_color_layers = color_atlas.find_or_add(u"\U0001F600", {}, 0xCCCCCC, emoji_cells);
+        if (aligned_color_layers.size() != color_layer_count)
+        {
+            std::fprintf(stderr, "cell-keyed color glyph atlas failed\n");
+            return EXIT_FAILURE;
+        }
+        const std::u16string_view family = u"\U0001F468\u200D\U0001F469\u200D\U0001F467";
+        const std::vector<corehost::uitext::text_cell_span> family_cells{
+            corehost::uitext::text_cell_span{
+                .text_offset = 0,
+                .column = 0,
+                .text_length = 8,
+                .flags = static_cast<std::uint8_t>(2 | corehost::uitext::text_cell_span::complex_bit),
+            },
+        };
+        const auto family_layers = color_atlas.find_or_add(family, {}, 0xCCCCCC, family_cells);
+        if (family_layers.empty())
+        {
+            std::fprintf(stderr, "split color cell fallback failed\n");
+            return EXIT_FAILURE;
+        }
+        corehost::uitext::color_cell_atlas tiny_color_atlas{engine, 2};
+        if (!tiny_color_atlas.find_or_add(u"\U0001F600", {}, 0xCCCCCC).empty())
+        {
+            std::fprintf(stderr, "color atlas failure path unexpectedly allocated layers\n");
+            return EXIT_FAILURE;
+        }
         const auto monochrome_first = color_atlas.find_or_add(u"PlainText", {}, 0x445566);
         const auto monochrome_second = color_atlas.find_or_add(u"PlainText", {}, 0x445566);
         if (!monochrome_first.empty() || !monochrome_second.empty())
         {
-            std::fprintf(stderr, "color glyph atlas did not record monochrome text\n");
+            std::fprintf(stderr, "color glyph atlas returned layers for monochrome text\n");
             return EXIT_FAILURE;
         }
         const auto mixed_layers = color_atlas.find_or_add(u"\U0001F600A", {}, 0x112233);
@@ -312,6 +428,88 @@ int main()
             return EXIT_FAILURE;
         }
         engine.set_dpi(96);
+
+        std::vector<corehost::uitext::glyph_bitmap> unaligned_wide;
+        engine.rasterize(u" A", unaligned_wide);
+        const std::vector<corehost::uitext::text_cell_span> wide_cells{
+            corehost::uitext::text_cell_span{
+                .text_offset = 0,
+                .column = 0,
+                .text_length = 1,
+                .flags = static_cast<std::uint8_t>(2 | corehost::uitext::text_cell_span::whitespace_bit),
+            },
+            corehost::uitext::text_cell_span{
+                .text_offset = 1,
+                .column = 2,
+                .text_length = 1,
+                .flags = 1,
+            },
+        };
+        std::vector<corehost::uitext::glyph_bitmap> aligned_wide;
+        engine.rasterize(u" A", aligned_wide, corehost::uitext::font_style::regular, {}, wide_cells);
+        if (unaligned_wide.size() != 1 || aligned_wide.size() != 1 ||
+            std::abs(aligned_wide.front().width - unaligned_wide.front().width) > 1 ||
+            aligned_wide.front().height != unaligned_wide.front().height ||
+            aligned_wide.front().left <= unaligned_wide.front().left)
+        {
+            std::fprintf(stderr, "wide-cell single glyph alignment failed\n");
+            return EXIT_FAILURE;
+        }
+
+        std::vector<corehost::uitext::glyph_bitmap> unaligned_wide_arabic;
+        engine.rasterize(u" \u0627", unaligned_wide_arabic);
+        std::vector<corehost::uitext::text_cell_span> wide_arabic_cells = wide_cells;
+        wide_arabic_cells[1].flags |= corehost::uitext::text_cell_span::complex_bit;
+        std::vector<corehost::uitext::glyph_bitmap> aligned_wide_arabic;
+        engine.rasterize(u" \u0627", aligned_wide_arabic, corehost::uitext::font_style::regular, {}, wide_arabic_cells);
+        if (unaligned_wide_arabic.size() != 1 || aligned_wide_arabic.size() != 1 ||
+            std::abs(aligned_wide_arabic.front().width - unaligned_wide_arabic.front().width) > 1 ||
+            aligned_wide_arabic.front().height != unaligned_wide_arabic.front().height ||
+            aligned_wide_arabic.front().left <= unaligned_wide_arabic.front().left)
+        {
+            std::fprintf(stderr, "wide-cell RTL glyph alignment failed\n");
+            return EXIT_FAILURE;
+        }
+
+        std::vector<corehost::uitext::glyph_bitmap> unaligned_arabic;
+        engine.rasterize(u"السلام عليكم", unaligned_arabic);
+        std::vector<corehost::uitext::text_cell_span> arabic_cells;
+        for (std::uint16_t column = 0; column < 12; ++column)
+        {
+            auto flags = std::uint8_t{1};
+            if (column != 6)
+            {
+                flags |= corehost::uitext::text_cell_span::complex_bit;
+            }
+            else
+            {
+                flags |= corehost::uitext::text_cell_span::whitespace_bit;
+            }
+            arabic_cells.push_back(corehost::uitext::text_cell_span{
+                .text_offset = column,
+                .column = column,
+                .text_length = 1,
+                .flags = flags,
+            });
+        }
+        std::vector<corehost::uitext::glyph_bitmap> detected_arabic_glyphs;
+        if (engine.rasterize(u"السلام عليكم", detected_arabic_glyphs, corehost::uitext::font_style::regular, {},
+                             arabic_cells, true) ||
+            detected_arabic_glyphs.size() != 2)
+        {
+            std::fprintf(stderr, "monochrome-first color detection misclassified Arabic\n");
+            return EXIT_FAILURE;
+        }
+        std::vector<corehost::uitext::glyph_bitmap> aligned_arabic;
+        engine.rasterize(u"السلام عليكم", aligned_arabic, corehost::uitext::font_style::regular, {}, arabic_cells);
+        if (unaligned_arabic.size() != 2 || aligned_arabic.size() != 2 ||
+            std::abs(aligned_arabic[0].width - unaligned_arabic[0].width) > 1 ||
+            std::abs(aligned_arabic[1].width - unaligned_arabic[1].width) > 1 ||
+            aligned_arabic[0].left <= aligned_arabic[1].left)
+        {
+            std::fprintf(stderr, "Arabic word grid ordering/grouping failed\n");
+            return EXIT_FAILURE;
+        }
     }
     catch (...)
     {

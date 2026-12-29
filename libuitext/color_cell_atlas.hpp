@@ -10,7 +10,6 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace corehost::uitext
@@ -23,16 +22,17 @@ struct color_atlas_region
     interop::atlas_dimension width{};
     interop::atlas_dimension height : 15 {};
     std::uint16_t kind : 1 {};
-    std::int32_t left{};
-    std::int32_t top{};
+    std::int16_t left{};
+    std::int16_t top{};
 };
 
-static_assert(sizeof(color_atlas_region) == 16);
+static_assert(sizeof(color_atlas_region) == 12);
 
 struct color_cache_key
 {
     std::u16string text;
     std::vector<text_color_span> colors;
+    std::vector<text_cell_span> cells;
     std::uint32_t foreground{no_glyph_color};
 
     friend bool operator==(const color_cache_key &, const color_cache_key &) = default;
@@ -42,6 +42,7 @@ struct color_cache_key_view
 {
     std::u16string_view text;
     std::span<const text_color_span> colors;
+    std::span<const text_cell_span> cells;
     std::uint32_t foreground{no_glyph_color};
 };
 
@@ -56,16 +57,17 @@ struct color_cache_key_hash
 
     [[nodiscard]] std::size_t operator()(const color_cache_key &value) const noexcept
     {
-        return hash_parts(value.text, value.colors, value.foreground);
+        return hash_parts(value.text, value.colors, value.cells, value.foreground);
     }
 
     [[nodiscard]] std::size_t operator()(const color_cache_key_view &value) const noexcept
     {
-        return hash_parts(value.text, value.colors, value.foreground);
+        return hash_parts(value.text, value.colors, value.cells, value.foreground);
     }
 
   private:
     [[nodiscard]] static std::size_t hash_parts(std::u16string_view text, std::span<const text_color_span> colors,
+                                                std::span<const text_cell_span> cells,
                                                 std::uint32_t foreground) noexcept
     {
         auto result = std::hash<std::u16string_view>{}(text);
@@ -74,6 +76,13 @@ struct color_cache_key_hash
             result = mix_color_hash(result, std::hash<std::uint32_t>{}(span.offset));
             result = mix_color_hash(result, std::hash<std::uint32_t>{}(span.length));
             result = mix_color_hash(result, std::hash<std::uint32_t>{}(span.color));
+        }
+        for (const auto &cell : cells)
+        {
+            result = mix_color_hash(result, std::hash<std::uint32_t>{}(cell.text_offset));
+            result = mix_color_hash(result, std::hash<std::uint32_t>{}(cell.column));
+            result = mix_color_hash(result, std::hash<std::uint32_t>{}(cell.text_length));
+            result = mix_color_hash(result, std::hash<std::uint32_t>{}(cell.flags));
         }
         result = mix_color_hash(result, std::hash<std::uint32_t>{}(foreground));
         return result;
@@ -92,7 +101,8 @@ struct color_cache_key_equal
     [[nodiscard]] bool operator()(const color_cache_key &left, const color_cache_key_view &right) const noexcept
     {
         return left.text == right.text && left.foreground == right.foreground &&
-               std::equal(left.colors.begin(), left.colors.end(), right.colors.begin(), right.colors.end());
+               std::equal(left.colors.begin(), left.colors.end(), right.colors.begin(), right.colors.end()) &&
+               std::equal(left.cells.begin(), left.cells.end(), right.cells.begin(), right.cells.end());
     }
 
     [[nodiscard]] bool operator()(const color_cache_key_view &left, const color_cache_key &right) const noexcept
@@ -122,8 +132,8 @@ struct u16string_equal
 };
 
 // RGBA atlas for color glyph layers. This atlas is intentionally separate from
-// cell_atlas: it never stores monochrome cell glyphs and does not cache
-// clusters. Region storage and shelf allocation are reset every frame.
+// cell_atlas: it never stores monochrome cell glyphs. Successful color runs are
+// cached by run key; atlas storage resets on growth/reset.
 class color_cell_atlas
 {
   public:
@@ -166,135 +176,46 @@ class color_cell_atlas
 
     [[nodiscard]] std::span<const color_atlas_region> find_or_add(std::u16string_view text,
                                                                   std::span<const text_color_span> colors,
-                                                                  std::uint32_t foreground)
+                                                                  std::uint32_t foreground,
+                                                                  std::span<const text_cell_span> cells = {})
     {
         if (text.empty())
         {
             return {};
         }
 
-        // Rasterizing every text run through the color path is expensive for
-        // ordinary CJK/Indic/Arabic runs. Remember which complete strings have
-        // no color layers so repeated row paints can skip that work.
-        const color_cache_key_view key_view{text, colors, foreground};
-        if (monochrome_.find(text) != monochrome_.end())
-        {
-            return {};
-        }
-
+        // Ordinary runs are detected as monochrome before they reach this path.
+        // Remember only successful color runs; the region cache is the sole
+        // color result cache.
+        const color_cache_key_view key_view{text, colors, cells, foreground};
         const auto cached_regions = region_cache_.find(key_view);
         if (cached_regions != region_cache_.end())
         {
             return cached_regions->second;
         }
 
-        color_cache_key key{std::u16string{text}, std::vector<text_color_span>{colors.begin(), colors.end()},
-                            foreground};
-        const auto cached = color_cache_.find(key_view);
-        if (cached != color_cache_.end())
-        {
-            scratch_.clear();
-            scratch_.reserve(cached->second.size());
-            for (const auto &layer : cached->second)
-            {
-                scratch_.push_back(color_glyph_bitmap{.alpha = layer.alpha,
-                                                      .rgb = layer.rgb,
-                                                      .width = layer.width,
-                                                      .height = layer.height,
-                                                      .left = layer.left,
-                                                      .top = layer.top,
-                                                      .alpha_scale = layer.alpha_scale,
-                                                      .kind = layer.kind});
-            }
-        }
-        else
-        {
-            engine_.rasterize_color(text, scratch_, colors, foreground);
-            bool has_color = false;
-            for (const auto &layer : scratch_)
-            {
-                has_color = has_color || layer.kind == glyph_color_kind::color;
-            }
-            if (!has_color)
-            {
-                if (monochrome_.size() < monochrome_cache_limit)
-                {
-                    monochrome_.emplace(key.text);
-                }
-                return {};
-            }
-            cache_color_layers(key);
-        }
-        auto &regions = regions_;
-        const auto first_region = regions.size();
-        const auto saved_shelf_x = shelf_x_;
-        const auto saved_shelf_y = shelf_y_;
-        const auto saved_shelf_height = shelf_height_;
+        engine_.rasterize_color(text, scratch_, colors, foreground, cells);
+        bool has_color = false;
         for (const auto &layer : scratch_)
         {
-            const auto width = static_cast<std::uint32_t>(layer.width);
-            const auto height = static_cast<std::uint32_t>(layer.height);
-            assert(width != 0 && height != 0);
-            assert(layer.alpha.size() == static_cast<std::size_t>(width) * height);
-            if (width + 2 > size_ || height + 2 > size_)
-            {
-                // A dropped layer would be a corrupt glyph; do not cache a
-                // partial multi-layer run.
-                growth_requested_ = size_ < 4096;
-                return rollback_color_layers(first_region, saved_shelf_x, saved_shelf_y, saved_shelf_height);
-            }
-
-            if (shelf_x_ + width + 2 > size_)
-            {
-                shelf_x_ = 0;
-                shelf_y_ += shelf_height_ + 2;
-                shelf_height_ = 0;
-            }
-            if (shelf_y_ + height + 2 > size_)
-            {
-                growth_requested_ = size_ < 4096;
-                return rollback_color_layers(first_region, saved_shelf_x, saved_shelf_y, saved_shelf_height);
-            }
-
-            assert(shelf_x_ + 1 <= std::numeric_limits<std::uint16_t>::max());
-            assert(shelf_y_ + 1 <= std::numeric_limits<std::uint16_t>::max());
-            assert(width <= std::numeric_limits<std::uint16_t>::max());
-            assert(height <= 0x7FFFu);
-            color_atlas_region region{};
-            region.x = static_cast<std::uint16_t>(shelf_x_ + 1);
-            region.y = static_cast<std::uint16_t>(shelf_y_ + 1);
-            region.width = static_cast<std::uint16_t>(width);
-            region.height = static_cast<std::uint16_t>(height);
-            region.left = layer.left;
-            region.top = layer.top;
-            region.kind = layer.kind == glyph_color_kind::color ? 1 : 0;
-            const auto red = static_cast<std::uint8_t>((layer.rgb >> 16) & 0xFF);
-            const auto green = static_cast<std::uint8_t>((layer.rgb >> 8) & 0xFF);
-            const auto blue = static_cast<std::uint8_t>(layer.rgb & 0xFF);
-            for (std::uint32_t row = 0; row < height; ++row)
-            {
-                const auto alpha_row = layer.alpha.subspan(static_cast<std::size_t>(row) * width, width);
-                auto *destination = pixels_.data() + (static_cast<std::size_t>(region.y + row) * size_ + region.x) * 4;
-                for (std::uint32_t column = 0; column < width; ++column)
-                {
-                    const auto alpha = static_cast<std::uint8_t>(
-                        (static_cast<std::uint32_t>(alpha_row[column]) * layer.alpha_scale + 127) / 255);
-                    destination[column * 4 + 0] = red;
-                    destination[column * 4 + 1] = green;
-                    destination[column * 4 + 2] = blue;
-                    destination[column * 4 + 3] = alpha;
-                }
-            }
-
-            regions.push_back(region);
-            shelf_x_ += width + 2;
-            shelf_height_ = std::max(shelf_height_, height);
-            dirty_ = true;
+            has_color = has_color || layer.kind == glyph_color_kind::color;
         }
-
-        std::vector<color_atlas_region> cached_region_list{regions.begin() + static_cast<std::ptrdiff_t>(first_region),
-                                                           regions.end()};
-        const auto inserted = region_cache_.emplace(std::move(key), std::move(cached_region_list));
+        if (!has_color)
+        {
+            return {};
+        }
+        color_cache_key key{std::u16string{text}, std::vector<text_color_span>{colors.begin(), colors.end()},
+                            std::vector<text_cell_span>{cells.begin(), cells.end()}, foreground};
+        // A successful run is represented by region_cache_; retaining its
+        // layer alpha would duplicate pixels that are now in the atlas. A
+        // failed allocation is retried only after the atlas grows/resets, which
+        // clears this cache anyway, so no layer cache is kept here.
+        std::vector<color_atlas_region> region_list;
+        if (!allocate_color_regions(region_list))
+        {
+            return {};
+        }
+        const auto inserted = region_cache_.emplace(std::move(key), std::move(region_list));
         return inserted.first->second;
     }
 
@@ -339,7 +260,6 @@ class color_cell_atlas
             std::copy_n(source, static_cast<std::size_t>(width) * 4, destination);
         }
 
-        regions_.push_back(region);
         shelf_x_ += width + 2;
         shelf_height_ = std::max(shelf_height_, height);
         dirty_ = true;
@@ -380,10 +300,7 @@ class color_cell_atlas
         pixels_[1] = 0xFF;
         pixels_[2] = 0xFF;
         pixels_[3] = 0xFF;
-        regions_.clear();
         region_cache_.clear();
-        monochrome_.clear();
-        color_cache_.clear();
         shelf_x_ = 0;
         shelf_y_ = 1;
         shelf_height_ = 0;
@@ -392,65 +309,92 @@ class color_cell_atlas
         dirty_ = true;
     }
 
-    [[nodiscard]] std::span<const color_atlas_region> rollback_color_layers(std::size_t first_region,
-                                                                            std::uint32_t shelf_x,
-                                                                            std::uint32_t shelf_y,
-                                                                            std::uint32_t shelf_height) noexcept
+    void rollback_color_layers(std::uint32_t shelf_x, std::uint32_t shelf_y, std::uint32_t shelf_height) noexcept
     {
-        regions_.resize(first_region);
         shelf_x_ = shelf_x;
         shelf_y_ = shelf_y;
         shelf_height_ = shelf_height;
-        return {};
     }
 
-    struct cached_color_layer
+    [[nodiscard]] bool allocate_color_regions(std::vector<color_atlas_region> &out)
     {
-        std::vector<std::uint8_t> alpha;
-        std::uint32_t rgb{0xFFFFFF};
-        std::int16_t width{};
-        std::int16_t height{};
-        std::int16_t left{};
-        std::int16_t top{};
-        std::uint8_t alpha_scale{255};
-        glyph_color_kind kind{glyph_color_kind::monochrome};
-    };
-
-    static constexpr std::size_t monochrome_cache_limit = 4096;
-    static constexpr std::size_t color_cache_limit = 1024;
-
-    void cache_color_layers(const color_cache_key &key)
-    {
-        if (color_cache_.size() >= color_cache_limit)
-        {
-            return;
-        }
-        std::vector<cached_color_layer> layers;
-        layers.reserve(scratch_.size());
+        out.clear();
+        out.reserve(scratch_.size());
+        const auto saved_shelf_x = shelf_x_;
+        const auto saved_shelf_y = shelf_y_;
+        const auto saved_shelf_height = shelf_height_;
         for (const auto &layer : scratch_)
         {
-            cached_color_layer cached;
-            cached.alpha.assign(layer.alpha.begin(), layer.alpha.end());
-            cached.rgb = layer.rgb;
-            cached.width = layer.width;
-            cached.height = layer.height;
-            cached.left = layer.left;
-            cached.top = layer.top;
-            cached.alpha_scale = layer.alpha_scale;
-            cached.kind = layer.kind;
-            layers.push_back(std::move(cached));
+            const auto width = static_cast<std::uint32_t>(layer.width);
+            const auto height = static_cast<std::uint32_t>(layer.height);
+            assert(width != 0 && height != 0);
+            assert(layer.alpha.size() == static_cast<std::size_t>(width) * height);
+            if (width + 2 > size_ || height + 2 > size_)
+            {
+                // A dropped layer would be a corrupt glyph; do not cache a
+                // partial multi-layer run.
+                growth_requested_ = size_ < 4096;
+                rollback_color_layers(saved_shelf_x, saved_shelf_y, saved_shelf_height);
+                return false;
+            }
+
+            if (shelf_x_ + width + 2 > size_)
+            {
+                shelf_x_ = 0;
+                shelf_y_ += shelf_height_ + 2;
+                shelf_height_ = 0;
+            }
+            if (shelf_y_ + height + 2 > size_)
+            {
+                growth_requested_ = size_ < 4096;
+                rollback_color_layers(saved_shelf_x, saved_shelf_y, saved_shelf_height);
+                return false;
+            }
+
+            assert(shelf_x_ + 1 <= std::numeric_limits<std::uint16_t>::max());
+            assert(shelf_y_ + 1 <= std::numeric_limits<std::uint16_t>::max());
+            assert(width <= std::numeric_limits<std::uint16_t>::max());
+            assert(height <= 0x7FFFu);
+            color_atlas_region region{};
+            region.x = static_cast<std::uint16_t>(shelf_x_ + 1);
+            region.y = static_cast<std::uint16_t>(shelf_y_ + 1);
+            region.width = static_cast<std::uint16_t>(width);
+            region.height = static_cast<std::uint16_t>(height);
+            region.left = layer.left;
+            region.top = layer.top;
+            region.kind = layer.kind == glyph_color_kind::color ? 1 : 0;
+            const auto red = static_cast<std::uint8_t>((layer.rgb >> 16) & 0xFF);
+            const auto green = static_cast<std::uint8_t>((layer.rgb >> 8) & 0xFF);
+            const auto blue = static_cast<std::uint8_t>(layer.rgb & 0xFF);
+            for (std::uint32_t row = 0; row < height; ++row)
+            {
+                const auto alpha_row = layer.alpha.subspan(static_cast<std::size_t>(row) * width, width);
+                auto *destination = pixels_.data() + (static_cast<std::size_t>(region.y + row) * size_ + region.x) * 4;
+                for (std::uint32_t column = 0; column < width; ++column)
+                {
+                    const auto alpha = static_cast<std::uint8_t>(
+                        (static_cast<std::uint32_t>(alpha_row[column]) * layer.alpha_scale + 127) / 255);
+                    destination[column * 4 + 0] = red;
+                    destination[column * 4 + 1] = green;
+                    destination[column * 4 + 2] = blue;
+                    destination[column * 4 + 3] = alpha;
+                }
+            }
+
+            out.push_back(region);
+            shelf_x_ += width + 2;
+            shelf_height_ = std::max(shelf_height_, height);
+            dirty_ = true;
         }
-        color_cache_.emplace(key, std::move(layers));
+        return true;
     }
 
     text_engine &engine_;
     std::uint32_t size_{};
     std::vector<std::uint8_t> pixels_;
-    std::vector<color_atlas_region> regions_;
     std::vector<color_glyph_bitmap> scratch_;
-    std::unordered_set<std::u16string, u16string_hash, u16string_equal> monochrome_;
-    std::unordered_map<color_cache_key, std::vector<cached_color_layer>, color_cache_key_hash, color_cache_key_equal>
-        color_cache_;
+    // Successful color runs are owned by region_cache_; the atlas owns the
+    // pixels, so no second copy of the layer alpha is retained.
     std::unordered_map<color_cache_key, std::vector<color_atlas_region>, color_cache_key_hash, color_cache_key_equal>
         region_cache_;
     std::uint32_t shelf_x_{};

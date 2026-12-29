@@ -107,7 +107,8 @@ class renderer_grid_painter
                             const renderer_view &view, const renderer_row_cache &rows, renderer_glyph_cache &glyphs,
                             renderer_presenter &presenter, std::u16string_view text, interop::column_count start,
                             interop::row_count y, config::console_color foreground, interop::render alpha,
-                            uitext::font_style style, std::span<const uitext::text_color_span> colors = {});
+                            uitext::font_style style, std::span<const uitext::text_color_span> colors = {},
+                            std::span<const uitext::text_cell_span> cells = {});
     void paint_complex_regions(const config::corehost_config &config, const config::color_scheme &scheme,
                                const renderer_view &view, const renderer_row_cache &rows, renderer_glyph_cache &glyphs,
                                renderer_presenter &presenter, std::span<const uitext::atlas_region> regions,
@@ -263,9 +264,10 @@ inline void renderer_grid_painter::paint_complex_text(
     const config::corehost_config &config, const config::color_scheme &scheme, const renderer_view &view,
     const renderer_row_cache &rows, renderer_glyph_cache &glyphs, renderer_presenter &presenter,
     std::u16string_view text, interop::column_count start, interop::row_count y, config::console_color foreground,
-    interop::render alpha, uitext::font_style style, std::span<const uitext::text_color_span> colors)
+    interop::render alpha, uitext::font_style style, std::span<const uitext::text_color_span> colors,
+    std::span<const uitext::text_cell_span> cells)
 {
-    if (!glyphs.find_transient_runs(text, style, complex_regions_, colors))
+    if (!glyphs.find_transient_runs(text, style, complex_regions_, colors, cells))
     {
         LOG2("transient shaped atlas fail y=%u start=%u text=%u", static_cast<unsigned>(y),
              static_cast<unsigned>(start), static_cast<unsigned>(text.size()));
@@ -283,24 +285,41 @@ inline void renderer_grid_painter::paint_complex_run(const config::corehost_conf
 {
     const auto run_text = complex_runs_.text_of(run);
     const auto run_spans = complex_runs_.spans_of(run);
-    if (run.color)
+    const auto run_cells = complex_runs_.cells_of(run);
+    bool contains_color{};
+    const auto regions =
+        row_shaped_.find_or_insert(y, run.style, run_text, run_spans, run_cells, glyphs, contains_color);
+    if (contains_color)
     {
-        paint_color_regions(glyphs, complex_runs_.color_regions_of(run), run.start, y, run.alpha);
+        if (config.font.color_emoji)
+        {
+            const auto color_regions = glyphs.find_color(run_text, run_spans, packed_color(run.foreground), run_cells);
+            if (!color_regions.empty())
+            {
+                paint_color_regions(glyphs, color_regions, run.start, y, run.alpha);
+                return;
+            }
+        }
+        LOG2("color shaped run fallback y=%u start=%u text=%u spans=%u cells=%u", static_cast<unsigned>(y),
+             static_cast<unsigned>(run.start), static_cast<unsigned>(run_text.size()),
+             static_cast<unsigned>(run_spans.size()), static_cast<unsigned>(run_cells.size()));
+        row_transient_ = true;
+        paint_complex_text(config, scheme, view, rows, glyphs, presenter, run_text, run.start, y, run.foreground,
+                           run.alpha, run.style, run_spans, run_cells);
         return;
     }
-    const auto regions = row_shaped_.find_or_insert(y, run.style, run_text, run_spans, glyphs);
     if (!regions.empty())
     {
         paint_complex_regions(config, scheme, view, rows, glyphs, presenter, regions, run.start, y, run.foreground,
                               run.alpha);
         return;
     }
-    LOG2("shaped row atlas fail y=%u start=%u text=%u spans=%u", static_cast<unsigned>(y),
+    LOG2("shaped row atlas fail y=%u start=%u text=%u spans=%u cells=%u", static_cast<unsigned>(y),
          static_cast<unsigned>(run.start), static_cast<unsigned>(run_text.size()),
-         static_cast<unsigned>(run_spans.size()));
+         static_cast<unsigned>(run_spans.size()), static_cast<unsigned>(run_cells.size()));
     row_transient_ = true;
     paint_complex_text(config, scheme, view, rows, glyphs, presenter, run_text, run.start, y, run.foreground, run.alpha,
-                       run.style, run_spans);
+                       run.style, run_spans, run_cells);
 }
 
 inline void renderer_grid_painter::paint_complex_runs(const config::corehost_config &config,
@@ -434,8 +453,8 @@ inline bool renderer_grid_painter::paint_row(const config::corehost_config &conf
                                              renderer_row_quad_cache::row_layers &target, interop::row_count y)
 {
     clear_row_layers(target);
-    complex_runs_.build(config, scheme, rows, glyphs, y, frame_.columns, frame_.composition_x,
-                        frame_.composition_columns, frame_.composition_y, frame_.text_blink_on, reverse_);
+    complex_runs_.build(config, scheme, rows, y, frame_.columns, frame_.composition_x, frame_.composition_columns,
+                        frame_.composition_y, frame_.text_blink_on, reverse_);
     selection_spans_.build(view, rows, y, frame_.columns, frame_.rows, frame_.window_top_row, frame_.window_start_slot);
     paint_row_cells(config, scheme, view, rows, glyphs, presenter, y);
     finish_row_paint(config, scheme, view, rows, glyphs, presenter, y);

@@ -172,7 +172,8 @@ class cell_atlas
     // These entries are intentionally not cached.
     [[nodiscard]] bool find_or_add_transient_runs(std::u16string_view text, font_style style,
                                                   std::vector<atlas_region> &out,
-                                                  std::span<const text_color_span> colors = {})
+                                                  std::span<const text_color_span> colors = {},
+                                                  std::span<const text_cell_span> cells = {})
     {
         out.clear();
         if (text.empty())
@@ -180,7 +181,7 @@ class cell_atlas
             return false;
         }
 
-        engine_.rasterize(text, scratch_, style, colors);
+        engine_.rasterize(text, scratch_, style, colors, cells);
         for (const auto &glyph : scratch_)
         {
             if (glyph.width <= 0 || glyph.height <= 0 || glyph.alpha.empty())
@@ -205,15 +206,29 @@ class cell_atlas
     // shelves and stay valid until the atlas is reset or the owning row is
     // repainted with different text.
     [[nodiscard]] bool find_or_add_row_runs(std::u16string_view text, font_style style, std::vector<atlas_region> &out,
-                                            std::span<const text_color_span> colors = {})
+                                            std::span<const text_color_span> colors = {},
+                                            std::span<const text_cell_span> cells = {}, bool *contains_color = nullptr)
     {
         out.clear();
+        if (contains_color != nullptr)
+        {
+            *contains_color = false;
+        }
         if (text.empty())
         {
             return false;
         }
 
-        engine_.rasterize(text, scratch_, style, colors);
+        const auto color_glyphs = engine_.rasterize(text, scratch_, style, colors, cells, contains_color != nullptr);
+        if (contains_color != nullptr)
+        {
+            *contains_color = color_glyphs;
+        }
+        if (color_glyphs)
+        {
+            out.clear();
+            return true;
+        }
         for (const auto &glyph : scratch_)
         {
             if (glyph.width <= 0 || glyph.height <= 0 || glyph.alpha.empty())

@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -87,6 +88,10 @@ class glyph_atlas
         assert(width != 0);
         assert(height != 0);
         assert(alpha.size() == static_cast<std::size_t>(width) * height);
+        assert(left >= std::numeric_limits<interop::glyph_dimension>::min());
+        assert(left <= std::numeric_limits<interop::glyph_dimension>::max());
+        assert(top >= std::numeric_limits<interop::glyph_dimension>::min());
+        assert(top <= std::numeric_limits<interop::glyph_dimension>::max());
 
         if (width + 2 > size_ || height + 2 > size_)
         {
@@ -126,8 +131,8 @@ class glyph_atlas
             return false;
         }
 
-        out.left = left;
-        out.top = top;
+        out.left = static_cast<interop::glyph_dimension>(left);
+        out.top = static_cast<interop::glyph_dimension>(top);
         out.transient = transient;
         out.color = no_glyph_color;
         // Atlas regions are sampled with linear filtering and have a one-pixel

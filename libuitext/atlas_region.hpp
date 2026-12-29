@@ -15,10 +15,10 @@ struct atlas_region
     interop::atlas_dimension width{};
     interop::atlas_dimension height : 15 {};
     std::uint16_t transient : 1 {};
-    std::int32_t left{};
-    std::int32_t top{};
+    interop::glyph_dimension left{};
+    interop::glyph_dimension top{};
     std::uint32_t color{0xFFFFFFFFu};
 };
 
-static_assert(sizeof(atlas_region) == 20);
+static_assert(sizeof(atlas_region) == 16);
 } // namespace corehost::uitext
