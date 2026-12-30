@@ -23,24 +23,27 @@ struct message_set
 };
 
 constexpr message_set simplified_chinese{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost 命令行配置工具
+v%
 
 用法：chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost 命令行配置工具。
 
   --help        显示此帮助。
   --welcome     显示欢迎信息。
   --register    将 CoreHost 设为默认终端。
   --unregister  重置默认终端。
 )",
-    .welcome = uR"(欢迎使用 CoreHost！（版本 %）
+    .welcome = uR"(CoreHost — 全新的现代 Windows 控制台
+v%
 
-CoreHost 是 Windows conhost 的现代重实现。
-它提供：
-  - 丰富的虚拟终端功能
-  - 默认终端集成
-  - 紧凑、快速的控制台实现
+丰富的虚拟终端支持：27 种 DEC 私有模式和 72 种虚拟终端序列。
+基于正确的 Unicode 17 算法，开箱即用地支持高级字形渲染，包括彩色 Emoji 和双向文本。
+现代渲染层：基于 D3D12、DComposition 和 DWrite，没有额外的转换层或抽象。
+原生：作为 Windows 控制台，直接与应用程序通信，内核是唯一的桥梁。
+轻量：核心仅 1 MB，内存和显存占用经过高度优化。
+快速：精心设计的数据结构和算法，即使使用 WARP 光栅器也能保持高性能。
+丰富的个性化：提供 60 个配置项。
+安静：窗口没有焦点且控制台程序不活跃时，不占用 CPU 或 GPU。
 
 CoreHost 正在积极开发中。
 欢迎反馈和贡献。
@@ -56,24 +59,27 @@ CoreHost 正在积极开发中。
 };
 
 constexpr message_set traditional_chinese{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost 命令列設定工具
+v%
 
 用法：chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost 命令列設定工具。
 
   --help        顯示此說明。
   --welcome     顯示歡迎訊息。
   --register    將 CoreHost 設為預設終端機。
   --unregister  重設預設終端機。
 )",
-    .welcome = uR"(歡迎使用 CoreHost！（版本 %）
+    .welcome = uR"(CoreHost — 全新的現代 Windows 控制台
+v%
 
-CoreHost 是 Windows conhost 的現代重新實作。
-它提供：
-  - 豐富的虛擬終端機功能
-  - 預設終端機整合
-  - 精簡、快速的控制台實作
+豐富的虛擬終端機支援：27 種 DEC 私有模式和 72 種虛擬終端機序列。
+基於正確的 Unicode 17 演算法，開箱即用地支援進階字形繪製，包括彩色 Emoji 和雙向文字。
+現代渲染層：基於 D3D12、DComposition 和 DWrite，沒有多餘的轉換層或抽象。
+原生：作為 Windows 控制台，直接與應用程式通訊，核心是唯一的橋樑。
+輕量：核心僅 1 MB，記憶體和視訊記憶體佔用經過高度最佳化。
+快速：精心設計的資料結構和演算法，即使使用 WARP 光柵器也能保持高效能。
+豐富的個人化：提供 60 個設定項目。
+安靜：視窗沒有焦點且主控台程式不活躍時，不佔用 CPU 或 GPU。
 
 CoreHost 正在積極開發中。
 歡迎提供意見反應與貢獻。
@@ -89,24 +95,27 @@ CoreHost 正在積極開發中。
 };
 
 constexpr message_set english{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost command-line configuration tool
+v%
 
 Usage: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost command-line configuration helper.
 
   --help        Show this help.
   --welcome     Show the welcome message.
   --register    Set CoreHost as the default terminal.
   --unregister  Reset the default terminal.
 )",
-    .welcome = uR"(Welcome to CoreHost! (version %)
+    .welcome = uR"(CoreHost — the new modern Windows console
+v%
 
-CoreHost is a modern reimplementation of Windows conhost.
-It provides:
-  - Rich virtual terminal features
-  - Default terminal integration
-  - A compact, fast console implementation
+Rich virtual terminal support: 27 DEC private modes and 72 virtual terminal sequences.
+Correct Unicode 17 algorithms provide out-of-the-box advanced glyph rendering, including color Emoji and bidirectional text.
+Modern rendering stack: built on D3D12, DComposition, and DWrite, with no extra translation layers or abstractions.
+Native: as a Windows console, it communicates directly with applications, with the kernel as the only bridge.
+Lightweight: only 1 MB for the core, with highly optimized memory and video memory usage.
+Fast: carefully designed data structures and algorithms maintain high performance even with the WARP rasterizer.
+Rich personalization: 60 configuration options.
+Quiet: uses no CPU or GPU when the window is unfocused and the console application is inactive.
 
 CoreHost is under active development.
 Feedback and contributions are welcome.
@@ -122,24 +131,27 @@ Use "chconfig.exe --register" to set CoreHost as the default terminal.
 };
 
 constexpr message_set japanese{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost のコマンドライン設定ツールです
+v%
 
 使い方: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost のコマンドライン設定ツールです。
 
   --help        このヘルプを表示します。
   --welcome     ウェルカム メッセージを表示します。
   --register    CoreHost を既定のターミナルに設定します。
   --unregister  既定のターミナルをリセットします。
 )",
-    .welcome = uR"(CoreHost へようこそ！(バージョン %)
+    .welcome = uR"(CoreHost — 新しいモダン Windows コンソール
+v%
 
-CoreHost は Windows conhost のモダンな再実装です。
-主な機能:
-  - 豊富な仮想端末機能
-  - 既定のターミナルとの統合
-  - コンパクトで高速なコンソール実装
+豊富な仮想端末サポート：27 個の DEC プライベート モードと 72 種類の仮想端末シーケンス。
+正しい Unicode 17 アルゴリズムに基づき、カラー Emoji や双方向テキストを含む高度な字形レンダリングをすぐに利用可能。
+モダンなレンダリング スタック：D3D12、DComposition、DWrite をベースに、余分な変換層や抽象化なし。
+ネイティブ：Windows コンソールとしてアプリケーションと直接通信し、カーネルが唯一の橋渡し役です。
+軽量：コアはわずか 1 MB で、メモリとビデオ メモリを高度に最適化。
+高速：慎重に設計されたデータ構造とアルゴリズムにより、WARP ラスター化でも高いパフォーマンスを維持。
+豊富なカスタマイズ：60 個の構成設定。
+静か：ウィンドウが非フォーカスでコンソール アプリが非アクティブのとき、CPU も GPU も使用しません。
 
 CoreHost は活発に開発中です。
 フィードバックとコントリビューションを歓迎します。
@@ -155,24 +167,27 @@ CoreHost は活発に開発中です。
 };
 
 constexpr message_set korean{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost 명령줄 구성 도구입니다
+v%
 
 사용법: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost 명령줄 구성 도구입니다.
 
   --help        이 도움말을 표시합니다.
   --welcome     시작 메시지를 표시합니다.
   --register    CoreHost를 기본 터미널로 설정합니다.
   --unregister  기본 터미널을 재설정합니다.
 )",
-    .welcome = uR"(CoreHost에 오신 것을 환영합니다! (버전 %)
+    .welcome = uR"(CoreHost — 새로운 현대적인 Windows 콘솔
+v%
 
-CoreHost는 Windows conhost의 현대적인 재구현입니다.
-제공 기능:
-  - 풍부한 가상 터미널 기능
-  - 기본 터미널 통합
-  - 간결하고 빠른 콘솔 구현
+풍부한 가상 터미널 지원: 27개 DEC 전용 모드와 72종 가상 터미널 시퀀스.
+올바른 Unicode 17 알고리즘을 기반으로 컬러 Emoji와 양방향 텍스트를 포함한 고급 글리프 렌더링을 기본 제공.
+현대적인 렌더링 스택: D3D12, DComposition, DWrite 기반이며 불필요한 변환 계층이나 추상화 없음.
+네이티브: Windows 콘솔로서 애플리케이션과 직접 통신하며, 커널이 유일한 다리 역할을 합니다.
+경량: 본체는 단 1MB이며 메모리와 비디오 메모리를 적극 최적화.
+빠름: 신중하게 설계된 데이터 구조와 알고리즘으로 WARP 래스터라이저에서도 높은 성능 유지.
+풍부한 개인 설정: 구성 옵션 60개.
+조용함: 창에 포커스가 없고 콘솔 앱이 비활성 상태일 때 CPU와 GPU를 전혀 사용하지 않음.
 
 CoreHost는 활발히 개발 중입니다.
 피드백과 기여를 환영합니다.
@@ -188,24 +203,27 @@ CoreHost는 활발히 개발 중입니다.
 };
 
 constexpr message_set german{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost-Konfigurationswerkzeug für die Befehlszeile
+v%
 
 Verwendung: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost-Konfigurationswerkzeug für die Befehlszeile.
 
   --help        Diese Hilfe anzeigen.
   --welcome     Die Begrüßungsnachricht anzeigen.
   --register    CoreHost als Standardterminal festlegen.
   --unregister  Das Standardterminal zurücksetzen.
 )",
-    .welcome = uR"(Willkommen bei CoreHost! (Version %)
+    .welcome = uR"(CoreHost — die neue moderne Windows-Konsole
+v%
 
-CoreHost ist eine moderne Neuimplementierung von Windows conhost.
-Es bietet:
-  - Umfangreiche Funktionen für virtuelle Terminals
-  - Integration als Standardterminal
-  - Eine kompakte, schnelle Konsolenimplementierung
+Umfangreiche virtuelle Terminalunterstützung: 27 DEC-Private-Modi und 72 virtuelle Terminalsequenzen.
+Auf korrekten Unicode-17-Algorithmen basierend, mit erweiterter Glyphen-Darstellung einschließlich farbiger Emojis und bidirektionalem Text sofort einsatzbereit.
+Moderner Rendering-Stack: auf D3D12, DComposition und DWrite aufgebaut, ohne zusätzliche Übersetzungsschichten oder Abstraktionen.
+Nativ: Als Windows-Konsole kommuniziert CoreHost direkt mit Anwendungen; der Kernel ist die einzige Brücke.
+Leichtgewichtig: Der Kern umfasst nur 1 MB, mit stark optimierter Speicher- und Videospeichernutzung.
+Schnell: Sorgfältig entworfene Datenstrukturen und Algorithmen halten die Leistung auch mit dem WARP-Rasterizer hoch.
+Umfangreiche Personalisierung: 60 Konfigurationsoptionen.
+Ruhig: Keine CPU- oder GPU-Auslastung, wenn das Fenster nicht fokussiert und die Konsolenanwendung inaktiv ist.
 
 CoreHost wird aktiv weiterentwickelt.
 Feedback und Beiträge sind willkommen.
@@ -221,24 +239,27 @@ Verwenden Sie "chconfig.exe --register", um CoreHost als Standardterminal festzu
 };
 
 constexpr message_set french{
-    .help = uR"(CoreHost %
+    .help = uR"(Outil de configuration en ligne de commande de CoreHost
+v%
 
 Utilisation : chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Outil de configuration en ligne de commande de CoreHost.
 
   --help        Afficher cette aide.
   --welcome     Afficher le message de bienvenue.
   --register    Définir CoreHost comme terminal par défaut.
   --unregister  Réinitialiser le terminal par défaut.
 )",
-    .welcome = uR"(Bienvenue dans CoreHost ! (version %)
+    .welcome = uR"(CoreHost — la nouvelle console Windows moderne
+v%
 
-CoreHost est une réimplémentation moderne de Windows conhost.
-Il propose :
-  - De riches fonctionnalités de terminal virtuel
-  - L’intégration comme terminal par défaut
-  - Une implémentation de console compacte et rapide
+Prise en charge étendue du terminal virtuel : 27 modes privés DEC et 72 séquences de terminal virtuel.
+Des algorithmes Unicode 17 corrects, avec un rendu avancé des glyphes, y compris les emoji en couleur et le texte bidirectionnel, immédiatement disponibles.
+Pile de rendu moderne : reposant sur D3D12, DComposition et DWrite, sans couche de traduction ni abstraction supplémentaire.
+Natif : en tant que console Windows, il communique directement avec les applications, le noyau étant le seul pont.
+Léger : le cœur ne fait que 1 Mo, avec une utilisation hautement optimisée de la mémoire et de la mémoire vidéo.
+Rapide : des structures de données et algorithmes soigneusement conçus maintiennent de hautes performances même avec le rasteriseur WARP.
+Personnalisation riche : 60 options de configuration.
+Silencieux : n’utilise ni CPU ni GPU lorsque la fenêtre n’est pas au premier plan et que l’application console est inactive.
 
 CoreHost est en développement actif.
 Vos retours et contributions sont les bienvenus.
@@ -254,24 +275,27 @@ Utilisez « chconfig.exe --register » pour définir CoreHost comme terminal par
 };
 
 constexpr message_set spanish{
-    .help = uR"(CoreHost %
+    .help = uR"(Herramienta de configuración de CoreHost por línea de comandos
+v%
 
 Uso: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Herramienta de configuración de CoreHost por línea de comandos.
 
   --help        Muestra esta ayuda.
   --welcome     Muestra el mensaje de bienvenida.
   --register    Establece CoreHost como terminal predeterminado.
   --unregister  Restablece el terminal predeterminado.
 )",
-    .welcome = uR"(¡Bienvenido a CoreHost! (versión %)
+    .welcome = uR"(CoreHost — la nueva consola moderna de Windows
+v%
 
-CoreHost es una reimplementación moderna de Windows conhost.
-Ofrece:
-  - Funciones avanzadas de terminal virtual
-  - Integración como terminal predeterminado
-  - Una implementación de consola compacta y rápida
+Compatibilidad avanzada con terminal virtual: 27 modos privados DEC y 72 secuencias de terminal virtual.
+Algoritmos Unicode 17 correctos que ofrecen renderizado avanzado de glifos, incluidos emoji a color y texto bidireccional, listo para usar.
+Pila de renderizado moderna: basada en D3D12, DComposition y DWrite, sin capas de traducción ni abstracciones adicionales.
+Nativo: como consola de Windows, se comunica directamente con las aplicaciones y el núcleo es el único puente.
+Ligero: el núcleo ocupa solo 1 MB, con un uso altamente optimizado de la memoria y la memoria de vídeo.
+Rápido: estructuras de datos y algoritmos cuidadosamente diseñados mantienen un alto rendimiento incluso con el rasterizador WARP.
+Personalización avanzada: 60 opciones de configuración.
+Silencioso: no usa CPU ni GPU cuando la ventana no tiene el foco y la aplicación de consola está inactiva.
 
 CoreHost está en desarrollo activo.
 Agradecemos los comentarios y las contribuciones.
@@ -287,24 +311,27 @@ Use "chconfig.exe --register" para establecer CoreHost como terminal predetermin
 };
 
 constexpr message_set italian{
-    .help = uR"(CoreHost %
+    .help = uR"(Strumento di configurazione da riga di comando per CoreHost
+v%
 
 Utilizzo: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Strumento di configurazione da riga di comando per CoreHost.
 
   --help        Mostra questa guida.
   --welcome     Mostra il messaggio di benvenuto.
   --register    Imposta CoreHost come terminale predefinito.
   --unregister  Reimposta il terminale predefinito.
 )",
-    .welcome = uR"(Benvenuto in CoreHost! (versione %)
+    .welcome = uR"(CoreHost — la nuova console moderna di Windows
+v%
 
-CoreHost è una reimplementazione moderna di Windows conhost.
-Offre:
-  - Funzionalità avanzate del terminale virtuale
-  - Integrazione come terminale predefinito
-  - Un'implementazione della console compatta e veloce
+Supporto avanzato per terminali virtuali: 27 modalità private DEC e 72 sequenze di terminale virtuale.
+Algoritmi Unicode 17 corretti con rendering avanzato dei glifi, inclusi emoji a colori e testo bidirezionale, pronto all'uso.
+Stack di rendering moderno: basato su D3D12, DComposition e DWrite, senza livelli di traduzione o astrazioni aggiuntivi.
+Nativo: come console Windows, comunica direttamente con le applicazioni e il kernel è l'unico ponte.
+Leggero: il nucleo occupa solo 1 MB, con uso altamente ottimizzato di memoria e memoria video.
+Veloce: strutture dati e algoritmi progettati con cura mantengono alte prestazioni anche con il rasterizzatore WARP.
+Personalizzazione avanzata: 60 opzioni di configurazione.
+Silenzioso: non usa CPU o GPU quando la finestra non è attiva e l'applicazione console è inattiva.
 
 CoreHost è in sviluppo attivo.
 Feedback e contributi sono benvenuti.
@@ -320,24 +347,27 @@ Usa "chconfig.exe --register" per impostare CoreHost come terminale predefinito.
 };
 
 constexpr message_set portuguese{
-    .help = uR"(CoreHost %
+    .help = uR"(Ferramenta de configuração da linha de comandos do CoreHost
+v%
 
 Utilização: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Ferramenta de configuração da linha de comandos do CoreHost.
 
   --help        Mostrar esta ajuda.
   --welcome     Mostrar a mensagem de boas-vindas.
   --register    Definir o CoreHost como terminal predefinido.
   --unregister  Redefinir o terminal predefinido.
 )",
-    .welcome = uR"(Bem-vindo ao CoreHost! (versão %)
+    .welcome = uR"(CoreHost — a nova consola moderna do Windows
+v%
 
-O CoreHost é uma reimplementação moderna do Windows conhost.
-Oferece:
-  - Funcionalidades avançadas de terminal virtual
-  - Integração como terminal predefinido
-  - Uma implementação de consola compacta e rápida
+Suporte avançado a terminais virtuais: 27 modos privados DEC e 72 sequências de terminal virtual.
+Algoritmos Unicode 17 corretos com renderização avançada de glifos, incluindo emojis a cores e texto bidirecional, prontos a usar.
+Pilha de renderização moderna: baseada em D3D12, DComposition e DWrite, sem camadas de tradução ou abstrações adicionais.
+Nativo: como consola Windows, comunica diretamente com as aplicações, sendo o núcleo a única ponte.
+Leve: o núcleo ocupa apenas 1 MB, com utilização altamente otimizada de memória e memória de vídeo.
+Rápido: estruturas de dados e algoritmos cuidadosamente concebidos mantêm um alto desempenho mesmo com o rasterizador WARP.
+Personalização avançada: 60 opções de configuração.
+Silencioso: não usa CPU nem GPU quando a janela não tem foco e a aplicação de consola está inativa.
 
 O CoreHost está em desenvolvimento ativo.
 O feedback e as contribuições são bem-vindos.
@@ -353,24 +383,27 @@ Utilize "chconfig.exe --register" para definir o CoreHost como terminal predefin
 };
 
 constexpr message_set brazilian_portuguese{
-    .help = uR"(CoreHost %
+    .help = uR"(Ferramenta de configuração de linha de comando do CoreHost
+v%
 
 Uso: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Ferramenta de configuração de linha de comando do CoreHost.
 
   --help        Mostra esta ajuda.
   --welcome     Mostra a mensagem de boas-vindas.
   --register    Define o CoreHost como terminal padrão.
   --unregister  Redefinir o terminal padrão.
 )",
-    .welcome = uR"(Bem-vindo ao CoreHost! (versão %)
+    .welcome = uR"(CoreHost — o novo console moderno do Windows
+v%
 
-O CoreHost é uma reimplementação moderna do Windows conhost.
-Ele oferece:
-  - Recursos avançados de terminal virtual
-  - Integração como terminal padrão
-  - Uma implementação de console compacta e rápida
+Suporte avançado a terminais virtuais: 27 modos privados DEC e 72 sequências de terminal virtual.
+Algoritmos Unicode 17 corretos com renderização avançada de glifos, incluindo emojis coloridos e texto bidirecional, prontos para uso.
+Pilha de renderização moderna: baseada em D3D12, DComposition e DWrite, sem camadas de tradução ou abstrações extras.
+Nativo: como console do Windows, comunica-se diretamente com os aplicativos, e o núcleo é a única ponte.
+Leve: o núcleo ocupa apenas 1 MB, com uso altamente otimizado de memória e memória de vídeo.
+Rápido: estruturas de dados e algoritmos cuidadosamente projetados mantêm alto desempenho mesmo com o rasterizador WARP.
+Personalização avançada: 60 opções de configuração.
+Silencioso: não usa CPU nem GPU quando a janela não está em foco e o aplicativo de console está inativo.
 
 O CoreHost está em desenvolvimento ativo.
 Feedback e contribuições são bem-vindos.
@@ -386,24 +419,27 @@ Use "chconfig.exe --register" para definir o CoreHost como terminal padrão.
 };
 
 constexpr message_set russian{
-    .help = uR"(CoreHost %
+    .help = uR"(Средство настройки CoreHost из командной строки
+v%
 
 Использование: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Средство настройки CoreHost из командной строки.
 
   --help        Показать эту справку.
   --welcome     Показать приветственное сообщение.
   --register    Сделать CoreHost терминалом по умолчанию.
   --unregister  Сбросить терминал по умолчанию.
 )",
-    .welcome = uR"(Добро пожаловать в CoreHost! (версия %)
+    .welcome = uR"(CoreHost — новая современная консоль Windows
+v%
 
-CoreHost — современная реализация Windows conhost.
-Возможности:
-  - Богатые возможности виртуального терминала
-  - Интеграция в качестве терминала по умолчанию
-  - Компактная и быстрая реализация консоли
+Расширенная поддержка виртуального терминала: 27 частных режимов DEC и 72 последовательности виртуального терминала.
+Корректные алгоритмы Unicode 17 с расширенным рендерингом глифов, включая цветные эмодзи и двунаправленный текст, сразу из коробки.
+Современный стек рендеринга: на базе D3D12, DComposition и DWrite, без лишних слоёв трансляции и абстракций.
+Нативный: как консоль Windows, он напрямую взаимодействует с приложениями, а ядро — единственный мост.
+Лёгкий: ядро занимает всего 1 МБ, а использование памяти и видеопамяти тщательно оптимизировано.
+Быстрый: продуманные структуры данных и алгоритмы сохраняют высокую производительность даже с растеризатором WARP.
+Богатая персонализация: 60 параметров конфигурации.
+Тихий: не использует CPU и GPU, когда окно не в фокусе, а консольное приложение неактивно.
 
 CoreHost активно развивается.
 Отзывы и вклад приветствуются.
@@ -419,24 +455,27 @@ CoreHost активно развивается.
 };
 
 constexpr message_set polish{
-    .help = uR"(CoreHost %
+    .help = uR"(Narzędzie konfiguracji CoreHost z wiersza poleceń
+v%
 
 Użycie: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Narzędzie konfiguracji CoreHost z wiersza poleceń.
 
   --help        Wyświetl tę pomoc.
   --welcome     Wyświetl powitanie.
   --register    Ustaw CoreHost jako terminal domyślny.
   --unregister  Zresetuj terminal domyślny.
 )",
-    .welcome = uR"(Witamy w CoreHost! (wersja %)
+    .welcome = uR"(CoreHost — nowa nowoczesna konsola Windows
+v%
 
-CoreHost to nowoczesna reimplementacja Windows conhost.
-Oferuje:
-  - Bogate funkcje terminala wirtualnego
-  - Integrację z terminalem domyślnym
-  - Kompaktową i szybką implementację konsoli
+Rozbudowane wsparcie terminala wirtualnego: 27 prywatnych trybów DEC i 72 sekwencje terminala wirtualnego.
+Prawidłowe algorytmy Unicode 17 i zaawansowane renderowanie glifów, w tym kolorowe emoji i tekst dwukierunkowy, od razu po instalacji.
+Nowoczesny stos renderowania: oparty na D3D12, DComposition i DWrite, bez zbędnych warstw translacji i abstrakcji.
+Natywny: jako konsola Windows komunikuje się bezpośrednio z aplikacjami, a jądro jest jedynym mostem.
+Lekki: rdzeń zajmuje tylko 1 MB, a użycie pamięci i pamięci wideo jest mocno zoptymalizowane.
+Szybki: starannie zaprojektowane struktury danych i algorytmy utrzymują wysoką wydajność nawet z rasteryzatorem WARP.
+Bogata personalizacja: 60 opcji konfiguracji.
+Cichy: nie używa CPU ani GPU, gdy okno nie ma fokusu, a aplikacja konsolowa jest nieaktywna.
 
 CoreHost jest w aktywnym rozwoju.
 Opinie i wkład są mile widziane.
@@ -452,24 +491,27 @@ Użyj "chconfig.exe --register", aby ustawić CoreHost jako terminal domyślny.
 };
 
 constexpr message_set turkish{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost komut satırı yapılandırma aracı
+v%
 
 Kullanım: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost komut satırı yapılandırma aracı.
 
   --help        Bu yardımı göster.
   --welcome     Karşılama iletisini göster.
   --register    CoreHost'u varsayılan terminal yap.
   --unregister  Varsayılan terminali sıfırla.
 )",
-    .welcome = uR"(CoreHost'a hoş geldiniz! (sürüm %)
+    .welcome = uR"(CoreHost — yeni modern Windows konsolu
+v%
 
-CoreHost, Windows conhost'un modern bir yeniden uygulamasıdır.
-Şunları sunar:
-  - Zengin sanal terminal özellikleri
-  - Varsayılan terminal entegrasyonu
-  - Kompakt ve hızlı bir konsol uygulaması
+Zengin sanal terminal desteği: 27 DEC özel modu ve 72 sanal terminal dizisi.
+Doğru Unicode 17 algoritmaları, renkli Emoji ve çift yönlü metin dahil gelişmiş glif oluşturmayı kutudan çıktığı gibi sunar.
+Modern işleme yığını: D3D12, DComposition ve DWrite üzerine kurulu; gereksiz çeviri katmanı veya soyutlama yok.
+Yerel: bir Windows konsolu olarak uygulamalarla doğrudan iletişim kurar; tek köprü çekirdektir.
+Hafif: çekirdek yalnızca 1 MB, bellek ve ekran belleği kullanımı yoğun biçimde optimize edildi.
+Hızlı: özenle tasarlanmış veri yapıları ve algoritmalar, WARP rasterleştiricisiyle bile yüksek performansı korur.
+Zengin kişiselleştirme: 60 yapılandırma seçeneği.
+Sessiz: pencere odaklı değilken ve konsol uygulaması etkin değilken CPU veya GPU kullanmaz.
 
 CoreHost aktif olarak geliştirilmektedir.
 Geri bildirim ve katkılar memnuniyetle karşılanır.
@@ -485,24 +527,27 @@ CoreHost'u varsayılan terminal yapmak için "chconfig.exe --register" komutunu 
 };
 
 constexpr message_set dutch{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost-configuratiehulpmiddel voor de opdrachtregel
+v%
 
 Gebruik: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost-configuratiehulpmiddel voor de opdrachtregel.
 
   --help        Deze hulp weergeven.
   --welcome     De welkomstmelding weergeven.
   --register    CoreHost als standaardterminal instellen.
   --unregister  De standaardterminal herstellen.
 )",
-    .welcome = uR"(Welkom bij CoreHost! (versie %)
+    .welcome = uR"(CoreHost — de nieuwe moderne Windows-console
+v%
 
-CoreHost is een moderne herimplementatie van Windows conhost.
-Het biedt:
-  - Uitgebreide virtuele terminalfuncties
-  - Integratie als standaardterminal
-  - Een compacte, snelle console-implementatie
+Uitgebreide ondersteuning voor virtuele terminals: 27 DEC-privémodi en 72 virtuele terminalreeksen.
+Correcte Unicode 17-algoritmen bieden geavanceerde glyph-weergave, inclusief gekleurde emoji's en bidirectionele tekst, direct uit de doos.
+Moderne renderingstack: gebouwd op D3D12, DComposition en DWrite, zonder extra vertaallagen of abstracties.
+Native: als Windows-console communiceert het rechtstreeks met toepassingen, waarbij de kernel de enige brug is.
+Lichtgewicht: de kern is slechts 1 MB, met sterk geoptimaliseerd geheugen- en videogeheugenverbruik.
+Snel: zorgvuldig ontworpen datastructuren en algoritmen houden de prestaties hoog, zelfs met de WARP-rasterizer.
+Uitgebreide personalisatie: 60 configuratieopties.
+Stil: gebruikt geen CPU of GPU wanneer het venster niet actief is en de consoletoepassing inactief is.
 
 CoreHost wordt actief ontwikkeld.
 Feedback en bijdragen zijn welkom.
@@ -518,24 +563,27 @@ Gebruik "chconfig.exe --register" om CoreHost als standaardterminal in te stelle
 };
 
 constexpr message_set hindi{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost कमांड-लाइन कॉन्फ़िगरेशन टूल।
+v%
 
 उपयोग: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost कमांड-लाइन कॉन्फ़िगरेशन टूल।
 
   --help        यह सहायता दिखाएँ।
   --welcome     स्वागत संदेश दिखाएँ।
   --register    CoreHost को डिफ़ॉल्ट टर्मिनल बनाएँ।
   --unregister  डिफ़ॉल्ट टर्मिनल रीसेट करें।
 )",
-    .welcome = uR"(CoreHost में आपका स्वागत है! (संस्करण %)
+    .welcome = uR"(CoreHost — नया आधुनिक Windows कंसोल
+v%
 
-CoreHost Windows conhost का एक आधुनिक पुनःकार्यान्वयन है।
-यह प्रदान करता है:
-  - समृद्ध वर्चुअल टर्मिनल सुविधाएँ
-  - डिफ़ॉल्ट टर्मिनल एकीकरण
-  - एक संक्षिप्त और तेज़ कंसोल कार्यान्वयन
+समृद्ध वर्चुअल टर्मिनल समर्थन: 27 DEC निजी मोड और 72 वर्चुअल टर्मिनल अनुक्रम।
+सही Unicode 17 एल्गोरिदम, रंगीन Emoji और द्विदिश पाठ सहित उन्नत ग्लिफ़ रेंडरिंग बिना किसी अतिरिक्त सेटअप के प्रदान करते हैं।
+आधुनिक रेंडरिंग स्टैक: D3D12, DComposition और DWrite पर आधारित, बिना अतिरिक्त अनुवाद परतों या अमूर्तनों के।
+नेटिव: Windows कंसोल के रूप में यह ऐप्लिकेशन से सीधे संवाद करता है; कर्नेल ही एकमात्र सेतु है।
+हल्का: कोर केवल 1 MB है, और मेमोरी व वीडियो मेमोरी के उपयोग को अत्यधिक अनुकूलित किया गया है।
+तेज़: सावधानी से डिज़ाइन किए गए डेटा स्ट्रक्चर और एल्गोरिदम WARP रास्टराइज़र के साथ भी उच्च प्रदर्शन बनाए रखते हैं।
+समृद्ध वैयक्तिकरण: 60 कॉन्फ़िगरेशन विकल्प।
+शांत: जब विंडो फ़ोकस में न हो और कंसोल ऐप निष्क्रिय हो, तब कोई CPU या GPU उपयोग नहीं करता।
 
 CoreHost सक्रिय रूप से विकसित किया जा रहा है।
 प्रतिक्रिया और योगदान का स्वागत है।
@@ -551,24 +599,27 @@ CoreHost को डिफ़ॉल्ट टर्मिनल बनाने �
 };
 
 constexpr message_set bengali{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost কমান্ড-লাইন কনফিগারেশন টুল।
+v%
 
 ব্যবহার: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost কমান্ড-লাইন কনফিগারেশন টুল।
 
   --help        এই সাহায্য দেখান।
   --welcome     স্বাগত বার্তা দেখান।
   --register    CoreHost-কে ডিফল্ট টার্মিনাল সেট করুন।
   --unregister  ডিফল্ট টার্মিনাল রিসেট করুন।
 )",
-    .welcome = uR"(CoreHost-এ স্বাগতম! (সংস্করণ %)
+    .welcome = uR"(CoreHost — নতুন আধুনিক Windows কনসোল
+v%
 
-CoreHost হলো Windows conhost-এর একটি আধুনিক পুনরায় বাস্তবায়ন।
-এটি প্রদান করে:
-  - সমৃদ্ধ ভার্চুয়াল টার্মিনাল বৈশিষ্ট্য
-  - ডিফল্ট টার্মিনাল ইন্টিগ্রেশন
-  - একটি সংক্ষিপ্ত, দ্রুত কনসোল বাস্তবায়ন
+সমৃদ্ধ ভার্চুয়াল টার্মিনাল সমর্থন: 27টি DEC ব্যক্তিগত মোড এবং 72টি ভার্চুয়াল টার্মিনাল ক্রম।
+সঠিক Unicode 17 অ্যালগরিদম, রঙিন Emoji ও দ্বিমুখী লেখা সহ উন্নত গ্লিফ রেন্ডারিং বাক্সের বাইরে প্রস্তুত করে।
+আধুনিক রেন্ডারিং স্ট্যাক: D3D12, DComposition ও DWrite-ভিত্তিক, অতিরিক্ত অনুবাদ স্তর বা বিমূর্তন ছাড়াই।
+নেটিভ: একটি Windows কনসোল হিসেবে এটি সরাসরি অ্যাপ্লিকেশনগুলির সাথে যোগাযোগ করে; কার্নেলই একমাত্র সেতু।
+হালকা: কোর মাত্র 1 MB, এবং মেমরি ও ভিডিও মেমোরির ব্যবহার অত্যন্ত অপটিমাইজ করা হয়েছে।
+দ্রুত: সতর্কভাবে ডিজাইন করা ডেটা স্ট্রাকচার ও অ্যালগরিদম WARP রাস্টারাইজার সত্ত্বেও উচ্চ পারফরম্যান্স বজায় রাখে।
+সমৃদ্ধ ব্যক্তিগতকরণ: 60টি কনফিগারেশন বিকল্প।
+নীরব: উইন্ডো ফোকাসে না থাকলে এবং কনসোল অ্যাপ নিষ্ক্রিয় থাকলে কোনো CPU বা GPU ব্যবহার করে না।
 
 CoreHost সক্রিয়ভাবে উন্নত হচ্ছে।
 মতামত ও অবদান স্বাগত।
@@ -584,24 +635,27 @@ CoreHost-কে ডিফল্ট টার্মিনাল করতে "chc
 };
 
 constexpr message_set arabic{
-    .help = uR"(CoreHost %
+    .help = uR"(أداة تكوين CoreHost من سطر الأوامر
+v%
 
 الاستخدام: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-أداة تكوين CoreHost من سطر الأوامر.
 
   --help        عرض هذه المساعدة.
   --welcome     عرض رسالة الترحيب.
   --register    تعيين CoreHost كطرفية افتراضية.
   --unregister  إعادة تعيين الطرفية الافتراضية.
 )",
-    .welcome = uR"(مرحبًا بك في CoreHost! (الإصدار %)
+    .welcome = uR"(CoreHost — وحدة التحكم الحديثة الجديدة في Windows
+v%
 
-CoreHost هي إعادة تنفيذ حديثة لـ Windows conhost.
-توفّر:
-  - ميزات غنية للطرفية الافتراضية
-  - التكامل كطرفية افتراضية
-  - تنفيذ مدمج وسريع لوحدة التحكم
+دعم غني للطرفيات الافتراضية: 27 وضعًا خاصًا بـ DEC و72 تسلسلًا للطرفية الافتراضية.
+توفّر خوارزميات Unicode 17 الصحيحة عرضًا محسّنًا للرموز، بما في ذلك الرموز التعبيرية الملونة والنص ثنائي الاتجاه، بشكل جاهز للاستخدام.
+مكدس عرض حديث: مبني على D3D12 وDComposition وDWrite، دون طبقات ترجمة أو تجريدات إضافية.
+أصلي: بوصفه وحدة تحكم Windows، يتواصل مباشرة مع التطبيقات، والنواة هي الجسر الوحيد.
+خفيف: النواة بحجم 1 MB فقط، مع استخدام محسّن للغاية للذاكرة وذاكرة الفيديو.
+سريع: هياكل البيانات والخوارزميات المصممة بعناية تحافظ على أداء عالٍ حتى مع مُنقّط WARP.
+تخصيص غني: 60 خيار تكوين.
+هادئ: لا يستخدم أي CPU أو GPU عندما لا تكون النافذة في التركيز وتكون تطبيق وحدة التحكم غير نشط.
 
 يجري تطوير CoreHost بنشاط.
 نرحب بالملاحظات والمساهمات.
@@ -617,24 +671,27 @@ CoreHost هي إعادة تنفيذ حديثة لـ Windows conhost.
 };
 
 constexpr message_set urdu{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost کا کمانڈ لائن کنفیگریشن ٹول۔
+v%
 
 استعمال: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost کا کمانڈ لائن کنفیگریشن ٹول۔
 
   --help        یہ مدد دکھائیں۔
   --welcome     خوش آمدید پیغام دکھائیں۔
   --register    CoreHost کو ڈیفالٹ ٹرمینل بنائیں۔
   --unregister  ڈیفالٹ ٹرمینل ری سیٹ کریں۔
 )",
-    .welcome = uR"(CoreHost میں خوش آمدید! (ورژن %)
+    .welcome = uR"(CoreHost — نیا جدید Windows کنسول
+v%
 
-CoreHost Windows conhost کا ایک جدید نفاذ ہے۔
-یہ فراہم کرتا ہے:
-  - بھرپور ورچوئل ٹرمینل خصوصیات
-  - ڈیفالٹ ٹرمینل انٹیگریشن
-  - ایک مختصر، تیز کنسول نفاذ
+بھرپور ورچوئل ٹرمینل سپورٹ: 27 DEC نجی موڈز اور 72 ورچوئل ٹرمینل ترتیب۔
+درست Unicode 17 الگورتھم، رنگین Emoji اور دو طرفہ متن سمیت جدید گلائف رینڈرنگ فوری طور پر فراہم کرتے ہیں۔
+جدید رینڈرنگ اسٹیک: D3D12، DComposition اور DWrite پر مبنی، بغیر اضافی ترجمے کی تہوں یا تجرید کے۔
+نیٹو: Windows کنسول کی حیثیت سے یہ ایپلیکیشنز سے براہ راست مواصلت کرتا ہے، اور کرنل ہی واحد پل ہے۔
+ہلکا: کور صرف 1 MB ہے، اور میموری و ویڈیو میموری کا استعمال انتہائی بہتر بنایا گیا ہے۔
+تیز: احتیاط سے ڈیزائن کردہ ڈیٹا اسٹرکچرز اور الگورتھم WARP راسٹرائزر کے ساتھ بھی اعلیٰ کارکردگی برقرار رکھتے ہیں۔
+بھرپور ذاتی نوعیت: 60 کنفیگریشن آپشنز۔
+خاموش: جب ونڈو فوکس میں نہ ہو اور کنسول ایپ غیر فعال ہو تو کوئی CPU یا GPU استعمال نہیں کرتا۔
 
 CoreHost فعال طور پر تیار ہو رہا ہے۔
 رائے اور تعاون کا خیر مقدم ہے۔
@@ -650,24 +707,27 @@ CoreHost کو ڈیفالٹ ٹرمینل بنانے کے لیے "chconfig.exe --r
 };
 
 constexpr message_set indonesian{
-    .help = uR"(CoreHost %
+    .help = uR"(Alat konfigurasi CoreHost untuk baris perintah
+v%
 
 Penggunaan: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Alat konfigurasi CoreHost untuk baris perintah.
 
   --help        Tampilkan bantuan ini.
   --welcome     Tampilkan pesan selamat datang.
   --register    Jadikan CoreHost sebagai terminal default.
   --unregister  Setel ulang terminal default.
 )",
-    .welcome = uR"(Selamat datang di CoreHost! (versi %)
+    .welcome = uR"(CoreHost — konsol Windows modern yang baru
+v%
 
-CoreHost adalah implementasi ulang Windows conhost yang modern.
-Fitur:
-  - Fitur terminal virtual yang lengkap
-  - Integrasi terminal default
-  - Implementasi konsol yang ringkas dan cepat
+Dukungan terminal virtual yang kaya: 27 mode pribadi DEC dan 72 urutan terminal virtual.
+Algoritma Unicode 17 yang benar menghadirkan rendering glyph canggih, termasuk Emoji berwarna dan teks dua arah, siap pakai.
+Tumpukan rendering modern: dibangun di atas D3D12, DComposition, dan DWrite, tanpa lapisan terjemahan atau abstraksi tambahan.
+Native: sebagai konsol Windows, ia berkomunikasi langsung dengan aplikasi, dengan kernel sebagai satu-satunya jembatan.
+Ringan: inti hanya 1 MB, dengan penggunaan memori dan memori video yang sangat dioptimalkan.
+Cepat: struktur data dan algoritma yang dirancang cermat menjaga performa tinggi bahkan dengan rasterizer WARP.
+Personalisasi lengkap: 60 opsi konfigurasi.
+Senyap: tidak menggunakan CPU atau GPU saat jendela tidak fokus dan aplikasi konsol tidak aktif.
 
 CoreHost sedang dikembangkan secara aktif.
 Masukan dan kontribusi sangat diterima.
@@ -683,24 +743,27 @@ Gunakan "chconfig.exe --register" untuk menjadikan CoreHost sebagai terminal def
 };
 
 constexpr message_set vietnamese{
-    .help = uR"(CoreHost %
+    .help = uR"(Công cụ cấu hình dòng lệnh của CoreHost
+v%
 
 Cách dùng: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Công cụ cấu hình dòng lệnh của CoreHost.
 
   --help        Hiển thị trợ giúp này.
   --welcome     Hiển thị thông báo chào mừng.
   --register    Đặt CoreHost làm terminal mặc định.
   --unregister  Đặt lại terminal mặc định.
 )",
-    .welcome = uR"(Chào mừng bạn đến với CoreHost! (phiên bản %)
+    .welcome = uR"(CoreHost — bảng điều khiển Windows hiện đại mới
+v%
 
-CoreHost là bản triển khai lại hiện đại của Windows conhost.
-Các tính năng:
-  - Nhiều tính năng terminal ảo
-  - Tích hợp terminal mặc định
-  - Bản triển khai console gọn nhẹ, nhanh chóng
+Hỗ trợ terminal ảo phong phú: 27 chế độ riêng DEC và 72 chuỗi terminal ảo.
+Thuật toán Unicode 17 chính xác mang lại kết xuất glyph nâng cao, bao gồm Emoji màu và văn bản hai chiều, sẵn sàng sử dụng.
+Ngăn xếp kết xuất hiện đại: xây dựng trên D3D12, DComposition và DWrite, không có lớp dịch hay trừu tượng thừa.
+Nguyên bản: là bảng điều khiển Windows, nó giao tiếp trực tiếp với ứng dụng, nhân là cầu nối duy nhất.
+Nhẹ: phần lõi chỉ 1 MB, với việc sử dụng bộ nhớ và bộ nhớ video được tối ưu hóa cao.
+Nhanh: cấu trúc dữ liệu và thuật toán được thiết kế kỹ lưỡng duy trì hiệu năng cao ngay cả với bộ rasterizer WARP.
+Cá nhân hóa phong phú: 60 tùy chọn cấu hình.
+Yên tĩnh: không dùng CPU hay GPU khi cửa sổ không được chọn và ứng dụng bảng điều khiển không hoạt động.
 
 CoreHost đang được phát triển tích cực.
 Rất mong nhận được phản hồi và đóng góp.
@@ -716,24 +779,27 @@ Dùng "chconfig.exe --register" để đặt CoreHost làm terminal mặc địn
 };
 
 constexpr message_set marathi{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost कमांड-लाइन कॉन्फिगरेशन साधन
+v%
 
 वापर: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost कमांड-लाइन कॉन्फिगरेशन साधन.
 
   --help        ही मदत दाखवा.
   --welcome     स्वागत संदेश दाखवा.
   --register    CoreHost ला डिफॉल्ट टर्मिनल म्हणून सेट करा.
   --unregister  डिफॉल्ट टर्मिनल रीसेट करा.
 )",
-    .welcome = uR"(CoreHost मध्ये आपले स्वागत आहे! (आवृत्ती %)
+    .welcome = uR"(CoreHost — नवीन आधुनिक Windows कन्सोल
+v%
 
-CoreHost हे Windows conhost चे आधुनिक पुनर्रचना आहे.
-हे प्रदान करते:
-  - समृद्ध व्हर्च्युअल टर्मिनल वैशिष्ट्ये
-  - डिफॉल्ट टर्मिनल एकत्रीकरण
-  - संक्षिप्त आणि वेगवान कन्सोल अंमलबजावणी
+समृद्ध व्हर्च्युअल टर्मिनल समर्थन: 27 DEC खाजगी मोड आणि 72 व्हर्च्युअल टर्मिनल अनुक्रम.
+योग्य Unicode 17 अल्गोरिदम, रंगीत Emoji आणि द्विदिश मजकूरासह प्रगत ग्लिफ रेंडरिंग तयार वापरासाठी देतात.
+आधुनिक रेंडरिंग स्टॅक: D3D12, DComposition आणि DWrite वर आधारित, अतिरिक्त भाषांतर स्तर किंवा अमूर्तता नाहीत.
+नेटिव्ह: Windows कन्सोल म्हणून ते ॲप्लिकेशन्सशी थेट संवाद साधते आणि कर्नल हाच एकमेव पूल आहे.
+हलका: कोर फक्त 1 MB आहे, आणि मेमरी व व्हिडिओ मेमरीचा वापर अत्यंत अनुकूलित केला आहे.
+वेगवान: काळजीपूर्वक डिझाइन केलेली डेटा स्ट्रक्चर आणि अल्गोरिदम WARP रास्टराइझरसहही उच्च कार्यक्षमता राखतात.
+समृद्ध वैयक्तिकरण: 60 कॉन्फिगरेशन पर्याय.
+शांत: विंडो फोकसमध्ये नसताना आणि कन्सोल ॲप निष्क्रिय असताना कोणताही CPU किंवा GPU वापरत नाही.
 
 CoreHost सक्रियपणे विकसित केले जात आहे.
 अभिप्राय आणि योगदानाचे स्वागत आहे.
@@ -749,24 +815,27 @@ CoreHost ला डिफॉल्ट टर्मिनल करण्या�
 };
 
 constexpr message_set telugu{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost కమాండ్-లైన్ కాన్ఫిగరేషన్ సాధనం
+v%
 
 వినియోగం: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost కమాండ్-లైన్ కాన్ఫిగరేషన్ సాధనం.
 
   --help        ఈ సహాయాన్ని చూపించు.
   --welcome     స్వాగత సందేశాన్ని చూపించు.
   --register    CoreHostని డిఫాల్ట్ టెర్మినల్గా సెట్ చేయి.
   --unregister  డిఫాల్ట్ టెర్మినల్ను రీసెట్ చేయి.
 )",
-    .welcome = uR"(CoreHostకి స్వాగతం! (వెర్షన్ %)
+    .welcome = uR"(CoreHost — కొత్త ఆధునిక Windows కన్సోల్
+v%
 
-CoreHost అనేది Windows conhost యొక్క ఆధునిక పునఃఅమలు.
-ఇది అందిస్తుంది:
-  - సుసంపన్నమైన వర్చువల్ టెర్మినల్ లక్షణాలు
-  - డిఫాల్ట్ టెర్మినల్ ఇంటిగ్రేషన్
-  - సంక్షిప్తమైన, వేగవంతమైన కన్సోల్ అమలు
+సుసంపన్నమైన వర్చువల్ టెర్మినల్ మద్దతు: 27 DEC ప్రైవేట్ మోడ్‌లు మరియు 72 వర్చువల్ టెర్మినల్ సీక్వెన్స్‌లు.
+సరైన Unicode 17 అల్గోరిథమ్‌లు రంగుల Emoji మరియు ద్విదిశ టెక్స్ట్‌తో సహా అధునాతన గ్లిఫ్ రెండరింగ్‌ను వెంటనే అందిస్తాయి.
+ఆధునిక రెండరింగ్ స్టాక్: D3D12, DComposition మరియు DWrite ఆధారితం, అదనపు అనువాద పొరలు లేదా నైరూప్యతలు లేవు.
+స్థానికం: Windows కన్సోల్‌గా ఇది అప్లికేషన్‌లతో నేరుగా కమ్యూనికేట్ చేస్తుంది; కెర్నల్ మాత్రమే ఏకైక వంతెన.
+తేలికైనది: కోర్ కేవలం 1 MB, మెమరీ మరియు వీడియో మెమరీ వినియోగం అత్యంత ఆప్టిమైజ్ చేయబడింది.
+వేగవంతం: జాగ్రత్తగా రూపొందించిన డేటా స్ట్రక్చర్లు మరియు అల్గోరిథమ్‌లు WARP రాస్టరైజర్‌తో కూడా అధిక పనితీరును నిలుపుకుంటాయి.
+సుసంపన్నమైన వ్యక్తిగతీకరణ: 60 కాన్ఫిగరేషన్ ఎంపికలు.
+నిశ్శబ్దం: విండో ఫోకస్‌లో లేనప్పుడు మరియు కన్సోల్ యాప్ నిష్క్రియంగా ఉన్నప్పుడు ఏ CPU లేదా GPUని ఉపయోగించదు.
 
 CoreHost చురుకుగా అభివృద్ధి చెందుతోంది.
 అభిప్రాయాలు మరియు సహకారాలకు స్వాగతం.
@@ -782,24 +851,27 @@ CoreHostని డిఫాల్ట్ టెర్మినల్గా చే
 };
 
 constexpr message_set tamil{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost கட்டளைவரி உள்ளமைப்புக் கருவி
+v%
 
 பயன்பாடு: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost கட்டளைவரி உள்ளமைப்புக் கருவி.
 
   --help        இந்த உதவியைக் காட்டு.
   --welcome     வரவேற்பு செய்தியைக் காட்டு.
   --register    CoreHost-ஐ இயல்புநிலை முனையமாக அமை.
   --unregister  இயல்புநிலை முனையத்தை மீட்டமை.
 )",
-    .welcome = uR"(CoreHost-க்கு வரவேற்கிறோம்! (பதிப்பு %)
+    .welcome = uR"(CoreHost — புதிய நவீன Windows கன்சோல்
+v%
 
-CoreHost என்பது Windows conhost-இன் நவீன மறுஅமலாக்கம்.
-இது வழங்குவது:
-  - வளமான மெய்நிகர் முனைய அம்சங்கள்
-  - இயல்புநிலை முனைய ஒருங்கிணைப்பு
-  - சுருக்கமான, வேகமான கன்சோல் செயலாக்கம்
+வளமான மெய்நிகர் முனைய ஆதரவு: 27 DEC தனிப்பட்ட முறைகள் மற்றும் 72 மெய்நிகர் முனைய வரிசைகள்.
+சரியான Unicode 17 வழிமுறைகள் வண்ண Emoji மற்றும் இரு திசை உரையுடன் மேம்பட்ட கிளிஃப் வழங்கலை உடனடியாக வழங்குகின்றன.
+நவீன வழங்கல் அடுக்கு: D3D12, DComposition மற்றும் DWrite அடிப்படையில், கூடுதல் மொழிபெயர்ப்பு அடுக்குகள் அல்லது சுருக்கங்கள் இல்லை.
+நேட்டிவ்: Windows கன்சோலாக இது பயன்பாடுகளுடன் நேரடியாகத் தொடர்பு கொள்கிறது; கெர்னலே ஒரே பாலம்.
+இலகுவானது: மையம் வெறும் 1 MB, நினைவகம் மற்றும் வீடியோ நினைவகப் பயன்பாடு மிகவும் உகந்ததாக்கப்பட்டுள்ளது.
+வேகமானது: கவனமாக வடிவமைக்கப்பட்ட தரவுக் கட்டமைப்புகளும் வழிமுறைகளும் WARP ராஸ்டரைசருடன் கூட உயர் செயல்திறனைத் தக்கவைக்கின்றன.
+வளமான தனிப்பயனாக்கம்: 60 உள்ளமைப்பு விருப்பங்கள்.
+அமைதி: சாளரம் கவனம் பெறாதபோது மற்றும் கன்சோல் பயன்பாடு செயலற்றதாக இருக்கும்போது எந்த CPU அல்லது GPU-வையும் பயன்படுத்தாது.
 
 CoreHost தீவிரமாக உருவாக்கப்பட்டு வருகிறது.
 கருத்துக்களும் பங்களிப்புகளும் வரவேற்கப்படுகின்றன.
@@ -815,24 +887,27 @@ CoreHost-ஐ இயல்புநிலை முனையமாக அமை�
 };
 
 constexpr message_set gujarati{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost કમાન્ડ-લાઇન રૂપરેખાંકન સાધન
+v%
 
 વપરાશ: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost કમાન્ડ-લાઇન રૂપરેખાંકન સાધન.
 
   --help        આ મદદ બતાવો.
   --welcome     સ્વાગત સંદેશ બતાવો.
   --register    CoreHost ને ડિફોલ્ટ ટર્મિનલ તરીકે સેટ કરો.
   --unregister  ડિફોલ્ટ ટર્મિનલ રીસેટ કરો.
 )",
-    .welcome = uR"(CoreHost માં આપનું સ્વાગત છે! (આવૃત્તિ %)
+    .welcome = uR"(CoreHost — નવું આધુનિક Windows કન્સોલ
+v%
 
-CoreHost એ Windows conhost નું આધુનિક પુનઃઅમલ છે.
-તે પ્રદાન કરે છે:
-  - સમૃદ્ધ વર્ચ્યુઅલ ટર્મિનલ સુવિધાઓ
-  - ડિફોલ્ટ ટર્મિનલ એકીકરણ
-  - સંક્ષિપ્ત, ઝડપી કન્સોલ અમલ
+સમૃદ્ધ વર્ચ્યુઅલ ટર્મિનલ સપોર્ટ: 27 DEC ખાનગી મોડ્સ અને 72 વર્ચ્યુઅલ ટર્મિનલ ક્રમ.
+યોગ્ય Unicode 17 અલ્ગોરિધમ્સ રંગીન Emoji અને દ્વિદિશ લખાણ સહિત અદ્યતન ગ્લિફ રેન્ડરિંગ તરત જ પ્રદાન કરે છે.
+આધુનિક રેન્ડરિંગ સ્ટેક: D3D12, DComposition અને DWrite પર આધારિત, વધારાના અનુવાદ સ્તરો કે અમૂર્તતાઓ વિના.
+નેટિવ: Windows કન્સોલ તરીકે તે એપ્લિકેશન્સ સાથે સીધું સંચાર કરે છે, અને કર્નલ જ એકમાત્ર પુલ છે.
+હલકું: કોર માત્ર 1 MB છે, અને મેમરી તથા વિડિઓ મેમરીનો ઉપયોગ અત્યંત ઑપ્ટિમાઇઝ કરાયો છે.
+ઝડપી: કાળજીપૂર્વક ડિઝાઇન કરેલા ડેટા સ્ટ્રક્ચર્સ અને અલ્ગોરિધમ્સ WARP રાસ્ટરાઇઝર સાથે પણ ઉચ્ચ પ્રદર્શન જાળવી રાખે છે.
+સમૃદ્ધ વૈયક્તિકરણ: 60 રૂપરેખાંકન વિકલ્પો.
+શાંત: વિન્ડો ફોકસમાં ન હોય અને કન્સોલ એપ્લિકેશન નિષ્ક્રિય હોય ત્યારે કોઈ CPU કે GPU વાપરતું નથી.
 
 CoreHost સક્રિય રીતે વિકસાવવામાં આવી રહ્યું છે.
 પ્રતિસાદ અને યોગદાનનું સ્વાગત છે.
@@ -848,24 +923,27 @@ CoreHost ને ડિફોલ્ટ ટર્મિનલ બનાવવા "
 };
 
 constexpr message_set punjabi{
-    .help = uR"(CoreHost %
+    .help = uR"(CoreHost ਕਮਾਂਡ-ਲਾਈਨ ਸੰਰਚਨਾ ਟੂਲ।
+v%
 
 ਵਰਤੋਂ: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-CoreHost ਕਮਾਂਡ-ਲਾਈਨ ਸੰਰਚਨਾ ਟੂਲ।
 
   --help        ਇਹ ਮਦਦ ਦਿਖਾਓ।
   --welcome     ਸਵਾਗਤ ਸੁਨੇਹਾ ਦਿਖਾਓ।
   --register    CoreHost ਨੂੰ ਡਿਫਾਲਟ ਟਰਮੀਨਲ ਵਜੋਂ ਸੈੱਟ ਕਰੋ।
   --unregister  ਡਿਫਾਲਟ ਟਰਮੀਨਲ ਰੀਸੈਟ ਕਰੋ।
 )",
-    .welcome = uR"(CoreHost ਵਿੱਚ ਤੁਹਾਡਾ ਸਵਾਗਤ ਹੈ! (ਵਰਜਨ %)
+    .welcome = uR"(CoreHost — ਨਵਾਂ ਆਧੁਨਿਕ Windows ਕੰਸੋਲ
+v%
 
-CoreHost Windows conhost ਦਾ ਆਧੁਨਿਕ ਮੁੜ-ਅਮਲ ਹੈ।
-ਇਹ ਪ੍ਰਦਾਨ ਕਰਦਾ ਹੈ:
-  - ਸਮ੍ਰਿੱਧ ਵਰਚੂਅਲ ਟਰਮੀਨਲ ਵਿਸ਼ੇਸ਼ਤਾਵਾਂ
-  - ਡਿਫਾਲਟ ਟਰਮੀਨਲ ਏਕੀਕਰਣ
-  - ਸੰਖੇਪ ਅਤੇ ਤੇਜ਼ ਕੰਸੋਲ ਅਮਲ
+ਸਮ੍ਰਿੱਧ ਵਰਚੂਅਲ ਟਰਮੀਨਲ ਸਹਾਇਤਾ: 27 DEC ਨਿੱਜੀ ਮੋਡ ਅਤੇ 72 ਵਰਚੂਅਲ ਟਰਮੀਨਲ ਕ੍ਰਮ।
+ਸਹੀ Unicode 17 ਐਲਗੋਰਿਦਮ ਰੰਗੀਨ Emoji ਅਤੇ ਦੁਵੱਲੇ ਟੈਕਸਟ ਸਮੇਤ ਉੱਨਤ ਗਲਾਈਫ ਰੈਂਡਰਿੰਗ ਤੁਰੰਤ ਪ੍ਰਦਾਨ ਕਰਦੇ ਹਨ।
+ਆਧੁਨਿਕ ਰੈਂਡਰਿੰਗ ਸਟੈਕ: D3D12, DComposition ਅਤੇ DWrite 'ਤੇ ਅਧਾਰਤ, ਵਾਧੂ ਅਨੁਵਾਦ ਪਰਤਾਂ ਜਾਂ ਅਮੂਰਤੀਕਰਣ ਤੋਂ ਬਿਨਾਂ।
+ਨੇਟਿਵ: Windows ਕੰਸੋਲ ਵਜੋਂ ਇਹ ਐਪਲੀਕੇਸ਼ਨਾਂ ਨਾਲ ਸਿੱਧਾ ਸੰਚਾਰ ਕਰਦਾ ਹੈ, ਅਤੇ ਕਰਨਲ ਹੀ ਇਕਮਾਤਰ ਪੁਲ ਹੈ।
+ਹਲਕਾ: ਕੋਰ ਸਿਰਫ਼ 1 MB ਹੈ, ਅਤੇ ਮੈਮੋਰੀ ਤੇ ਵੀਡੀਓ ਮੈਮੋਰੀ ਦੀ ਵਰਤੋਂ ਬਹੁਤ ਅਨੁਕੂਲ ਕੀਤੀ ਗਈ ਹੈ।
+ਤੇਜ਼: ਧਿਆਨ ਨਾਲ ਡਿਜ਼ਾਈਨ ਕੀਤੇ ਡੇਟਾ ਸਟ੍ਰਕਚਰ ਅਤੇ ਐਲਗੋਰਿਦਮ WARP ਰਾਸਟਰਾਈਜ਼ਰ ਨਾਲ ਵੀ ਉੱਚ ਕਾਰਗੁਜ਼ਾਰੀ ਬਣਾਈ ਰੱਖਦੇ ਹਨ।
+ਸਮ੍ਰਿੱਧ ਵਿਅਕਤੀਗਤਕਰਨ: 60 ਕੌਨਫਿਗਰੇਸ਼ਨ ਵਿਕਲਪ।
+ਸ਼ਾਂਤ: ਵਿੰਡੋ ਫੋਕਸ ਵਿੱਚ ਨਾ ਹੋਵੇ ਅਤੇ ਕੰਸੋਲ ਐਪਲੀਕੇਸ਼ਨ ਅਕਿਰਿਆਸ਼ੀਲ ਹੋਵੇ ਤਾਂ ਕੋਈ CPU ਜਾਂ GPU ਵਰਤਦਾ ਨਹੀਂ।
 
 CoreHost ਸਰਗਰਮੀ ਨਾਲ ਵਿਕਸਿਤ ਕੀਤਾ ਜਾ ਰਿਹਾ ਹੈ।
 ਫੀਡਬੈਕ ਅਤੇ ਯੋਗਦਾਨ ਦਾ ਸਵਾਗਤ ਹੈ।
@@ -881,24 +959,27 @@ CoreHost ਨੂੰ ਡਿਫਾਲਟ ਟਰਮੀਨਲ ਬਣਾਉਣ ਲਈ 
 };
 
 constexpr message_set persian{
-    .help = uR"(CoreHost %
+    .help = uR"(ابزار پیکربندی خط فرمان CoreHost
+v%
 
 استفاده: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-ابزار پیکربندی خط فرمان CoreHost.
 
   --help        نمایش این راهنما.
   --welcome     نمایش پیام خوش‌آمدگویی.
   --register    تنظیم CoreHost به‌عنوان ترمینال پیش‌فرض.
   --unregister  بازنشانی ترمینال پیش‌فرض.
 )",
-    .welcome = uR"(به CoreHost خوش آمدید! (نسخه %)
+    .welcome = uR"(CoreHost — کنسول مدرن جدید Windows
+v%
 
-CoreHost یک پیاده‌سازی مدرن از Windows conhost است.
-امکانات:
-  - قابلیت‌های غنی ترمینال مجازی
-  - یکپارچگی با ترمینال پیش‌فرض
-  - پیاده‌سازی فشرده و سریع کنسول
+پشتیبانی غنی از ترمینال مجازی: 27 حالت خصوصی DEC و 72 دنباله ترمینال مجازی.
+الگوریتم‌های صحیح Unicode 17 رندر پیشرفته گلیف‌ها، شامل ایموجی‌های رنگی و متن دوطرفه، را آماده استفاده می‌کنند.
+پشته رندر مدرن: بر پایه D3D12، DComposition و DWrite، بدون لایه‌های ترجمه یا انتزاع اضافی.
+راستین: به‌عنوان کنسول Windows، مستقیماً با برنامه‌ها ارتباط برقرار می‌کند و هسته تنها پل است.
+سبک: هسته فقط 1 MB است و استفاده از حافظه و حافظه ویدئویی به‌شدت بهینه شده است.
+سریع: ساختارهای داده و الگوریتم‌های دقیق حتی با رسترکننده WARP عملکرد بالا را حفظ می‌کنند.
+شخصی‌سازی غنی: 60 گزینه پیکربندی.
+بی‌صدا: زمانی که پنجره فوکوس ندارد و برنامه کنسول غیرفعال است، از CPU یا GPU استفاده نمی‌کند.
 
 CoreHost به‌طور فعال در حال توسعه است.
 بازخورد و مشارکت‌ها استقبال می‌شوند.
@@ -914,24 +995,27 @@ CoreHost به‌طور فعال در حال توسعه است.
 };
 
 constexpr message_set pashto{
-    .help = uR"(CoreHost %
+    .help = uR"(د CoreHost د کمانډ کرښې تنظیماتو وسیله
+v%
 
 کارول: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-د CoreHost د کمانډ کرښې تنظیماتو وسیله.
 
   --help        دا مرسته وښایاست.
   --welcome     د ښه راغلاست پیغام وښایاست.
   --register    CoreHost د ډیفالټ ټرمینل په توګه تنظیم کړئ.
   --unregister  ډیفالټ ټرمینل بیا تنظیم کړئ.
 )",
-    .welcome = uR"(CoreHost ته ښه راغلاست! (نسخه %)
+    .welcome = uR"(CoreHost — د Windows نوی عصري کنسول
+v%
 
-CoreHost د Windows conhost یو عصري بیا پلي کول دی.
-دا وړاندې کوي:
-  - د مجازي ټرمینل بډایه ځانګړتیاوې
-  - د ډیفالټ ټرمینل ادغام
-  - یو لنډ او ګړندی کنسول پلي کول
+د مجازي ټرمینل بډایه ملاتړ: 27 د DEC خصوصي حالتونه او 72 د مجازي ټرمینل ترتیبونه.
+د Unicode 17 سم الګوریتمونه، په ګډون د رنګین Emoji او دوه اړخیز متن، پرمختللي ګلیف رینډرینګ چمتو کوي.
+عصري رینډرینګ سټک: د D3D12، DComposition او DWrite پر ولاړ، پرته له اضافي ژباړې پرتونو یا خلاصون.
+اصلي: د Windows کنسول په توګه، دا له اپلیکیشنونو سره مستقیم اړیکه نیسي، او کرنل یوازینی پل دی.
+سپک: هسته یوازې 1 MB دی، او د حافظې او ویډیو حافظې کارول ډېر ښه شوي دي.
+ګړندی: په احتیاط ډیزاین شوي ډیټا جوړښتونه او الګوریتمونه د WARP راسټرائزر سره هم لوړ فعالیت ساتي.
+بډایه شخصي کول: 60 د تنظیماتو اختیارونه.
+غلی: کله چې کړکۍ فوکس ونلري او د کنسول اپلیکیشن غیر فعال وي، هیڅ CPU یا GPU نه کاروي.
 
 CoreHost په فعاله توګه وده کوي.
 بازخورد او مرسته ښه راغلاست.
@@ -947,24 +1031,27 @@ CoreHost د ډیفالټ ټرمینل په توګه د تنظیم لپاره "ch
 };
 
 constexpr message_set hausa{
-    .help = uR"(CoreHost %
+    .help = uR"(Kayan aikin daidaita CoreHost na layin umarni
+v%
 
 Amfani: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Kayan aikin daidaita CoreHost na layin umarni.
 
   --help        Nuna wannan taimakon.
   --welcome     Nuna saƙon maraba.
   --register    Saita CoreHost a matsayin Terminal na asali.
   --unregister  Sake saita Terminal na asali.
 )",
-    .welcome = uR"(Barka da zuwa CoreHost! (siga %)
+    .welcome = uR"(CoreHost — sabon salon console na Windows
+v%
 
-CoreHost sabon aiwatarwa ne na Windows conhost.
-Yana bayarwa:
-  - Fasaloli masu yawa na Terminal na ƙira
-  - Haɗin kai da Terminal na asali
-  - Ƙuntataccen, saurin aiwatarwa na console
+Babban tallafi ga Terminal na ƙira: 27 DEC masu zaman kansu da 72 jerin Terminal na ƙira.
+Daidaitattun algorithms na Unicode 17 suna ba da haɓɓaka glyph rendering, gami da Emoji masu launi da rubutu na bidirectional, nan take.
+Tushen rendering na zamani: wanda aka gina a kan D3D12, DComposition da DWrite, ba tare da ƙarin fassarar fassarar ko abstraction ba.
+Asali: a matsayin console na Windows, yana sadarwa kai tsaye da aikace-aikace, kuma kernel shi ne kawai gada.
+Mai sauƙi: core ɗin 1 MB ne kawai, kuma an inganta amfani da memory da video memory sosai.
+Mai sauri: tsarin bayanai da algorithms da aka tsara da hankali suna kiyaye babban aiki har ma da WARP rasterizer.
+Keɓantawa mai yawa: zaɓuɓɓukan daidaitawa 60.
+Shiru: baya amfani da CPU ko GPU idan taga ba a mayar da hankali ba kuma aikace-aikacen console baya aiki.
 
 Ana haɓaka CoreHost a hankali.
 Muna maraba da ra'ayi da gudummawa.
@@ -980,24 +1067,27 @@ Yi amfani da "chconfig.exe --register" don saita CoreHost a matsayin Terminal na
 };
 
 constexpr message_set swahili{
-    .help = uR"(CoreHost %
+    .help = uR"(Zana ya usanidi ya CoreHost ya mstari wa amri
+v%
 
 Matumizi: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Zana ya usanidi ya CoreHost ya mstari wa amri.
 
   --help        Onyesha msaada huu.
   --welcome     Onyesha ujumbe wa karibu.
   --register    Weka CoreHost kama terminal chaguo-msingi.
   --unregister  Weka upya terminal chaguo-msingi.
 )",
-    .welcome = uR"(Karibu CoreHost! (toleo %)
+    .welcome = uR"(CoreHost — console mpya ya kisasa ya Windows
+v%
 
-CoreHost ni utekelezaji wa kisasa wa Windows conhost.
-Inatoa:
-  - Vipengele tajiri vya terminal pepe
-  - Muunganisho wa terminal chaguo-msingi
-  - Utekelezaji wa console uliofupishwa na wa haraka
+Usaidizi tajiri wa terminal pepe: modi 27 za faragha za DEC na mifuatano 72 ya terminal pepe.
+Algorithimu sahihi za Unicode 17 hutoa uwasilishaji wa glyph wa hali ya juu, ikiwa ni pamoja na Emoji za rangi na maandishi ya pande mbili, tayari.
+Rukni la uwasilishaji la kisasa: limejengwa juu ya D3D12, DComposition na DWrite, bila tabaka za ziada za tafsiri au abstractions.
+Asili: kama console ya Windows, inawasiliana moja kwa moja na programu, na kernel ndio daraja pekee.
+Nyepesi: msingi ni 1 MB tu, na matumizi ya kumbukumbu na kumbukumbu ya video yameboreshwa sana.
+Haraka: miundo ya data na algorithimu zilizoundwa kwa uangalifu hudumisha utendaji wa juu hata kwa WARP rasterizer.
+Ubinafsishaji tajiri: chaguzi 60 za usanidi.
+Kimya: haitumii CPU wala GPU wakati dirisha halina umakini na programu ya console haifanyi kazi.
 
 CoreHost inaendelezwa kwa bidii.
 Maoni na michango yanakaribishwa.
@@ -1013,24 +1103,27 @@ Tumia "chconfig.exe --register" kuweka CoreHost kama terminal chaguo-msingi.
 };
 
 constexpr message_set thai{
-    .help = uR"(CoreHost %
+    .help = uR"(เครื่องมือกำหนดค่า CoreHost ผ่านบรรทัดคำสั่ง
+v%
 
 การใช้งาน: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-เครื่องมือกำหนดค่า CoreHost ผ่านบรรทัดคำสั่ง
 
   --help        แสดงความช่วยเหลือนี้
   --welcome     แสดงข้อความต้อนรับ
   --register    ตั้ง CoreHost เป็นเทอร์มินัลเริ่มต้น
   --unregister  รีเซ็ตเทอร์มินัลเริ่มต้น
 )",
-    .welcome = uR"(ยินดีต้อนรับสู่ CoreHost! (เวอร์ชัน %)
+    .welcome = uR"(CoreHost — คอนโซล Windows สมัยใหม่
+v%
 
-CoreHost เป็นการนำ Windows conhost กลับมาใช้งานใหม่ในรูปแบบสมัยใหม่
-มีคุณสมบัติ:
-  - คุณสมบัติเทอร์มินัลเสมือนที่หลากหลาย
-  - การผสานรวมเป็นเทอร์มินัลเริ่มต้น
-  - การใช้งานคอนโซลที่กะทัดรัดและรวดเร็ว
+การรองรับเทอร์มินัลเสมือนที่หลากหลาย: โหมดส่วนตัว DEC 27 โหมด และลำดับเทอร์มินัลเสมือน 72 ลำดับ
+อัลกอริทึม Unicode 17 ที่ถูกต้องให้การแสดงผล glyph ขั้นสูง รวมถึง Emoji สีและข้อความสองทิศทาง พร้อมใช้งาน
+สแตกการแสดงผลสมัยใหม่: สร้างบน D3D12, DComposition และ DWrite โดยไม่มีชั้นการแปลหรือนามธรรมเพิ่มเติม
+เนทีฟ: ในฐานะคอนโซล Windows มันสื่อสารกับแอปพลิเคชันโดยตรง และเคอร์เนลเป็นสะพานเดียว
+เบา: แกนหลักมีขนาดเพียง 1 MB และใช้หน่วยความจำและหน่วยความจำวิดีโออย่างเหมาะสมที่สุด
+รวดเร็ว: โครงสร้างข้อมูลและอัลกอริทึมที่ออกแบบอย่างพิถีพิถันยังคงประสิทธิภาพสูงแม้ใช้ WARP rasterizer
+การปรับแต่งที่หลากหลาย: ตัวเลือกการกำหนดค่า 60 รายการ
+เงียบ: ไม่ใช้ CPU หรือ GPU เมื่อหน้าต่างไม่ได้รับโฟกัสและแอปพลิเคชันคอนโซลไม่ทำงาน
 
 CoreHost อยู่ระหว่างการพัฒนาอย่างต่อเนื่อง
 ยินดีรับข้อเสนอแนะและการมีส่วนร่วม
@@ -1046,24 +1139,27 @@ CoreHost อยู่ระหว่างการพัฒนาอย่า�
 };
 
 constexpr message_set malay{
-    .help = uR"(CoreHost %
+    .help = uR"(Alat konfigurasi baris perintah CoreHost
+v%
 
 Penggunaan: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Alat konfigurasi baris perintah CoreHost.
 
   --help        Tunjukkan bantuan ini.
   --welcome     Tunjukkan mesej aluan.
   --register    Tetapkan CoreHost sebagai terminal lalai.
   --unregister  Tetapkan semula terminal lalai.
 )",
-    .welcome = uR"(Selamat datang ke CoreHost! (versi %)
+    .welcome = uR"(CoreHost — konsol Windows moden baharu
+v%
 
-CoreHost ialah pelaksanaan semula Windows conhost yang moden.
-Ia menyediakan:
-  - Ciri terminal maya yang kaya
-  - Integrasi terminal lalai
-  - Pelaksanaan konsol yang padat dan pantas
+Sokongan terminal maya yang kaya: 27 mod peribadi DEC dan 72 jujukan terminal maya.
+Algoritma Unicode 17 yang betul menyediakan rendering glif lanjutan, termasuk Emoji berwarna dan teks dua arah, sedia digunakan.
+Timbunan rendering moden: dibina di atas D3D12, DComposition dan DWrite, tanpa lapisan terjemahan atau abstraksi tambahan.
+Asli: sebagai konsol Windows, ia berkomunikasi terus dengan aplikasi, dan kernel ialah satu-satunya jambatan.
+Ringan: teras hanya 1 MB, dengan penggunaan memori dan memori video yang sangat dioptimumkan.
+Pantas: struktur data dan algoritma yang direka dengan teliti mengekalkan prestasi tinggi walaupun dengan rasterizer WARP.
+Pemperibadian yang kaya: 60 pilihan konfigurasi.
+Senyap: tidak menggunakan CPU atau GPU apabila tetingkap tidak berfokus dan aplikasi konsol tidak aktif.
 
 CoreHost sedang dibangunkan secara aktif.
 Maklum balas dan sumbangan dialu-alukan.
@@ -1079,24 +1175,27 @@ Gunakan "chconfig.exe --register" untuk menetapkan CoreHost sebagai terminal lal
 };
 
 constexpr message_set filipino{
-    .help = uR"(CoreHost %
+    .help = uR"(Tool sa configuration ng CoreHost sa command line
+v%
 
 Paggamit: chconfig.exe [--help] [--welcome] [--register] [--unregister]
-
-Tool sa configuration ng CoreHost sa command line.
 
   --help        Ipakita ang help na ito.
   --welcome     Ipakita ang mensahe ng pagbati.
   --register    Itakda ang CoreHost bilang default na terminal.
   --unregister  I-reset ang default na terminal.
 )",
-    .welcome = uR"(Maligayang pagdating sa CoreHost! (bersyon %)
+    .welcome = uR"(CoreHost — ang bagong modernong Windows console
+v%
 
-Ang CoreHost ay isang modernong muling pagpapatupad ng Windows conhost.
-Nagbibigay ito ng:
-  - Mayamang mga feature ng virtual terminal
-  - Integrasyon bilang default na terminal
-  - Kompakto at mabilis na console implementation
+Mayamang suporta sa virtual terminal: 27 DEC private mode at 72 virtual terminal sequence.
+Ang tamang Unicode 17 algorithms ay nagbibigay ng advanced na glyph rendering, kasama ang color Emoji at bidirectional text, handa agad.
+Modernong rendering stack: binuo sa D3D12, DComposition, at DWrite, nang walang dagdag na translation layer o abstraction.
+Native: bilang Windows console, direktang nakikipag-usap ito sa mga application, at ang kernel ang tanging tulay.
+Magaan: 1 MB lang ang core, na may lubos na na-optimize na paggamit ng memory at video memory.
+Mabilis: ang maingat na dinisenyong data structures at algorithms ay nagpapanatili ng mataas na performance kahit sa WARP rasterizer.
+Mayamang personalization: 60 opsyon sa configuration.
+Tahimik: hindi gumagamit ng CPU o GPU kapag hindi naka-focus ang window at hindi aktibo ang console application.
 
 Aktibong ginagawa ang CoreHost.
 Malugod na tinatanggap ang feedback at kontribusyon.

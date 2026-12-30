@@ -64,6 +64,18 @@ void launch_default_shell()
     (void)win32::wait_one(process.h_process, INFINITE);
 }
 
+void press_anykey_to_continue()
+{
+    const auto h = ::GetStdHandle(STD_INPUT_HANDLE);
+    INPUT_RECORD rec;
+    DWORD read;
+    while (ReadConsoleInput(h, &rec, 1, &read))
+    {
+        if (rec.EventType == KEY_EVENT && rec.Event.KeyEvent.bKeyDown)
+            return;
+    }
+}
+
 int main(int argc, char *argv[])
 {
     if (!is_console())
@@ -83,6 +95,7 @@ int main(int argc, char *argv[])
     if (args.welcome())
     {
         chconfig::messages::write_welcome();
+        press_anykey_to_continue();
         return 0;
     }
 
