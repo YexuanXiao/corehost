@@ -6,18 +6,23 @@
 
 目标是在 DWrite 完成复杂文本 shaping 后，让字形以终端 cell 网格为位置基准，而不是
 以 DWrite 字体推进或上一个 glyph 的位置为基准。只处理横向位置；纵向继续使用现有
-baseline、ascent、scroll 偏移，不做行网格对齐。
+baseline、ascent、scroll 偏移，不做行网格对齐。唯一的纵向副作用是决策 10 的整体
+缩放会按同一比例缩小 glyph ink 高度，但不会改变 baseline、行高或 ascent。
 
 目标不是让字体/Unicode 的 shaping 结果变得“精确”，而是让每个 glyph/group 的横向
 定位基准来自它所属的终端 cell；glyph ink、bearing 和 advance 的字体差异被允许，
-只要定位原点受网格控制。
+只要定位原点受网格控制。决策 10 在 advance 超过 cell 时缩小整个 glyph run，以限制
+advance 差异；包含 split cell 的 run 仍不缩放。
 
 对齐只约束字形定位原点，不裁切字形像素：
 
 - glyph 的 ink 可以超出自己的 cell。
-- 不因为超出 cell 而移动字形来强行塞进格子。
+- 不通过把 glyph 移到别的 cell 来塞进格子；当一个 group 的自然 advance 超过其
+  cell 宽度时，按决策 10 对所属 glyph run 整体等比例缩小。
 - 不因为前一个 group 的宽、advance、kerning 或 ligature 而改变后一个 group 的目标位置。
   group 内部 glyph 作为连写整体，不作为独立定位目标。
+- 整体缩放会改变 glyph ink 的绝对大小；除该规则外，纵向 baseline、行高、ascent 和
+  scroll 偏移不变。
 
 ## 已确认的行为决策
 
@@ -44,6 +49,18 @@ baseline、ascent、scroll 偏移，不做行网格对齐。
 9. 如果 DWrite 因字体回退/style/emoji 把同一个 cell 的文本拆进多个 glyph run，
    该 cell 的 glyph 保留 DWrite 原始定位，不参与网格平移；包含该 cell 的 positioning
    group 整体不调整，避免把同一 cluster 拆开。其他不含该 cell 的 group 继续对齐。
+   包含 split cell 的 glyph run 也不参与决策 10 的整体缩放。
+10. DWrite glyph run 整体缩放：
+    - 以 positioning group 的自然 advance 与其 cell 宽度比较，按 advance 计算所需比例；
+    - 一个 glyph run 只有一个 scale，取该 run 内所有 group 所需比例的最小值并限制为
+      不超过 1；因此一个 group 的缩放可能受同 run 其他 group 影响，但每个 group 的目标
+      位置仍只由自己的 cell 锚点决定；
+    - 缩放包括 `fontEmSize`、glyph advances 和 glyph offsets（含 ascenderOffset），
+      保持 glyph indices 和 shaping 结果不变；
+    - 先对所有 group 计算 scale，再缩放整个 run，更新 group 的缩放后自然左边缘，最后
+      执行各自的 cell 对齐平移；
+    - 包含 split cell 的 glyph run 不缩放；
+    - 不设置额外的最小 scale 或放大路径，按 advance 直接 fit。
 
 ## 术语和不变量
 
@@ -56,9 +73,11 @@ baseline、ascent、scroll 偏移，不做行网格对齐。
 - **cluster**：`screen::cell` 存储的一个 grapheme cluster。一个 cluster 可能对应一个
   或多个 UTF-16 code unit，也可能对应零个、一个或多个 DWrite glyph。
 - **glyph unit**：由同一个 cluster（或多个 cluster 组成的 ligature）产生的一组 glyph。
-  这些 glyph 之间的相对位置、连笔和 mark 关系必须保持不变，不能拆开定位。
+  这些 glyph 之间的相对位置、连笔和 mark 关系必须保持不变，不能拆开定位；整体 run
+  缩放时它们按同一比例缩小。
 - **positioning group**：一次整体平移的 glyph 集合。组内保留 DWrite 生成的 advances、
-  offsets 和连写关系；组与组之间互不依赖。
+  offsets 和连写关系；网格平移不跨组继承。整体缩放可以让同 run 的 group 使用同一个
+  scale，但各 group 的目标位置仍由自己的 anchor cell 决定。
 - **anchor cell**：group 中**视觉列最小**的源 cell。group 的目标横向位置是它的
   视觉左边界。
 - **run**：`renderer_complex_run_state::run`，对应一个连续 shaping segment。
@@ -67,8 +86,11 @@ baseline、ascent、scroll 偏移，不做行网格对齐。
 
 - 一个 glyph 必须且只能属于一个 positioning group。
 - group 的锚点是 source cluster 的视觉最小列，不是前一个 group 的结束位置。
-- group 内部 glyph 之间的相对几何信息来自 DWrite，不因网格对齐而改变。
-- 任意 group 的定位不依赖其他 group 的最终位置，也不依赖 glyph 累计 advance。
+- group 内部 glyph 之间的相对几何信息来自 DWrite；网格对齐不改变它们，只有决策 10
+  的整 run 等比缩放会改变绝对大小并保持相对比例。
+- 任意 group 的目标定位不依赖其他 group 的最终位置，也不依赖 glyph 累计 advance；
+  但同 run 的整体 scale 取所有 group 所需 scale 的最小值，因此 glyph 大小可能受同 run
+  其他 group 影响。
 - 字体、DPI、cell advance 或 style shaping 变化使缓存失效后重新计算定位。
 - 对内部不一致使用断言；Release 中不保留自动修正或 fallback 路径。
 
@@ -103,8 +125,13 @@ baseline、ascent、scroll 偏移，不做行网格对齐。
   `clusterMap` 建立 glyph unit、group 和每个 cell 的 DWrite `bidiLevel`。
 - 所有 glyph run 回调完成后，按 cell 的 bidi level 进行 UBA L2 反转，得到视觉 cell
   列；它由 DWrite 已完成的全局 Bidi 决定，而不是各 callback 局部决定。
-- 每个 group 以视觉最小 cell 列为锚点，计算自然视觉左边缘，并只调整该 group 的
-  `DWRITE_GLYPH_OFFSET.advanceOffset`。
+- 在 group 对齐之前，按决策 10 计算每个 glyph run 的整体 scale：
+  - 包含 split cell 的 run 不缩放；
+  - 否则取所有 group 的 `cell_width / group_natural_advance` 最小值；
+  - 若小于 1，缩放该 run 的 `fontEmSize`、advances 和 offsets，并按统一比例更新每个
+    group 的自然视觉左边缘。
+- 对每个未 split 的 group，以视觉最小 cell 列为锚点，使用缩放后的自然视觉左边缘计算
+  平移量，只调整该 group 的 `DWRITE_GLYPH_OFFSET.advanceOffset`。
 - 调整后每个 DWrite glyph run 仍然只做一次 glyph rasterization，生成一个 atlas
   region。
 
@@ -427,6 +454,46 @@ run.start * cell_advance
 - complex 连写组锚到其占用 cell 的视觉最小列。
 - 后面的 group 仍按自己的 `anchor_column` 定位，不读取前一个 group 的 advance 或 delta。
 
+### 4.2 glyph run 整体缩放
+
+这一步在决策 10 确认后加入；先于 group 平移执行，不重新 shaping。
+
+对每个 DWrite glyph run：
+
+```text
+if any cell covered by this run is split:
+    scale = 1
+else:
+    scale = 1
+    for each group in this run:
+        if group_natural_advance <= 0:
+            continue
+        scale = min(scale, group_cell_width / group_natural_advance)
+```
+
+`group_natural_advance` 是该 group 覆盖的 glyph 的 advance 之和，不是 ink bounds；
+`group_cell_width` 是该 group 覆盖的 cell 的 `column_width` 之和乘以 `cell_advance`。
+一个 run 内所有 group 共用一个 scale，取最小值，所以某个 group 会因同 run 其他 group
+而缩小。scale 只允许 `<= 1`，不会放大原本小于 cell 的 run。
+
+若 `scale < 1`：
+
+```text
+run.fontEmSize *= scale
+for glyph in run:
+    glyph.advances[glyph] *= scale
+    glyph.offsets[glyph].advanceOffset *= scale
+    glyph.offsets[glyph].ascenderOffset *= scale
+for group in run:
+    group.natural_left =
+        baseline_x + (group.natural_left - baseline_x) * scale
+```
+
+最后一行利用所有横向 advances/offsets 都按同一比例缩放，避免重新扫描 glyph；之后再
+按 §5 的公式计算 `delta` 并写入 alignment offset。缩放不改变 glyph indices，因此
+ligature、mark 和连写关系保留；因为使用统一比例，质量上只改变绝对大小，不改变相对
+几何。
+
 ### 5. 用 glyph offset 调整位置，而不是重新 shape 或拆 atlas
 
 每个 glyph run 的自然视觉位置按 DWrite 的坐标约定计算。设：
@@ -437,7 +504,9 @@ run.start * cell_advance
 - `offset_i` 为 `glyphOffsets[i].advanceOffset`；
 - 对 RTL（odd `bidiLevel`），glyph 从右向左推进。
 
-先计算每个 glyph 的视觉 advance-box 左边界（用原始、未调整的 advances/offsets）：
+先计算每个 glyph 的视觉 advance-box 左边界。这里使用的是当前阶段的
+advances/offsets：如果该 run 触发了 §4.2 整体缩放，已经是缩放后的值；否则是 DWrite
+原始值。
 
 ```text
 LTR:
@@ -458,18 +527,20 @@ delta = target_x - group_natural_left
 - 对 group 内每个 glyph，按 run 方向把视觉位移写成 `advanceOffset`：
   - LTR：`advanceOffset += delta`
   - RTL：`advanceOffset -= delta`
-- 不改 glyph indices、glyph advances、文本或其他 glyph offsets。
-- 实现必须先在**原始** advances/offsets 上计算所有 group 的 `natural_left` 和 `delta`，
-  再写入调整后的 offset 数组；不能边修改边计算后续 group。
+- 网格平移阶段不改 glyph indices、文本或 glyph advances；只有 §4.2 的整体缩放阶段会
+  按统一 scale 写入 advances 和 offsets。
+- 实现必须先在当前阶段（原始或整体缩放后）的 advances/offsets 上计算所有 group 的
+  `natural_left` 和 `delta`，再写入对齐用的 offset；不能边修改边计算后续 group。
 - 如果原始 `glyphOffsets` 为空，为整个 glyph run 创建零初始化的 offset scratch 数组；
   如果已有，复制后再修改。`glyphAdvances` 为空时是内部约定破坏，使用断言。
 - 使用调整后的 `DWRITE_GLYPH_RUN` 调用一次现有
   `CreateGlyphRunAnalysis` / `TranslateColorGlyphRun`。
 - 仍然只产生一个 glyph run 的 atlas region。
 
-`group_natural_left` 必须使用调整前的 positions 计算；所有组从同一份原始
-advances/offsets 推导。因为只修改 offset，不修改 advance，前一个 group 的 delta 不会
-改变后一个 group 的自然推进位置。
+`group_natural_left` 必须使用当前阶段（整体缩放后、组平移前）的 positions 计算；所有组
+从同一份 advances/offsets 推导。网格平移只修改 offset，不修改 advance；因此前一个
+group 的 delta 不会改变后一个 group 的自然推进位置。整体缩放只在整个 run 上执行一次
+并发生在组平移之前。
 
 组内所有 glyph 加同样的视觉 delta，因此：
 
@@ -477,8 +548,9 @@ advances/offsets 推导。因为只修改 offset，不修改 advance，前一个
 - base + mark 不会错位。
 - Arabic 连写序列内部的 glyph 相对位置不变。
 - 下一组独立计算自己的 delta；前一组的 delta 不累加到下一组。
-- glyph 的 bearing、ink 越界行为保持字体原样。
-- 只改变横向位置；`top`、`baseline_y`、ascent、scroll 偏移不变。
+- glyph 的 bearing、ink 越界行为保持字体原样；整体缩放时 ink 也按同一比例缩小。
+- 网格平移只改变横向位置；`baseline_y`、ascent、行高和 scroll 偏移不变。整体缩放会
+  改变 `top`/ink 高度，但不改变 baseline 或行高。
 
 这一公式已经与直接 DWrite probe 对照：Arabic run 在 `bidiLevel=1` 时
 `baselineX=113.47`，advances 总和为 87.58，视觉左边缘为 `25.89`；LTR run 的
@@ -715,6 +787,9 @@ drawing effect 只解决前景色传递，不提供网格锚点，也不能改�
 11. 同一个 text、不同 cell map：row-shaped cache 和 color cache 必须 miss。
 12. atlas fail/transient fallback 与 row cache 结果位置一致。
 13. 纵向 baseline 和滚动偏移不变。
+14. 一个 glyph run 的自然 advance 超过 cell 宽度时：整个 run 按 advance 等比缩放；
+    glyph 尺寸缩小，后续 run 仍按自己的 cell 定位，且不再重叠。
+15. 包含 split cell 的 run 不缩放；其他 run 的缩放不受影响。
 
 ### 视觉验证
 
@@ -730,11 +805,13 @@ drawing effect 只解决前景色传递，不提供网格锚点，也不能改�
   - Arabic 两个词的 RTL 视觉顺序；
   - group 完整性（alignment 前后 glyph region 宽度误差不超过栅格化取整）；
   - color cache key 的 cell map 以及 color glyph 的 cell 对齐路径；
-  - ZWJ 颜色序列在单 cell 被 DWrite 拆分时的自然定位路径。
+  - ZWJ 颜色序列在单 cell 被 DWrite 拆分时的自然定位路径；
+  - Tamil glyph run advance 超过 cell 宽度时整体等比缩放、后续 `Cor` run 不缩小且
+    两个 region 不再重叠。
 - `sample.txt` 的制表符框绘制保持正常，未受横向 glyph 对齐影响。
 - Arabic/Urdu 多行人工检查：词序正确，组内连写未因对齐而拆开；数字、Latin、空格
   前后不会推动后续 group。
-- 纵向 baseline、ascent 和滚动偏移未修改。
+- 纵向 baseline、ascent 和滚动偏移未修改；整体缩放只改变 glyph ink 的绝对大小。
 
 ## 验收标准
 
@@ -752,8 +829,11 @@ drawing effect 只解决前景色传递，不提供网格锚点，也不能改�
    rasterization 中增加线性小常数工作。
 8. 不引入 per-glyph DWrite analysis、per-glyph atlas entry、重新 measure 或
    Unicode joining 表。
-9. 对齐只改变横向定位；`top`、baseline、ascent、scroll 偏移和 ink clip 不变。
+9. 网格平移不改变 glyph 尺寸；决策 10 的整体缩放按 advance 比例改变 glyph ink 的
+   宽度和高度，但 `baseline_y`、ascent、行高、scroll 偏移和 ink clip 不变。
 10. 内部不变量失败时断言；Release 不保留自动修正路径。
+11. 一个 group 的自然 advance 超过 cell 宽度时，所属 glyph run 的所有 group 使用同一个
+    最小 scale；缩放后每个未 split group 的目标位置仍正确，split run 不缩放。
 
 ## 未决/限制
 
@@ -766,8 +846,15 @@ drawing effect 只解决前景色传递，不提供网格锚点，也不能改�
   group 边界与已确认的运行边界策略一致。
 - 一个 split cell 所属的 positioning group 整体不调整；因此如果该 group 还覆盖相邻
   cell，相邻 cell 也保留 DWrite 自然定位。这是避免把同一 cluster 拆开的已知取舍。
+  该 run 也不参与整体缩放，所以其 advance 溢出仍然存在。
+- 整体缩放按 advance fit，不按 ink bounds fit；如果 glyph ink 在 advance box 之外，
+  缩放后仍可能有 ink 溢出。没有额外的最小 scale，极端的 fallback advance 差会让
+  fallback 文字显著缩小。
+- 一个 glyph run 内所有 group 共享同一个 scale，scale 取最小值；同 run 中原本能放进
+  cell 的 group 也会被一起缩小。
 - composition 当前没有 cell map，仍走未对齐的文本路径；需要单独构造 composition
   cell map 才能套用本方案，不能声称已经覆盖。
 - pending glyph run 仍使用每次调用内的多个 vector；尚未改成 flat arena。它是当前
   临时内存上限最明确的可优化点，但不影响定位语义和缓存结果。
-- 本方案不对纵向网格、行高、baseline 做修改。
+- 本方案不对纵向网格、行高、baseline 做修改；决策 10 的整体缩放只改变 glyph ink
+  的绝对高度，不改变 baseline 或行高。

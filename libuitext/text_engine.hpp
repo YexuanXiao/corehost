@@ -368,6 +368,7 @@ class text_engine
         std::uint32_t range_begin{};
         std::uint32_t range_end{};
         float natural_left{};
+        float natural_advance{};
     };
 
     struct pending_glyph_unit
@@ -381,6 +382,7 @@ class text_engine
         bool complex{};
         bool whitespace{};
         float natural_left{};
+        float natural_advance{};
     };
 
     // DWrite invokes DrawGlyphRun in logical order, while the grid target needs
@@ -395,6 +397,8 @@ class text_engine
         float baseline_y{};
         std::uint32_t color{};
         std::uint32_t bidi_level{};
+        std::uint32_t cell_begin{};
+        std::uint32_t cell_end{};
         bool sideways{};
         bool color_glyphs{};
         std::vector<UINT16> glyph_indices;
@@ -874,16 +878,20 @@ class text_engine
         }
     }
 
-    [[nodiscard]] float glyph_left_of_range(std::uint32_t begin, std::uint32_t end) const
+    [[nodiscard]] std::pair<float, float> glyph_metrics_of_range(std::uint32_t begin, std::uint32_t end,
+                                                                 const float *advances) const
     {
         assert(begin < end);
         assert(end <= glyph_left_.size());
-        auto value = glyph_left_[begin];
+        assert(advances != nullptr);
+        auto left = glyph_left_[begin];
+        auto advance = advances[begin];
         for (auto glyph = begin + 1; glyph < end; ++glyph)
         {
-            value = std::min(value, glyph_left_[glyph]);
+            left = std::min(left, glyph_left_[glyph]);
+            advance += advances[glyph];
         }
-        return value;
+        return {left, advance};
     }
 
     void build_glyph_units(cell_window window, const DWRITE_GLYPH_RUN &run,
@@ -964,7 +972,10 @@ class text_engine
                 if (active)
                 {
                     unit.glyph_end = next_start_[unit.glyph_begin];
-                    unit.natural_left = glyph_left_of_range(unit.glyph_begin, unit.glyph_end);
+                    const auto [left, advance] =
+                        glyph_metrics_of_range(unit.glyph_begin, unit.glyph_end, run.glyphAdvances);
+                    unit.natural_left = left;
+                    unit.natural_advance = advance;
                     units_.push_back(unit);
                 }
                 active = true;
@@ -981,7 +992,9 @@ class text_engine
         if (active)
         {
             unit.glyph_end = next_start_[unit.glyph_begin];
-            unit.natural_left = glyph_left_of_range(unit.glyph_begin, unit.glyph_end);
+            const auto [left, advance] = glyph_metrics_of_range(unit.glyph_begin, unit.glyph_end, run.glyphAdvances);
+            unit.natural_left = left;
+            unit.natural_advance = advance;
             units_.push_back(unit);
         }
     }
@@ -1029,6 +1042,7 @@ class text_engine
                 assert(group.cell_end == unit.cell_begin);
                 group.cell_end = unit.cell_end;
                 group.natural_left = std::min(group.natural_left, unit.natural_left);
+                group.natural_advance += unit.natural_advance;
                 group_min = std::min(group_min, unit.min_column);
                 group_max = std::max(group_max, unit.max_column);
                 pending.ranges.push_back(pending_glyph_range{unit.glyph_begin, unit.glyph_end});
@@ -1043,6 +1057,7 @@ class text_engine
                 group.cell_end = unit.cell_end;
                 group.range_begin = static_cast<std::uint32_t>(pending.ranges.size());
                 group.natural_left = unit.natural_left;
+                group.natural_advance = unit.natural_advance;
                 pending.ranges.push_back(pending_glyph_range{unit.glyph_begin, unit.glyph_end});
                 group_min = unit.min_column;
                 group_max = unit.max_column;
@@ -1095,6 +1110,8 @@ class text_engine
         pending.baseline_y = baseline_y;
         pending.color = color;
         pending.bidi_level = run.bidiLevel;
+        pending.cell_begin = static_cast<std::uint32_t>(window.begin);
+        pending.cell_end = static_cast<std::uint32_t>(window.end);
         pending.sideways = run.isSideways != FALSE;
         pending.color_glyphs = color_glyphs;
         const auto glyph_count = run.glyphCount;
@@ -1160,6 +1177,79 @@ class text_engine
         }
     }
 
+    [[nodiscard]] bool pending_run_has_split_cells(const pending_glyph_run &pending) const
+    {
+        assert(pending.cell_begin <= pending.cell_end);
+        assert(pending.cell_end <= cell_spans_.size());
+        for (auto cell = pending.cell_begin; cell < pending.cell_end; ++cell)
+        {
+            if (cell_split_[cell] != 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] float group_cell_width(const pending_glyph_group &group) const
+    {
+        assert(group.cell_begin < group.cell_end);
+        assert(group.cell_end <= cell_spans_.size());
+        std::uint32_t width = 0;
+        for (auto cell = group.cell_begin; cell < group.cell_end; ++cell)
+        {
+            width += cell_spans_[cell].column_width();
+        }
+        assert(width != 0);
+        return static_cast<float>(width) * metrics_.advance;
+    }
+
+    [[nodiscard]] float pending_run_scale(const pending_glyph_run &pending) const
+    {
+        if (pending_run_has_split_cells(pending))
+        {
+            return 1.0f;
+        }
+
+        auto scale = 1.0f;
+        for (const auto &group : pending.groups)
+        {
+            if (group.natural_advance <= 0.0f)
+            {
+                continue;
+            }
+            const auto cell_width = group_cell_width(group);
+            assert(cell_width > 0.0f);
+            scale = std::min(scale, cell_width / group.natural_advance);
+        }
+        assert(scale > 0.0f);
+        return scale;
+    }
+
+    void scale_pending_run(pending_glyph_run &pending, float scale)
+    {
+        assert(scale > 0.0f && scale <= 1.0f);
+        if (scale == 1.0f)
+        {
+            return;
+        }
+
+        pending.font_em_size *= scale;
+        for (auto &advance : pending.glyph_advances)
+        {
+            advance *= scale;
+        }
+        for (auto &offset : pending.glyph_offsets)
+        {
+            offset.advanceOffset *= scale;
+            offset.ascenderOffset *= scale;
+        }
+        for (auto &group : pending.groups)
+        {
+            group.natural_left = pending.baseline_x + (group.natural_left - pending.baseline_x) * scale;
+        }
+    }
+
     void rasterize_pending_run(const pending_glyph_run &pending)
     {
         DWRITE_GLYPH_RUN run{};
@@ -1188,6 +1278,8 @@ class text_engine
         const auto advance_scale = static_cast<float>(metrics_.advance);
         for (auto &pending : pending_runs_)
         {
+            const auto scale = pending_run_scale(pending);
+            scale_pending_run(pending, scale);
             const auto rtl = (pending.bidi_level & 1u) != 0;
             for (const auto &group : pending.groups)
             {

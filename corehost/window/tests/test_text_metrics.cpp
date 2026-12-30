@@ -510,6 +510,36 @@ int main()
             std::fprintf(stderr, "Arabic word grid ordering/grouping failed\n");
             return EXIT_FAILURE;
         }
+
+        std::vector<corehost::uitext::glyph_bitmap> unaligned_tamil;
+        engine.rasterize(u"மெனு Cor", unaligned_tamil);
+        const std::vector<corehost::uitext::text_cell_span> tamil_cells{
+            {.text_offset = 0,
+             .column = 0,
+             .text_length = 2,
+             .flags = static_cast<std::uint8_t>(2 | corehost::uitext::text_cell_span::complex_bit)},
+            {.text_offset = 2,
+             .column = 2,
+             .text_length = 2,
+             .flags = static_cast<std::uint8_t>(2 | corehost::uitext::text_cell_span::complex_bit)},
+            {.text_offset = 4,
+             .column = 4,
+             .text_length = 1,
+             .flags = static_cast<std::uint8_t>(1 | corehost::uitext::text_cell_span::whitespace_bit)},
+            {.text_offset = 5, .column = 5, .text_length = 1, .flags = 1},
+            {.text_offset = 6, .column = 6, .text_length = 1, .flags = 1},
+            {.text_offset = 7, .column = 7, .text_length = 1, .flags = 1},
+        };
+        std::vector<corehost::uitext::glyph_bitmap> scaled_tamil;
+        engine.rasterize(u"மெனு Cor", scaled_tamil, corehost::uitext::font_style::regular, {}, tamil_cells);
+        if (unaligned_tamil.size() != 2 || scaled_tamil.size() != 2 ||
+            scaled_tamil[0].width >= unaligned_tamil[0].width || scaled_tamil[0].height >= unaligned_tamil[0].height ||
+            scaled_tamil[1].width != unaligned_tamil[1].width || scaled_tamil[1].height != unaligned_tamil[1].height ||
+            scaled_tamil[0].left + scaled_tamil[0].width > scaled_tamil[1].left)
+        {
+            std::fprintf(stderr, "Tamil run scaling failed\n");
+            return EXIT_FAILURE;
+        }
     }
     catch (...)
     {
