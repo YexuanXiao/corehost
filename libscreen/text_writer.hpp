@@ -88,6 +88,102 @@ namespace corehost::screen
     return unicode_width(value, ambiguous_is_wide);
 }
 
+// Grapheme cell widths are capped at the widest cell pair the screen buffer can
+// represent. Inside that cap, ambiguous-width handling is equivalent to the old
+// per-codepoint rule: any ambiguous code point made the cluster two columns.
+// If the two-column cap is ever removed, this equivalence must be revisited.
+class grapheme_cell_width_accumulator
+{
+  public:
+    void push(char32_t value, bool ambiguous_is_wide) noexcept
+    {
+        width_.push(value);
+        if (ambiguous_is_wide)
+        {
+            has_ambiguous_ = has_ambiguous_ || unicode::codepoint_properties::get(value).east_asian_width ==
+                                                   unicode::East_Asian_Width::Ambiguous;
+        }
+    }
+
+    void reset() noexcept
+    {
+        width_.reset();
+        has_ambiguous_ = false;
+    }
+
+    [[nodiscard]] int width(bool ambiguous_is_wide) const noexcept
+    {
+        auto result = static_cast<int>(width_.width());
+        if (result > 2)
+        {
+            result = 2;
+        }
+        if (ambiguous_is_wide && has_ambiguous_)
+        {
+            result = 2;
+        }
+        return result;
+    }
+
+  private:
+    unicode::grapheme_cluster_width_accumulator width_;
+    bool has_ambiguous_{};
+};
+
+template <config::text_measurement Mode, bool AmbiguousIsWide>
+[[nodiscard]] inline int single_codepoint_cluster_width(char32_t value) noexcept
+{
+    if constexpr (Mode == config::text_measurement::graphemes)
+    {
+        auto width = static_cast<int>(unicode::width(value));
+        if constexpr (AmbiguousIsWide)
+        {
+            if (unicode::codepoint_properties::get(value).east_asian_width == unicode::East_Asian_Width::Ambiguous)
+            {
+                width = 2;
+            }
+        }
+        return width > 2 ? 2 : width;
+    }
+    else
+    {
+        const auto width = value == 0xFE0F ? 2 : codepoint_width<Mode, AmbiguousIsWide>(value);
+        return width > 2 ? 2 : width;
+    }
+}
+
+template <config::text_measurement Mode, bool AmbiguousIsWide>
+class grapheme_cluster_width_state
+{
+  public:
+    void push(char32_t value) noexcept
+    {
+        if constexpr (Mode == config::text_measurement::graphemes)
+        {
+            width_.push(value, AmbiguousIsWide);
+        }
+        else
+        {
+            width_ += value == 0xFE0F ? 2 : codepoint_width<Mode, AmbiguousIsWide>(value);
+        }
+    }
+
+    [[nodiscard]] int width() const noexcept
+    {
+        if constexpr (Mode == config::text_measurement::graphemes)
+        {
+            return width_.width(AmbiguousIsWide);
+        }
+        else
+        {
+            return width_ > 2 ? 2 : width_;
+        }
+    }
+
+  private:
+    std::conditional_t<Mode == config::text_measurement::graphemes, grapheme_cell_width_accumulator, int> width_{};
+};
+
 [[nodiscard]] inline int codepoint_width_for(config::text_measurement measurement, char32_t value,
                                              bool ambiguous_is_wide = false) noexcept
 {
@@ -247,7 +343,6 @@ class grapheme_iterator
         const auto first = next_codepoint(text_, cursor);
         const auto text_size = text_.size();
         cursor += first.units;
-        auto width = first.value == 0xFE0F ? 2 : codepoint_width<Mode, AmbiguousIsWide>(first.value);
 
         // GCB=Other 的码点不会和另一个 GCB=Other/非扩展象形文字的码点组合。
         // 这是绝大多数正文（拉丁、CJK、标点、空格）的形态，直接判定为单码点
@@ -258,17 +353,19 @@ class grapheme_iterator
         {
             if (cursor >= text_size)
             {
-                return finish_scan(start, cursor, width > 2 ? 2 : width);
+                return finish_scan(start, cursor, single_codepoint_cluster_width<Mode, AmbiguousIsWide>(first.value));
             }
             const auto next = next_codepoint(text_, cursor);
             const auto next_properties = unicode::codepoint_properties::get(next.value);
             if (next_properties.grapheme_cluster_break == unicode::Grapheme_Cluster_Break::Other &&
                 !next_properties.is_extended_pictographic())
             {
-                return finish_scan(start, cursor, width > 2 ? 2 : width);
+                return finish_scan(start, cursor, single_codepoint_cluster_width<Mode, AmbiguousIsWide>(first.value));
             }
         }
 
+        grapheme_cluster_width_state<Mode, AmbiguousIsWide> width;
+        width.push(first.value);
         unicode::grapheme_segmenter_state state{};
         unicode::grapheme_process_init(first.value, state);
 
@@ -279,11 +376,11 @@ class grapheme_iterator
             {
                 break;
             }
-            width += next.value == 0xFE0F ? 2 : codepoint_width<Mode, AmbiguousIsWide>(next.value);
+            width.push(next.value);
             cursor += next.units;
         }
 
-        return finish_scan(start, cursor, width > 2 ? 2 : width);
+        return finish_scan(start, cursor, width.width());
     }
 
     std::u16string_view text_{};
@@ -380,7 +477,7 @@ template <std::ranges::input_range Range>
     auto iterator = std::ranges::begin(text);
     const auto end = std::ranges::end(text);
     int total = 0;
-    int cluster = 0;
+    grapheme_cell_width_accumulator cluster;
     bool first = true;
     unicode::grapheme_segmenter_state state{};
 
@@ -390,24 +487,25 @@ template <std::ranges::input_range Range>
         if (first)
         {
             unicode::grapheme_process_init(decoded.value, state);
-            cluster = decoded.value == 0xFE0F ? 2 : grapheme_codepoint_width(decoded.value, ambiguous_is_wide);
+            cluster.push(decoded.value, ambiguous_is_wide);
             first = false;
         }
         else if (unicode::grapheme_process_breakable(decoded.value, state))
         {
-            total += cluster > 2 ? 2 : cluster;
+            total += cluster.width(ambiguous_is_wide);
+            cluster.reset();
             unicode::grapheme_process_init(decoded.value, state);
-            cluster = decoded.value == 0xFE0F ? 2 : grapheme_codepoint_width(decoded.value, ambiguous_is_wide);
+            cluster.push(decoded.value, ambiguous_is_wide);
         }
         else
         {
-            cluster += decoded.value == 0xFE0F ? 2 : grapheme_codepoint_width(decoded.value, ambiguous_is_wide);
+            cluster.push(decoded.value, ambiguous_is_wide);
         }
     }
 
     if (!first)
     {
-        total += cluster > 2 ? 2 : cluster;
+        total += cluster.width(ambiguous_is_wide);
     }
     return total;
 }

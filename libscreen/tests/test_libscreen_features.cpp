@@ -270,6 +270,36 @@ void test_text_writer()
 
     check(text_width<config::text_measurement::graphemes>(u"A\u0301") == 1, "grapheme combining width");
     check(text_width<config::text_measurement::graphemes>(u"\u2764\uFE0F") == 2, "grapheme emoji width");
+    check(grapheme_glyph_width(u"\u0915\u093E", false) == 2, "grapheme indic spacing mark width");
+    check(grapheme_glyph_width(u"e\u0301", true) == 2, "grapheme ambiguous combining width");
+    check(grapheme_glyph_width(u"\u03B1", true) == 2, "grapheme ambiguous base width");
+
+    const std::u16string tamil_text = u"\u0BAE\u0BC6\u0BA9\u0BC1 Cor";
+    int tamil_cluster_widths = 0;
+    int tamil_clusters = 0;
+    for (const auto cluster : grapheme_range<config::text_measurement::graphemes>{std::u16string_view{tamil_text}})
+    {
+        ++tamil_clusters;
+        tamil_cluster_widths += cluster.width;
+    }
+    check(tamil_clusters == 6 && tamil_cluster_widths == 8, "tamil grapheme cluster widths");
+    check(grapheme_glyph_width(tamil_text, false) == 8, "tamil grapheme glyph width");
+    check(grapheme_glyph_width(tamil_text, true) == 8, "tamil grapheme ambiguous glyph width");
+    check(grapheme_text_width(tamil_text, false) == 8, "tamil grapheme text width");
+    check(text_width_for(config::text_measurement::graphemes, tamil_text, true) == 8, "tamil runtime grapheme width");
+
+    screen_buffer tamil_buffer{corehost::interop::cell_extent{12, 2}};
+    tamil_buffer.set_cursor_position(0, 0);
+    const auto tamil_result =
+        tamil_buffer.write_text_row_for(config::text_measurement::graphemes, false, tamil_text, {}, style1, true);
+    check(tamil_result.consumed == tamil_text.size() && tamil_buffer.cursor_x() == 8,
+          "tamil grapheme writer reserves two cells per cluster");
+    tamil_buffer.glyph_at_into(0, 0, read_text);
+    check(read_text == u"\u0BAE\u0BC6", "tamil first grapheme cell content");
+    check(tamil_buffer.at(0, 0).is_wide() && tamil_buffer.at(1, 0).is_continuation(),
+          "tamil wide grapheme cell geometry");
+    tamil_buffer.glyph_at_into(2, 0, read_text);
+    check(read_text == u"\u0BA9\u0BC1", "tamil second grapheme cell content");
 
     check(console_text_width(u"\u4E2D"
                              "A") == 3,
