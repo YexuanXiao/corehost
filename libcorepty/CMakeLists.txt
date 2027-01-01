@@ -12,7 +12,6 @@ target_link_libraries(libcorepty INTERFACE
     libconsole
     libscreen
     libconfig
-    libpseudowindow
     libcoreio
     common
     unicode::unicode

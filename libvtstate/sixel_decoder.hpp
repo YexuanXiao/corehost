@@ -1,7 +1,7 @@
 #pragma once
 
-#include "sixel.hpp"
-#include "image_geometry.hpp"
+#include "libvtparser/sixel.hpp"
+#include "libinterop/image_geometry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-namespace corehost::uisixel
+namespace corehost::vtstate
 {
 struct bitmap
 {
@@ -302,4 +302,4 @@ inline void set_pixel(std::vector<std::uint8_t> &pixels, std::uint32_t declared_
     result.rgba = std::move(pixels);
     return result;
 }
-} // namespace corehost::uisixel
+} // namespace corehost::vtstate

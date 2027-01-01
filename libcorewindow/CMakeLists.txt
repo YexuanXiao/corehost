@@ -53,6 +53,7 @@ target_include_directories(libcorewindow INTERFACE
 
 
 target_link_libraries(libcorewindow INTERFACE
+    unicode::unicode
     libconfig
     libconsolehost
     libcoreio
@@ -62,8 +63,6 @@ target_link_libraries(libcorewindow INTERFACE
     libscreen
     libuitext
     libscrollbar
-    libime
-    unicode::unicode
     common
     user32
     dwmapi

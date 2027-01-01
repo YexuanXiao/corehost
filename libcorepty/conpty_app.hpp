@@ -8,7 +8,7 @@
 #include "libcoreio/console_ctrl.hpp"
 #include "pty_input_source.hpp"
 #include "pty_signal_source.hpp"
-#include "libpseudowindow/pseudo_window_source.hpp"
+#include "pseudo_window_source.hpp"
 #include "pipe_carrier.hpp"
 
 #include "win32/event.hpp"

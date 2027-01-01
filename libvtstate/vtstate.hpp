@@ -114,7 +114,7 @@ class state_applier
             {
                 return false;
             }
-            auto decoded = uisixel::decode(sixel->data);
+            auto decoded = decode(sixel->data);
             LOG2("sixel parsed w=%u h=%u decoded=%d", sixel->width, sixel->height, decoded.valid() ? 1 : 0);
             const auto image_id = state.next_sixel_image_id++;
             fragment.image_id = image_id;

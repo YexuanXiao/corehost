@@ -5,7 +5,7 @@
 //   start() / publish() / closed_event() / handle() / stop_and_join()
 
 #include "libconsole/console_output.hpp"
-#include "libpseudowindow/pseudo_window_source.hpp"
+#include "libcorepty/pseudo_window_source.hpp"
 #include "win32/handle.hpp"
 
 namespace corehost::defterm

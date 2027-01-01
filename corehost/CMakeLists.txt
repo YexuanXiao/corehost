@@ -43,7 +43,6 @@ target_link_libraries(corehost PRIVATE
     libcoreio
     libcorepty
     libinterop
-    libpseudowindow
     libscreen
     libvtparser
     libvtstate
@@ -98,7 +97,6 @@ target_link_libraries(corehostw PRIVATE
     libcorepty
     libcorewindow
     libinterop
-    libpseudowindow
     libscreen
     libvtparser
     libvtstate

@@ -1,4 +1,5 @@
-# libvtstate — parser messages to libscreen state, including VT serialization.
+# libvtstate — parser messages to libscreen state, including VT serialization
+# and Sixel image decoding.
 add_library(libvtstate INTERFACE)
 
 target_include_directories(libvtstate INTERFACE
@@ -7,7 +8,6 @@ target_include_directories(libvtstate INTERFACE
 
 target_link_libraries(libvtstate INTERFACE
     libvtparser
-    libuisixel
     libinterop
     libscreen
     libconsolestate
