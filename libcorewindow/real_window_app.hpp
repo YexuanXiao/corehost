@@ -1005,6 +1005,10 @@ class real_window_app
         }
         if (event.character == u'\x1b')
         {
+            // Windows delivers Escape as WM_CHAR. VT input was already handled
+            // by try_encode_window_key above; non-VT callers need the key event.
+            assert(!vt_input_active());
+            context_.input().push(consoleinput::input_event{key});
             return;
         }
         context_.input().push(consoleinput::input_event{key});
